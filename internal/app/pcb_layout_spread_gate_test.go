@@ -1,0 +1,97 @@
+package app
+
+import (
+	"math"
+	"strings"
+	"testing"
+)
+
+func gateResult(ratsnest float64, unplaced int, sev ...string) *lsResult {
+	r := &lsResult{Metrics: lsMetrics{RatsnestMil: ratsnest, Unplaced: unplaced}}
+	for _, s := range sev {
+		r.Issues = append(r.Issues, lsIssue{Severity: s, Message: "x"})
+	}
+	return r
+}
+
+// A candidate that adds a P1, a P2 or an unplaced part is never taken, however
+// much airwire it saves; one that adds nothing is scored normally.
+func TestLayoutSpread_GateRejectsAddedProblems(t *testing.T) {
+	base := gateResult(10000, 1, "P1", "P2", "P3")
+	cases := []struct {
+		name string
+		res  *lsResult
+		inf  bool
+	}{
+		{"adds P1", gateResult(100, 1, "P1", "P1", "P2"), true},
+		{"adds P2", gateResult(100, 1, "P1", "P2", "P2"), true},
+		{"adds unplaced", gateResult(100, 2, "P1", "P2"), true},
+		{"adds only P3", gateResult(100, 1, "P1", "P2", "P3", "P3"), false},
+		{"removes problems", gateResult(100, 0), false},
+	}
+	for i, c := range cases {
+		s := &spreadSearch{p: &spreadPlan{mains: []spreadMain{{idx: 0}}}, cur: []spreadPose{{0, 0, 0}}, budget: 10, cache: map[string]spreadEval{}, base: spreadCountsOf(base)}
+		s.eval = func([]spreadPose) (*lsResult, error) { return c.res, nil }
+		e, ok := s.score([]spreadPose{{float64(i + 1), 0, 0}})
+		if !ok {
+			t.Fatalf("%s: not scored", c.name)
+		}
+		if math.IsInf(e.score, 1) != c.inf {
+			t.Errorf("%s: score %v, want +Inf=%v", c.name, e.score, c.inf)
+		}
+	}
+}
+
+// Only mains whose pose changes are posed; an unchanged main keeps its satellites.
+func TestLayoutSpread_OnlyMovedMainsArePosed(t *testing.T) {
+	s := &spreadSearch{p: &spreadPlan{mains: []spreadMain{{idx: 3}, {idx: 7}, {idx: 9}}},
+		cur: []spreadPose{{100, 100, 0}, {200, 200, 90}, {300, 300, 180}}}
+	got := s.moved([]spreadPose{{100.004, 100, 0}, {250, 200, 90}, {300, 300, -180}})
+	if len(got) != 1 || got[7] != (spreadPose{250, 200, 90}) {
+		t.Fatalf("want only main 7 posed, got %+v", got)
+	}
+}
+
+// The distance limit is measured on the final layout for every satellite with
+// one: kept parts included, packer duplicates replaced, unplaced parts left alone.
+func TestLayoutSim_LimitIssuesUseOneRuler(t *testing.T) {
+	box := func(c apComp, x0, x1 float64) apComp {
+		c.hasBBox, c.minX, c.maxX, c.minY, c.maxY = true, x0, x1, -5, 5
+		return c
+	}
+	chip := apComp{designator: "U1", pads: []apPad{{num: "1", net: "3V3", x: 0, y: 0}, {num: "2", net: "VBAT", x: 0, y: 0}}}
+	final := []apComp{chip,
+		box(apComp{designator: "C1"}, 300, 320), // kept in place, too far
+		box(apComp{designator: "C2"}, 40, 60),   // close enough
+		box(apComp{designator: "C3"}, 150, 170), // placed by the packer, too far
+		box(apComp{designator: "C4"}, 900, 920), // unplaced
+		box(apComp{designator: "Y1"}, 120, 140), // crystal, 160 mil limit
+	}
+	info := apPlanInfo{Owner: map[int]int{1: 0, 2: 0, 3: 0, 4: 0, 5: 0}, Target: map[int]apTarget{
+		1: {"1", "3V3", 100}, 2: {"1", "3V3", 100}, 3: {"2", "VBAT", 100}, 4: {"1", "3V3", 100}, 5: {"1", "3V3", 160}}}
+	diags := []apDiag{
+		{"C3", "placed 150mil from U1.VBAT (limit 100mil) — crowded: too many satellites on U1 right edge"},
+		{"C4", "no free slot on U1's right edge within 2000mil of its pin — no closer free slot"},
+		{"J1", "board-edge connector — skipped"},
+	}
+	kept, issues := simLimitIssues(final, info, diags)
+	if len(kept) != 2 || kept[0].Designator != "C4" || kept[1].Designator != "J1" {
+		t.Errorf("kept diags: %+v", kept)
+	}
+	got := map[string]lsIssue{}
+	for _, is := range issues {
+		if is.Severity != "P2" {
+			t.Errorf("severity %+v", is)
+		}
+		got[is.Designator] = is
+	}
+	if len(issues) != 2 {
+		t.Fatalf("want P2 for C1 and C3 only, got %+v", issues)
+	}
+	if is := got["C1"]; is.Message != "placed 300mil from U1.3V3 (limit 100mil)" || !strings.Contains(is.Fix, "within 100mil of U1 pad 1") {
+		t.Errorf("kept part: %+v", is)
+	}
+	if is := got["C3"]; is.Message != "placed 150mil from U1.VBAT (limit 100mil) — crowded: too many satellites on U1 right edge" || is.Fix != "crowded: too many satellites on U1 right edge" {
+		t.Errorf("packer part: %+v", is)
+	}
+}

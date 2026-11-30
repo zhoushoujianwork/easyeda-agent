@@ -448,13 +448,23 @@ type apPlanInfo struct {
 	// Stayed holds the satellites (and chain members) left in place because of
 	// opt.stay; they are neither moved nor unplaced.
 	Stayed map[int]bool
+	// Target maps a satellite with a distance limit (decoupling part, crystal) to
+	// the owner pad the limit is measured to, so a caller can check the limit on
+	// any final layout, moved or kept parts alike.
+	Target map[int]apTarget
+}
+
+// apTarget is the owner pad a satellite's distance limit is measured to.
+type apTarget struct {
+	num, net string
+	limit    float64
 }
 
 // planAutoPlaceDetailed is planAutoPlace plus the classification of the parts.
 func planAutoPlaceDetailed(comps []apComp, opt apOptions) ([]apMove, []apDiag, apPlanInfo) {
 	var mains, sats, ants []int
 	var diags []apDiag
-	info := apPlanInfo{AntChip: map[int]int{}, Owner: map[int]int{}, ChainAnt: map[int]int{}, AntPads: map[int][2]string{}, Stayed: map[int]bool{}}
+	info := apPlanInfo{AntChip: map[int]int{}, Owner: map[int]int{}, ChainAnt: map[int]int{}, AntPads: map[int][2]string{}, Stayed: map[int]bool{}, Target: map[int]apTarget{}}
 	for i, c := range comps {
 		if !c.hasBBox {
 			continue
@@ -754,6 +764,9 @@ func planAutoPlaceDetailed(comps []apComp, opt apOptions) ([]apMove, []apDiag, a
 			info.Owner[s] = mains[a.mainIdx]
 			if opt.stay[s] {
 				info.Stayed[s] = true
+			}
+			if lim := apDistLimit(a.via, apCrystalRe.MatchString(strings.TrimSpace(comps[s].designator))); lim > 0 && a.hasPad {
+				info.Target[s] = apTarget{num: a.pad.num, net: a.pad.net, limit: lim}
 			}
 		}
 	}

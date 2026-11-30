@@ -67,7 +67,48 @@ type spreadSearch struct {
 	used   int
 	cache  map[string]spreadEval
 	rng    uint64
-	found  bool // a legal configuration other than the current one was evaluated
+	found  bool         // a legal configuration other than the current one was evaluated
+	cur    []spreadPose // the mains' current poses: an unchanged main is never re-posed
+	base   spreadCounts // a candidate with more of any of these is never taken
+}
+
+// spreadCounts are the problems a spread may never add: P1 (with overlapping
+// main chips), P2 and unplaced parts. Trading them for shorter airwire is how a
+// "better" score could hand back a worse board.
+type spreadCounts struct{ p1, p2, unplaced int }
+
+func spreadCountsOf(res *lsResult) spreadCounts {
+	c := spreadCounts{p1: spreadMainOverlaps(res), unplaced: res.Metrics.Unplaced}
+	for _, is := range res.Issues {
+		switch is.Severity {
+		case "P1":
+			c.p1++
+		case "P2":
+			c.p2++
+		}
+	}
+	return c
+}
+
+func (c spreadCounts) worseThan(b spreadCounts) bool {
+	return c.p1 > b.p1 || c.p2 > b.p2 || c.unplaced > b.unplaced
+}
+
+// moved keys the poses of the mains that move by posed index; unchanged mains
+// are left out so they keep their satellites.
+func (s *spreadSearch) moved(cfg []spreadPose) map[int]spreadPose {
+	m := make(map[int]spreadPose, len(cfg))
+	for k, q := range cfg {
+		if !spreadSamePose(q, s.cur[k]) {
+			m[s.p.mains[k].idx] = q
+		}
+	}
+	return m
+}
+
+// spreadSamePose: the main would not move.
+func spreadSamePose(a, b spreadPose) bool {
+	return math.Abs(a.x-b.x) <= simPosEps && math.Abs(a.y-b.y) <= simPosEps && simAngleDiff(a.rot, b.rot) <= simAngEps
 }
 
 type spreadEval struct {
@@ -433,6 +474,9 @@ func (s *spreadSearch) score(cfg []spreadPose) (spreadEval, bool) {
 		return spreadEval{}, false
 	}
 	sc, _ := spreadScore(res, s.rf)
+	if spreadCountsOf(res).worseThan(s.base) {
+		sc = math.Inf(1) // adds a problem: never taken, whatever it saves
+	}
 	e := spreadEval{res: res, score: sc}
 	s.cache[key] = e
 	return e, true
@@ -463,6 +507,9 @@ func (s *spreadSearch) run(cur []spreadPose, base spreadEval, seed1 []spreadPose
 			continue
 		}
 		s.found = true
+		if math.IsInf(e.score, 1) {
+			continue // a seed that adds problems is no start for annealing
+		}
 		dup := false
 		for _, st := range starts {
 			dup = dup || spreadKey(st.cfg) == spreadKey(l)
@@ -616,13 +663,12 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 		}
 		s.zones = append(s.zones, rfAntennaZone(box, tx, ty))
 	}
-	s.eval = func(cfg []spreadPose) (*lsResult, error) {
-		m := make(map[int]spreadPose, len(cfg))
-		for k, q := range cfg {
-			m[p.mains[k].idx] = q
-		}
-		return eval(m)
-	}
+	// Only mains that move are posed, in the search and in the answer alike: a
+	// posed main frees its satellites, so posing an unchanged one would score a
+	// re-planned neighbourhood the answer never delivers.
+	s.cur = cur
+	s.base = spreadCountsOf(base)
+	s.eval = func(cfg []spreadPose) (*lsResult, error) { return eval(s.moved(cfg)) }
 	baseE := spreadEval{res: base, score: baseScore}
 	s.cache[spreadKey(cur)] = baseE
 	best, bestE := s.run(cur, baseE, seed1, antPull)
@@ -635,9 +681,5 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 	}
 	_, sum.After = spreadScore(bestE.res, rf)
 	sum.Improved = true
-	out := make(map[int]spreadPose, n)
-	for k, m := range p.mains {
-		out[m.idx] = best[k]
-	}
-	return out, sum, nil
+	return s.moved(best), sum, nil
 }

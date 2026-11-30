@@ -89,7 +89,7 @@ func simSpreadMains(posed []apComp, opt apOptions, pre apPlanInfo, movable map[i
 }
 
 func spreadNoFit() []lsIssue {
-	return []lsIssue{{Severity: "P1", Message: spreadNoFitMessage, Fix: "enlarge the board, move connectors/antennas or keep-outs away, or demote a chip with --exclude-main"}}
+	return []lsIssue{{Severity: "P3", Message: spreadNoFitMessage, Fix: "enlarge the board, move connectors/antennas or keep-outs away, or demote a chip with --exclude-main"}}
 }
 
 // spreadSetup collects the spreadable mains, the packing area, the blockers and
