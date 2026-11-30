@@ -18,7 +18,9 @@ metadata:
 
 1. 明确供电、接口、机械与装配约束；已有授权内自主完成常规取舍，只澄清影响目标的缺失信息。
 2. 现场读写前用 `easyeda health` 确认用户已打开的内置浏览器 Web EDA、工程和文档。
-   宿主要求 V4；连接或版本异常按[环境配置](references/environment-setup.md)处理，不擅自切换桌面版。
+   daemon 不可达、`windows` 为空或窗口与目标不符时，按[冷启动与目标窗口](references/environment-setup.md#冷启动与目标窗口)
+   请用户打开目标工程和文档并有界回读；不由 Agent 拉起或切换桌面版，不用 GUI 兜底。
+   宿主要求 V4；连接或版本异常按[环境配置](references/environment-setup.md)处理。
 3. 保留原始快照，核实真实库身份、完整引脚、网络、NC、几何与规则；未知不能当作空或 NC。
 4. 在源副本中明确连接、核心外围归属、单位与约束，生成候选并检查和预览。
    求解器、样例或模型生成的数据均须满足[数据契约](references/schematic-data.md#数据驱动架构基准)；不强制某个求解器。
