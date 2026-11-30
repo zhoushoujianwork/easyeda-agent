@@ -499,6 +499,9 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 		for _, r := range parseAntennaKeepRegions(map[string]any{"regions": snap.Copper.Regions}) {
 			if r.BBox != nil {
 				keepouts = append(keepouts, *r.BBox)
+				if b, ok := spreadCompKeepout(r); ok {
+					opt.compKeepouts = append(opt.compKeepouts, b)
+				}
 			}
 		}
 	} else {

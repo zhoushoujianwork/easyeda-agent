@@ -171,7 +171,8 @@ func spreadScore(res *lsResult, rf rfCtx) (float64, lsSpreadScore) {
 }
 
 // spreadMainOverlaps counts the pairs of main chips whose bboxes overlap on a
-// shared side.
+// shared side by more than spreadOverlapTolMil in both directions (chips drawn
+// edge to edge are not overlapping).
 func spreadMainOverlaps(res *lsResult) int {
 	var mains []lsComponent
 	for _, c := range res.Components {
@@ -182,12 +183,18 @@ func spreadMainOverlaps(res *lsResult) int {
 	n := 0
 	for a := range mains {
 		for b := a + 1; b < len(mains); b++ {
-			if (mains[a].Layer == mains[b].Layer || mains[a].Layer == 0 || mains[b].Layer == 0) && apOverlapArea(*mains[a].BBox, *mains[b].BBox) > apEps {
+			if (mains[a].Layer == mains[b].Layer || mains[a].Layer == 0 || mains[b].Layer == 0) && spreadOverlapDeep(*mains[a].BBox, *mains[b].BBox) {
 				n++
 			}
 		}
 	}
 	return n
+}
+
+func spreadOverlapDeep(a, b layoutBBox) bool {
+	ox := math.Min(a.MaxX, b.MaxX) - math.Max(a.MinX, b.MinX)
+	oy := math.Min(a.MaxY, b.MaxY) - math.Max(a.MinY, b.MinY)
+	return ox > spreadOverlapTolMil && oy > spreadOverlapTolMil
 }
 
 func rfIssueMessage(msg string) bool {
@@ -337,7 +344,16 @@ func (b layoutBBox) centre() (float64, float64) { return (b.MinX + b.MaxX) / 2, 
 // legalise keeps every legal main and moves each illegal one to the nearest legal
 // grid place (any allowed rotation, its own first). Larger footprints go first.
 func (s *spreadSearch) legalise(cfg []spreadPose) ([]spreadPose, bool) {
+	out, stuck := s.legaliseStuck(cfg)
+	return out, len(stuck) == 0
+}
+
+// legaliseStuck is legalise that carries on past a main with no legal place: it
+// returns the mains (plan indices) it could not place, left at their pose in cfg
+// and not counted against the others.
+func (s *spreadSearch) legaliseStuck(cfg []spreadPose) ([]spreadPose, []int) {
 	n := len(cfg)
+	var stuck []int
 	out := append([]spreadPose(nil), cfg...)
 	order := make([]int, n)
 	for k := range order {
@@ -392,12 +408,13 @@ func (s *spreadSearch) legalise(cfg []spreadPose) ([]spreadPose, bool) {
 			}
 		}
 		if math.IsInf(bestD, 1) {
-			return nil, false
+			stuck = append(stuck, k)
+			continue
 		}
 		out[k] = best
 		done = append(done, bestPl)
 	}
-	return out, true
+	return out, stuck
 }
 
 // forceSeed pulls each main toward the parts it connects to (its RF chip toward
@@ -643,12 +660,63 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 	rf rfCtx, base *lsResult, eval func(map[int]spreadPose) (*lsResult, error)) (map[int]spreadPose, *lsSpreadSummary, []lsIssue) {
 	baseScore, baseSum := spreadScore(base, rf)
 	sum := &lsSpreadSummary{Before: baseSum, After: baseSum, Evaluations: 1}
-	p, info, extra := spreadSetup(posed, opt, pre, movable, lockedRoute, poly)
-	sum.Mains, sum.Skipped = info.mains, info.skipped
-	if p == nil {
-		sum.Outcome = info.outcome
-		return nil, sum, extra
+	// A main with no legal place anywhere (the board as drawn is too crowded)
+	// stays where it is as an obstacle and the others are spread around it.
+	pinned := map[int]bool{}
+	var p *spreadPlan
+	var s *spreadSearch
+	var cur, seed1 []spreadPose
+	var antPull [][2]float64
+	for {
+		var info spreadInfo
+		var extra []lsIssue
+		p, info, extra = spreadSetup(posed, opt, pre, movable, lockedRoute, poly, pinned)
+		sum.Mains, sum.Skipped = info.mains, info.skipped
+		if p == nil {
+			sum.Outcome = info.outcome
+			if info.outcome == spreadOutcomeNoFit && spreadMainOverlaps(base) > 0 {
+				extra = spreadNoFit(true)
+			}
+			return nil, sum, extra
+		}
+		s, cur, seed1, antPull = newSpreadSearch(ap, posed, opt, pre, p, rf)
+		_, stuck := s.legaliseStuck(cur)
+		if len(stuck) == 0 {
+			break
+		}
+		for _, k := range stuck {
+			pinned[p.mains[k].idx] = true
+		}
 	}
+	// Only mains that move are posed, in the search and in the answer alike: a
+	// posed main frees its satellites, so posing an unchanged one would score a
+	// re-planned neighbourhood the answer never delivers.
+	s.cur = cur
+	s.base = spreadCountsOf(base)
+	s.repair = spreadMainOverlaps(base) > 0
+	s.eval = func(cfg []spreadPose) (*lsResult, error) { return eval(s.moved(cfg)) }
+	baseE := spreadEval{res: base, score: baseScore}
+	s.cache[spreadKey(cur)] = baseE
+	s.run(cur, baseE, seed1, antPull)
+	best, bestE := s.pick, s.pickE // the best candidate that adds no problem, crossings included
+	sum.Evaluations, sum.Rejected = s.used, s.rejected
+	if !s.found && spreadMainOverlaps(base) > 0 {
+		sum.Outcome = spreadOutcomeNoFit
+		return nil, sum, spreadNoFit(true) // overlapping chips and no legal place for them
+	}
+	if best == nil || bestE.score >= baseScore-1e-6 || len(s.moved(best)) == 0 {
+		sum.Outcome = spreadOutcomeNoBetter
+		return nil, sum, []lsIssue{{Severity: "P3", Message: spreadNoBetterMessage, Fix: "the chips are already placed better than any spread found; move them by hand if needed"}}
+	}
+	_, sum.After = spreadScore(bestE.res, rf)
+	sum.Improved, sum.Outcome = true, spreadOutcomeImproved
+	return s.moved(best), sum, nil
+}
+
+// newSpreadSearch sets up the search over plan p: the current poses, the packed
+// seed, the allowed rotations, the antenna zones and the pull of each RF chip
+// toward its antenna.
+func newSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, p *spreadPlan, rf rfCtx) (*spreadSearch, []spreadPose, []spreadPose, [][2]float64) {
 	seedPos, _, packed := p.packSeed()
 	s := &spreadSearch{p: p, ap: ap, rf: rf, budget: spreadBudget(len(ap)), used: 1, cache: map[string]spreadEval{}, rng: spreadSeed}
 	n := len(p.mains)
@@ -691,27 +759,5 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 		}
 		s.zones = append(s.zones, rfAntennaZone(box, tx, ty))
 	}
-	// Only mains that move are posed, in the search and in the answer alike: a
-	// posed main frees its satellites, so posing an unchanged one would score a
-	// re-planned neighbourhood the answer never delivers.
-	s.cur = cur
-	s.base = spreadCountsOf(base)
-	s.repair = spreadMainOverlaps(base) > 0
-	s.eval = func(cfg []spreadPose) (*lsResult, error) { return eval(s.moved(cfg)) }
-	baseE := spreadEval{res: base, score: baseScore}
-	s.cache[spreadKey(cur)] = baseE
-	s.run(cur, baseE, seed1, antPull)
-	best, bestE := s.pick, s.pickE // the best candidate that adds no problem, crossings included
-	sum.Evaluations, sum.Rejected = s.used, s.rejected
-	if !s.found && spreadMainOverlaps(base) > 0 {
-		sum.Outcome = spreadOutcomeNoFit
-		return nil, sum, spreadNoFit() // overlapping chips and no legal place for them
-	}
-	if best == nil || bestE.score >= baseScore-1e-6 || len(s.moved(best)) == 0 {
-		sum.Outcome = spreadOutcomeNoBetter
-		return nil, sum, []lsIssue{{Severity: "P3", Message: spreadNoBetterMessage, Fix: "the chips are already placed better than any spread found; move them by hand if needed"}}
-	}
-	_, sum.After = spreadScore(bestE.res, rf)
-	sum.Improved, sum.Outcome = true, spreadOutcomeImproved
-	return s.moved(best), sum, nil
+	return s, cur, seed1, antPull
 }
