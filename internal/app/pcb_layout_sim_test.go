@@ -1205,3 +1205,20 @@ func TestLayoutSimulate_ReflowNeighbourOfMovedChip(t *testing.T) {
 	}
 	simNoOverlaps(t, away)
 }
+
+// Without reflow (the spread's second pass), moving U2 away leaves U1's
+// satellites where they are: only parts the move overlaps are re-planned.
+func TestLayoutSimulate_NoReflowLeavesNeighbourSatellites(t *testing.T) {
+	tidy := simTidy(t, simLdoSnap(t))
+	so := lsSimOptions{KeepUnmoved: true, noReflow: true}
+	r, err := simulatePcbLayoutOpts(tidy, simPoses(tidy.SemanticSHA256, lsPose{PrimitiveID: "p-u2", X: fp(2500), Y: fp(-1500), Rotation: fp(0)}), true, so)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range r.Components {
+		if c.Owner == "U1" && c.Role == "satellite" && c.Moved {
+			t.Errorf("%s (U1's satellite) was re-planned although nothing overlaps it", c.Designator)
+		}
+	}
+	simNoOverlaps(t, r)
+}

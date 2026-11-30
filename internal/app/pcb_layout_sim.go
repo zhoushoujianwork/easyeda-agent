@@ -60,6 +60,11 @@ type lsSimOptions struct {
 	Anchors     map[string]bool // --anchor: designators forced into the main set
 	ExcludeMain map[string]bool // --exclude-main: designators barred from it
 	Spread      bool            // --spread: re-distribute the spreadable main chips over the board first
+	// noReflow (with KeepUnmoved): a posed part displaces only the satellites it
+	// overlaps, not every satellite of the chips near it (see simPlanKeepUnmoved).
+	// The spread's second pass uses it on boards where re-planning the
+	// neighbourhood of every moved chip loses parts (internal; no flag).
+	noReflow bool
 }
 
 // ── output ───────────────────────────────────────────────────────────────────
@@ -628,7 +633,30 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			}
 			return simulatePcbLayoutOpts(snap, &file, true, plain)
 		}
-		pos, sum, extra := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base, eval)
+		pos, sum, extra := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base, false, eval)
+		// Dense boards: moving one chip re-plans every satellite of the chips near
+		// it, and the packer cannot re-fit what a designer packed by hand, so every
+		// candidate loses parts. If nothing better was found, search again with a
+		// moved chip displacing only the satellites it actually overlaps.
+		if pos == nil && sum.Outcome == spreadOutcomeNoBetter && so.KeepUnmoved && !so.noReflow {
+			plain.noReflow = true
+			base2 := base
+			if havePoses {
+				if base2, err = simulatePcbLayoutOpts(snap, pf, havePoses, plain); err != nil {
+					return nil, err
+				}
+			}
+			pos2, sum2, extra2 := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base2, true, eval)
+			sum2.Evaluations += sum.Evaluations
+			sum2.Rejected += sum.Rejected
+			if pos2 != nil {
+				pos, extra, so.noReflow = pos2, extra2, true
+			}
+			sum = sum2
+			if pos2 == nil {
+				sum.Outcome = spreadOutcomeNoBetter
+			}
+		}
 		spreadSum = sum
 		issues = append(issues, extra...)
 		if pos != nil {
@@ -659,7 +687,7 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			opt.owners[strings.ToUpper(strings.TrimSpace(ap[s].designator))] = strings.ToUpper(strings.TrimSpace(ap[mi].designator))
 		}
 		var extra []lsIssue
-		moves, diags, info, displaced, extra = simPlanKeepUnmoved(ap, posed, opt, pre, posedIdx)
+		moves, diags, info, displaced, extra = simPlanKeepUnmoved(ap, posed, opt, pre, posedIdx, !so.noReflow)
 		issues = append(issues, extra...)
 	} else {
 		moves, diags, info = planAutoPlaceDetailed(posed, opt)
@@ -1039,7 +1067,7 @@ func simUnion(a, b layoutBBox) layoutBBox {
 // round it was freed. Before that, every chip near a posed part's old zone or new
 // body (simReflowMil) has all its satellites freed too ("reflow"), named after the
 // smallest such posed designator; `orig` is the board before the poses.
-func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, posedIdx map[int]bool) ([]apMove, []apDiag, apPlanInfo, map[int]string, []lsIssue) {
+func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, posedIdx map[int]bool, reflow bool) ([]apMove, []apDiag, apPlanInfo, map[int]string, []lsIssue) {
 	free := map[int]bool{}
 	displaced := map[int]string{}
 	chainOf := map[int][]int{} // antenna → its chain members
@@ -1140,7 +1168,7 @@ func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, pos
 		}
 	}
 	for _, m := range pre.Mains {
-		if posedIdx[m] {
+		if !reflow || posedIdx[m] {
 			continue
 		}
 		z, ok := zone(m)

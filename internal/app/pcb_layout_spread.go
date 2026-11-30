@@ -87,6 +87,9 @@ type spreadPlan struct {
 	wMO      [][]float64
 	obstIdx  []int // posed index of each obstacle column
 	gap      float64
+	// sats are the bodies of the satellites each main owns, where they stand now
+	// (used when a moved main may only displace what it overlaps: keepSats).
+	sats [][]spreadBlock
 }
 
 // simSpreadMains returns the anchor pose (x, y) of every spreadable main, keyed by
@@ -241,7 +244,11 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 			continue
 		}
 		if _, owned := pre.Owner[i]; movable[i] && owned {
-			if _, follows := isMain[pre.Owner[i]]; follows {
+			if k, follows := isMain[pre.Owner[i]]; follows {
+				if p.sats == nil {
+					p.sats = make([][]spreadBlock, len(mains))
+				}
+				p.sats[k] = append(p.sats[k], spreadBlock{box: compBox(c), side: c.side()})
 				continue // re-planned around its spread chip
 			}
 		}

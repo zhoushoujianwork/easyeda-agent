@@ -174,3 +174,27 @@ func TestLayoutSpread_AnswerAddsNoCrossings(t *testing.T) {
 		}
 	}
 }
+
+// With keepSats a moved main may not land on the satellites of a main that stays;
+// without it (or when that main moves too) it may.
+func TestLayoutSpread_KeepSatsBlocksStayingSatellites(t *testing.T) {
+	p := &spreadPlan{
+		board: layoutBBox{MinX: 0, MinY: 0, MaxX: 2000, MaxY: 2000},
+		mains: []spreadMain{{idx: 0, w: 100, h: 100}, {idx: 1, w: 100, h: 100}},
+		W:     []float64{100, 100}, H: []float64{100, 100},
+		sats: [][]spreadBlock{nil, {{box: layoutBBox{MinX: 500, MinY: 500, MaxX: 560, MaxY: 530}}}},
+	}
+	cur := []spreadPose{{100, 100, 0}, {1500, 1500, 0}}
+	onSat := []spreadPose{{530, 515, 0}, {1500, 1500, 0}}
+	for _, keep := range []bool{false, true} {
+		s := &spreadSearch{p: p, cur: cur, keepSats: keep}
+		pl := spreadPlaced{fp: layoutBBox{MinX: 480, MinY: 465, MaxX: 580, MaxY: 565}}
+		if got := s.clearsStaying(onSat, 0, pl); got == keep {
+			t.Errorf("keepSats=%v: clearsStaying = %v", keep, got)
+		}
+		both := []spreadPose{{530, 515, 0}, {1200, 1200, 0}} // the owner moves too: its satellites go with it
+		if !s.clearsStaying(both, 0, pl) {
+			t.Errorf("keepSats=%v: the satellites of a moving main must not block", keep)
+		}
+	}
+}
