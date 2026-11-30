@@ -80,16 +80,24 @@ type spreadSearch struct {
 	rng      uint64
 	found    bool         // a legal configuration other than the current one was evaluated
 	cur      []spreadPose // the mains' current poses: an unchanged main is never re-posed
-	base     spreadCounts // a candidate with more of any of these is never taken
+	base     spreadCounts // a candidate with more P1, P2 or unplaced parts is never taken
+	repair   bool         // the current board has overlapping mains: more crossings are allowed
+	pick     []spreadPose // best-scoring fresh evaluation that adds no crossings (the answer)
+	pickE    spreadEval
 }
 
 // spreadCounts are the problems a spread may never add: P1 (with overlapping
-// main chips), P2 and unplaced parts. Trading them for shorter airwire is how a
-// "better" score could hand back a worse board.
-type spreadCounts struct{ p1, p2, unplaced int }
+// main chips), P2, unplaced parts and airwire crossings. Trading them for shorter
+// airwire is how a "better" score could hand back a worse board. P1, P2 and
+// unplaced parts are a hard gate (worseThan: the search never steps there).
+// Crossings are only checked on the answer (score keeps the best candidate that
+// adds none): the search may pass through such states, otherwise it gets stuck
+// (an inductor kept away from an antenna made 5341704A trade 22 crossings for 3k
+// mil airwire, and a hard crossing gate then found nothing at all).
+type spreadCounts struct{ p1, p2, unplaced, crossings int }
 
 func spreadCountsOf(res *lsResult) spreadCounts {
-	c := spreadCounts{p1: spreadMainOverlaps(res), unplaced: res.Metrics.Unplaced}
+	c := spreadCounts{p1: spreadMainOverlaps(res), unplaced: res.Metrics.Unplaced, crossings: res.Metrics.Crossings}
 	for _, is := range res.Issues {
 		switch is.Severity {
 		case "P1":
@@ -205,13 +213,16 @@ func compBox(c apComp) layoutBBox {
 	return layoutBBox{MinX: c.minX, MinY: c.minY, MaxX: c.maxX, MaxY: c.maxY}
 }
 
-// footprint is the bbox grown by the planner gap; an RF module keeps none on its
-// antenna end (it sits on the board edge). zone is the module's antenna zone, or
-// empty. The satellite ring only shapes the seeds: whether the satellites fit is
-// for the real pipeline to say (unplaced and distance issues cost score).
+// footprint is the bbox grown by half the planner gap, or by the (capped)
+// satellite ring when the main owns satellites (spreadFootprintMargin), so two
+// chips cannot be pushed so close that the decoupling parts of one have no room.
+// An RF module keeps no margin on its antenna end (it sits on the board edge).
+// zone is the module's antenna zone, or empty. Whether the satellites really fit
+// is still for the real pipeline to say (unplaced and distance issues cost score).
 func (s *spreadSearch) footprint(k int, c apComp) (fp layoutBBox, zone layoutBBox, hasZone, ok bool) {
 	b := compBox(c)
-	fp = apInflate(b, s.p.gap/2)
+	m := s.p.mains[k]
+	fp = apInflate(b, spreadFootprintMargin(b.MaxX-b.MinX, b.MaxY-b.MinY, m.sat, m.satSide, s.p.gap))
 	if !s.rf.modules[rfKey(c.designator)] {
 		return fp, zone, false, true
 	}
@@ -491,6 +502,9 @@ func (s *spreadSearch) score(cfg []spreadPose) (spreadEval, bool) {
 	}
 	e := spreadEval{res: res, score: sc}
 	s.cache[key] = e
+	if !math.IsInf(sc, 1) && (s.repair || res.Metrics.Crossings <= s.base.crossings) && (s.pick == nil || sc < s.pickE.score-1e-9) {
+		s.pick, s.pickE = append([]spreadPose(nil), cfg...), e
+	}
 	return e, true
 }
 
@@ -682,16 +696,18 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 	// re-planned neighbourhood the answer never delivers.
 	s.cur = cur
 	s.base = spreadCountsOf(base)
+	s.repair = spreadMainOverlaps(base) > 0
 	s.eval = func(cfg []spreadPose) (*lsResult, error) { return eval(s.moved(cfg)) }
 	baseE := spreadEval{res: base, score: baseScore}
 	s.cache[spreadKey(cur)] = baseE
-	best, bestE := s.run(cur, baseE, seed1, antPull)
+	s.run(cur, baseE, seed1, antPull)
+	best, bestE := s.pick, s.pickE // the best candidate that adds no problem, crossings included
 	sum.Evaluations, sum.Rejected = s.used, s.rejected
 	if !s.found && spreadMainOverlaps(base) > 0 {
 		sum.Outcome = spreadOutcomeNoFit
 		return nil, sum, spreadNoFit() // overlapping chips and no legal place for them
 	}
-	if bestE.score >= baseScore-1e-6 || len(s.moved(best)) == 0 {
+	if best == nil || bestE.score >= baseScore-1e-6 || len(s.moved(best)) == 0 {
 		sum.Outcome = spreadOutcomeNoBetter
 		return nil, sum, []lsIssue{{Severity: "P3", Message: spreadNoBetterMessage, Fix: "the chips are already placed better than any spread found; move them by hand if needed"}}
 	}
