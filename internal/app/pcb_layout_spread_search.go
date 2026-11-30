@@ -676,7 +676,7 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 	if !s.found && spreadMainOverlaps(base) > 0 {
 		return nil, sum, spreadNoFit() // overlapping chips and no legal place for them
 	}
-	if bestE.score >= baseScore-1e-6 || spreadKey(best) == spreadKey(cur) {
+	if bestE.score >= baseScore-1e-6 || len(s.moved(best)) == 0 {
 		return nil, sum, []lsIssue{{Severity: "P3", Message: spreadNoBetterMessage, Fix: "the chips are already placed better than any spread found; move them by hand if needed"}}
 	}
 	_, sum.After = spreadScore(bestE.res, rf)
