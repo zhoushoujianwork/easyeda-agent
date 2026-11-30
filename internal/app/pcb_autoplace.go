@@ -294,6 +294,10 @@ type apOptions struct {
 	// one-way packer pushed C1/C3 up into the ESP32 antenna keep-out.
 	keepouts []layoutBBox
 	board    *layoutBBox
+	// compKeepouts are the regions that forbid components (rule no-components),
+	// with the side they forbid (1 top, 2 bottom, 0 both). Only the spread uses
+	// them for main chips: a no-pours region does not keep a chip out.
+	compKeepouts []spreadBlock
 	// fixed are virtual PCB group members (#173, upper-cased designators): never
 	// moved. A fixed satellite stays put and becomes a keep-out for the others;
 	// a fixed main stays an anchor and vetoes multi-chip spacing.

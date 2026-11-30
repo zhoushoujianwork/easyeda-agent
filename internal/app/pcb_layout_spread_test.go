@@ -451,7 +451,7 @@ func TestLayoutSpread_LockedRoutingMainStays(t *testing.T) {
 func TestLayoutSpread_KeepoutsAreAvoided(t *testing.T) {
 	snap := simSpreadSnap(t)
 	// A keep-out over the whole lower-left of the board, where the shelf starts.
-	snap.Copper.Regions = []any{map[string]any{"primitiveId": "ko", "layer": 12, "ruleType": []any{5, 6, 7, 8}, "geometryAvailable": true,
+	snap.Copper.Regions = []any{map[string]any{"primitiveId": "ko", "layer": 12, "ruleType": []any{2, 5, 6, 7, 8}, "geometryAvailable": true,
 		"source": pointsPolygonSource([][2]float64{{0, 0}, {900, 0}, {900, 500}, {0, 500}})}}
 	simRehash(t, snap)
 	r := spreadRun(t, snap, lsSimOptions{KeepUnmoved: true})
@@ -476,7 +476,7 @@ func TestLayoutSpread_DoesNotFitLeavesMainsInPlace(t *testing.T) {
 			t.Errorf("keep=%v: want outcome %q, got %+v", keep, spreadOutcomeNoFit, r.Spread)
 		}
 		// Nothing moved, so it is information (P3), not a problem the spread added.
-		if !simHasIssue(r, "P3", "", "spread: the main chips do not fit on the board; left in place") {
+		if !simHasIssue(r, "P3", "", spreadOverlapMessage) {
 			t.Errorf("keep=%v: want the P3 does-not-fit issue, got %+v", keep, r.Issues)
 		}
 		for _, c := range spreadMainsOf(r) {
@@ -751,7 +751,7 @@ func TestLayoutSpread_SetupSkipReasons(t *testing.T) {
 	pre := apPlanInfo{Mains: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}}
 	lockedRoute := make([]bool, len(posed))
 	lockedRoute[3] = true
-	p, info, _ := spreadSetup(posed, opt, pre, map[int]bool{}, lockedRoute, nil)
+	p, info, _ := spreadSetup(posed, opt, pre, map[int]bool{}, lockedRoute, nil, nil)
 	if p == nil || info.mains != 3 || len(p.mains) != 3 {
 		t.Fatalf("want 3 spreadable mains, got info %+v plan %v", info, p)
 	}
@@ -765,11 +765,11 @@ func TestLayoutSpread_SetupSkipReasons(t *testing.T) {
 	}
 
 	// Skips and the outcome are kept when there is no plan.
-	_, info, extra := spreadSetup(posed[1:3], opt, apPlanInfo{Mains: []int{0, 1}}, map[int]bool{}, nil, nil)
+	_, info, extra := spreadSetup(posed[1:3], opt, apPlanInfo{Mains: []int{0, 1}}, map[int]bool{}, nil, nil, nil)
 	if info.outcome != spreadOutcomeNothingToMove || info.mains != 0 || len(info.skipped) != 2 || len(extra) != 1 {
 		t.Errorf("nothing to move: info %+v extra %+v", info, extra)
 	}
-	_, info, _ = spreadSetup(posed[:1], apOptions{}, apPlanInfo{Mains: []int{0}}, map[int]bool{}, nil, nil)
+	_, info, _ = spreadSetup(posed[:1], apOptions{}, apPlanInfo{Mains: []int{0}}, map[int]bool{}, nil, nil, nil)
 	if info.outcome != spreadOutcomeNoOutline || info.mains != 1 {
 		t.Errorf("no outline: info %+v", info)
 	}
@@ -894,5 +894,89 @@ func TestLayoutSim_KeepUnmovedIndependentOfDumpOrder(t *testing.T) {
 		if !bytes.Equal(ja, jb) {
 			t.Errorf("%s differ between the dump and the reversed dump:\n%s\n%s", part.what, ja, jb)
 		}
+	}
+}
+
+// Only a no-components region keeps a main chip out, on its own side.
+func TestLayoutSpread_CompKeepoutByRuleAndLayer(t *testing.T) {
+	box := layoutBBox{MinX: 0, MinY: 0, MaxX: 10, MaxY: 10}
+	cases := []struct {
+		layer int
+		rules []int
+		ok    bool
+		side  int
+	}{
+		{1, []int{7}, false, 0},           // no-pours only
+		{12, []int{5, 6, 7, 8}, false, 0}, // no wires / fills / pours / inner
+		{1, []int{2, 7}, true, 1},         // top
+		{2, []int{2}, true, 2},            // bottom
+		{12, []int{2}, true, 0},           // multi-layer: both sides
+		{15, []int{2}, true, 0},           // inner layer: both sides
+	}
+	for _, c := range cases {
+		b, ok := spreadCompKeepout(pcbKeepRegion{Layer: c.layer, RuleTypes: c.rules, BBox: &box})
+		if ok != c.ok || ok && (b.side != c.side || b.box != box) {
+			t.Errorf("layer %d rules %v: got %+v ok=%v, want ok=%v side %d", c.layer, c.rules, b, ok, c.ok, c.side)
+		}
+	}
+}
+
+// A no-pours region over the whole board does not stop the spread; a
+// no-components one leaves every chip without a place.
+func TestLayoutSpread_NoPoursRegionDoesNotBlockMains(t *testing.T) {
+	whole := pointsPolygonSource([][2]float64{{0, 0}, {2000, 0}, {2000, 900}, {0, 900}})
+	for _, rule := range []int{7, 2} {
+		snap := simSpreadSnap(t)
+		snap.Copper.Regions = []any{map[string]any{"primitiveId": "ko", "layer": 12, "ruleType": []any{rule}, "geometryAvailable": true, "source": whole}}
+		simRehash(t, snap)
+		r := spreadRun(t, snap, lsSimOptions{KeepUnmoved: true})
+		if r.Spread == nil {
+			t.Fatalf("rule %d: no spread summary", rule)
+		}
+		if noFit := r.Spread.Outcome == spreadOutcomeNoFit; noFit != (rule == 2) {
+			t.Errorf("rule %d: outcome %q (%+v)", rule, r.Spread.Outcome, r.Spread)
+		}
+		if rule == 2 {
+			spreadWantSpread(t, r, spreadOutcomeNoFit, "U1=no-place", "U2=no-place", "U3=no-place", "U4=no-place")
+		}
+	}
+}
+
+// A chip with no legal place anywhere stays where it is; the others are spread
+// around it instead of the whole board giving up.
+func TestLayoutSpread_NoPlaceMainStaysOthersSpread(t *testing.T) {
+	snap := simSpreadSnap(t)
+	big := spChip("U5", 1475, 450, "E1", "E2", "E3", "E4", "E5")
+	for i := range big.Pads {
+		big.Pads[i].X = 1475 - 40 + 20*float64(i)
+	}
+	big = simPart("p-u5", "U5", "IC", 1475, 450, 1050, 200, false, big.Pads...)
+	snap.Components = append(snap.Components, big)
+	// The right half forbids components: U5 (1050 mil wide) fits nowhere else.
+	snap.Copper.Regions = []any{map[string]any{"primitiveId": "ko", "layer": 12, "ruleType": []any{2}, "geometryAvailable": true,
+		"source": pointsPolygonSource([][2]float64{{1000, 0}, {2000, 0}, {2000, 900}, {1000, 900}})}}
+	simRehash(t, snap)
+	r := spreadRun(t, snap, lsSimOptions{KeepUnmoved: true})
+	spreadWantSpread(t, r, spreadOutcomeImproved, "U5=no-place")
+	if c := simComp(t, r, "U5"); c.Moved {
+		t.Errorf("U5 has no place and must stay: %+v", c)
+	}
+	for _, des := range []string{"U1", "U2", "U3", "U4"} {
+		if spreadVia(r, des) != "spread" {
+			t.Errorf("%s was not spread", des)
+		}
+	}
+}
+
+// Main chips drawn edge to edge (overlap within 1 mil) do not overlap.
+func TestLayoutSpread_TouchingMainsDoNotOverlap(t *testing.T) {
+	mk := func(minX float64) lsComponent {
+		return lsComponent{Role: "main", Layer: 1, BBox: &layoutBBox{MinX: minX, MinY: 0, MaxX: minX + 100, MaxY: 100}}
+	}
+	if n := spreadMainOverlaps(&lsResult{Components: []lsComponent{mk(0), mk(99.5)}}); n != 0 {
+		t.Errorf("0.5 mil overlap counted: %d", n)
+	}
+	if n := spreadMainOverlaps(&lsResult{Components: []lsComponent{mk(0), mk(98)}}); n != 1 {
+		t.Errorf("2 mil overlap not counted: %d", n)
 	}
 }

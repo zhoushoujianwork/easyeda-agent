@@ -28,18 +28,21 @@ import (
 )
 
 const (
-	spreadSatAreaFactor = 2.5  // ring area reserved per unit of satellite bbox area
-	spreadRingCapSides  = 1.5  // a legal footprint reserves at most this many rows of the largest satellite (plus gap/2)
-	spreadSwapPasses    = 8    // pairwise swap passes over the order
-	spreadBisectSteps   = 30   // centring bisection steps
-	spreadPolyStepMil   = 10.0 // x step when the board polygon rejects a slot
-	spreadRowStepMil    = 25.0 // largest y step over a row nothing fits in
-	spreadMinAdvanceMil = 0.01 // smallest x advance past a blocker
-	spreadMaxRows       = 4000 // guard against a pathological scan
-	spreadWeightEps     = 1e-9 // ties in connection weight
-	spreadCostEps       = 1e-9 // a swap must drop the cost by more than this
-	spreadNoFitMessage  = "spread: the main chips do not fit on the board; left in place"
-	spreadNoMainMessage = "spread: no main chip to spread"
+	spreadSatAreaFactor  = 2.5  // ring area reserved per unit of satellite bbox area
+	spreadRingCapSides   = 1.5  // a legal footprint reserves at most this many rows of the largest satellite (plus gap/2)
+	spreadSwapPasses     = 8    // pairwise swap passes over the order
+	spreadBisectSteps    = 30   // centring bisection steps
+	spreadPolyStepMil    = 10.0 // x step when the board polygon rejects a slot
+	spreadRowStepMil     = 25.0 // largest y step over a row nothing fits in
+	spreadMinAdvanceMil  = 0.01 // smallest x advance past a blocker
+	spreadMaxRows        = 4000 // guard against a pathological scan
+	spreadWeightEps      = 1e-9 // ties in connection weight
+	spreadCostEps        = 1e-9 // a swap must drop the cost by more than this
+	spreadNoFitMessage   = "spread: the main chips do not fit on the board; left in place"
+	spreadOverlapMessage = "spread: main chips overlap on the board as drawn and have no legal place; left in place"
+	pcbRuleNoComponents  = 2   // keep-out region rule type that forbids components
+	spreadOverlapTolMil  = 1.0 // main chips that overlap by no more than this (touching edges) do not overlap
+	spreadNoMainMessage  = "spread: no main chip to spread"
 )
 
 // Outcome of a --spread run (lsSpreadSummary.Outcome) and why a main is left out
@@ -55,6 +58,7 @@ const (
 	spreadSkipFixed            = "fixed"
 	spreadSkipAngle            = "angle"
 	spreadSkipNoBBox           = "no-bbox"
+	spreadSkipNoPlace          = "no-place" // no legal place on the board: kept where it is, an obstacle for the others
 )
 
 type spreadMain struct {
@@ -89,13 +93,13 @@ type spreadPlan struct {
 // its index in posed, or nil with an issue when it moves nothing. posed already
 // carries the user poses; a posed main only contributes its rotation (its bbox).
 func simSpreadMains(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]bool, lockedRoute []bool, poly [][2]float64) (map[int][2]float64, []lsIssue) {
-	p, _, extra := spreadSetup(posed, opt, pre, movable, lockedRoute, poly)
+	p, _, extra := spreadSetup(posed, opt, pre, movable, lockedRoute, poly, nil)
 	if p == nil {
 		return nil, extra
 	}
 	pos, _, ok := p.packSeed()
 	if !ok {
-		return nil, spreadNoFit()
+		return nil, spreadNoFit(false)
 	}
 	out := make(map[int][2]float64, len(p.mains))
 	for k, m := range p.mains {
@@ -104,8 +108,33 @@ func simSpreadMains(posed []apComp, opt apOptions, pre apPlanInfo, movable map[i
 	return out, nil
 }
 
-func spreadNoFit() []lsIssue {
+// spreadNoFit explains a spread that moved nothing because no main chip has a
+// legal place; overlap says the chips already overlap as drawn.
+func spreadNoFit(overlap bool) []lsIssue {
+	if overlap {
+		return []lsIssue{{Severity: "P3", Message: spreadOverlapMessage, Fix: "separate the overlapping chips by hand, or demote one with --exclude-main"}}
+	}
 	return []lsIssue{{Severity: "P3", Message: spreadNoFitMessage, Fix: "enlarge the board, move connectors/antennas or keep-outs away, or demote a chip with --exclude-main"}}
+}
+
+// spreadCompKeepout is the main-chip blocker of a keep-out region: only a region
+// with the no-components rule keeps a chip out, on its own side (top or bottom
+// layer) or on both (multi-layer, inner layers). No-pours / no-wires regions do
+// not forbid parts.
+func spreadCompKeepout(r pcbKeepRegion) (spreadBlock, bool) {
+	if r.BBox == nil {
+		return spreadBlock{}, false
+	}
+	for _, rule := range r.RuleTypes {
+		if rule == pcbRuleNoComponents {
+			side := 0
+			if r.Layer == 1 || r.Layer == 2 {
+				side = r.Layer
+			}
+			return spreadBlock{box: *r.BBox, side: side}, true
+		}
+	}
+	return spreadBlock{}, false
 }
 
 // spreadInfo is what spreadSetup learned about the main chips, kept even when it
@@ -120,8 +149,11 @@ type spreadInfo struct {
 // spreadSetup collects the spreadable mains, the packing area, the blockers and
 // the connection weights. A nil plan comes with the issue that explains it and
 // the outcome it stands for.
-func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]bool, lockedRoute []bool, poly [][2]float64) (*spreadPlan, spreadInfo, []lsIssue) {
-	noFit := spreadNoFit()
+//
+// pinned (posed indices) are mains that had no legal place in an earlier pass:
+// they stay where they are as obstacles, skipped as no-place.
+func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]bool, lockedRoute []bool, poly [][2]float64, pinned map[int]bool) (*spreadPlan, spreadInfo, []lsIssue) {
+	noFit := spreadNoFit(false)
 	var info spreadInfo
 	var mains []spreadMain
 	isMain := map[int]int{}
@@ -141,6 +173,8 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 			reason = spreadSkipFixed
 		case math.Abs(r-math.Round(r/90)*90) > 1e-6:
 			reason = spreadSkipAngle // a pose must be a multiple of 90°: an odd angle stays where it is
+		case pinned[i]:
+			reason = spreadSkipNoPlace
 		}
 		if reason != "" {
 			info.skipped = append(info.skipped, lsSpreadSkip{Designator: strings.TrimSpace(c.designator), Reason: reason})
@@ -151,6 +185,10 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 	}
 	sort.SliceStable(info.skipped, func(a, b int) bool { return simDesLess(info.skipped[a].Designator, info.skipped[b].Designator) })
 	info.mains = len(mains)
+	if len(mains) == 0 && len(pinned) > 0 {
+		info.outcome = spreadOutcomeNoFit
+		return nil, info, noFit
+	}
 	if len(mains) == 0 {
 		info.outcome = spreadOutcomeNothingToMove
 		return nil, info, []lsIssue{{Severity: "P3", Message: spreadNoMainMessage, Fix: "pin a chip with --anchor, or unlock the chip to spread"}}
@@ -196,9 +234,7 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 		return nil, info, noFit
 	}
 	p := &spreadPlan{board: board, poly: poly, mains: mains, gap: opt.gap}
-	for _, ko := range opt.keepouts {
-		p.blockers = append(p.blockers, spreadBlock{box: ko})
-	}
+	p.blockers = append(p.blockers, opt.compKeepouts...)
 	var obstIdx []int
 	for i, c := range posed {
 		if _, spread := isMain[i]; spread || !c.hasBBox {
