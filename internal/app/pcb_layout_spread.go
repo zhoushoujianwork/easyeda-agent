@@ -29,6 +29,7 @@ import (
 
 const (
 	spreadSatAreaFactor = 2.5  // ring area reserved per unit of satellite bbox area
+	spreadRingCapSides  = 1.5  // a legal footprint reserves at most this many rows of the largest satellite (plus gap/2)
 	spreadSwapPasses    = 8    // pairwise swap passes over the order
 	spreadBisectSteps   = 30   // centring bisection steps
 	spreadPolyStepMil   = 10.0 // x step when the board polygon rejects a slot
@@ -272,10 +273,33 @@ func (p *spreadPlan) rings(full bool) []float64 {
 func spreadRing(w, h, satArea, satSide, gap float64) float64 {
 	r := satSide + gap
 	if satArea > 0 {
-		s := w + h
-		r = math.Max(r, (-s+math.Sqrt(s*s+4*spreadSatAreaFactor*satArea))/4)
+		r = math.Max(r, spreadRingWidth(w, h, spreadSatAreaFactor*satArea))
 	}
 	return math.Max(r, gap)
+}
+
+// spreadRingWidth is the r ≥ 0 that gives the ring around a w×h box the area
+// ringArea: (w+2r)(h+2r) − w·h = ringArea.
+func spreadRingWidth(w, h, ringArea float64) float64 {
+	if ringArea <= 0 {
+		return 0
+	}
+	s := w + h
+	return (-s + math.Sqrt(s*s+4*ringArea)) / 4
+}
+
+// spreadFootprintMargin is how far a main's legal footprint reaches beyond its bbox
+// (w×h). A main without satellites keeps gap/2 (half the clearance between two
+// chips). A main with satellites reserves the ring that gives them
+// spreadSatAreaFactor × their bbox area, but no more than spreadRingCapSides rows
+// of its largest satellite (plus gap/2), and never less than gap/2.
+func spreadFootprintMargin(w, h, satArea, satSide, gap float64) float64 {
+	m := gap / 2
+	if satArea <= 0 {
+		return m
+	}
+	r := spreadRingWidth(w, h, spreadSatAreaFactor*satArea)
+	return math.Max(m, math.Min(r, spreadRingCapSides*satSide+gap/2))
 }
 
 // spreadWeights returns the connection weights between mains and from each main to

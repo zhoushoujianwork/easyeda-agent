@@ -116,3 +116,61 @@ func TestLayoutSim_LimitIssuesUseOneRuler(t *testing.T) {
 		t.Errorf("packer part: %+v", is)
 	}
 }
+
+func TestLayoutSpread_FootprintMarginReservesSatelliteRing(t *testing.T) {
+	const gap = 40.0
+	// No satellites: half the chip clearance.
+	if got := spreadFootprintMargin(200, 200, 0, 0, gap); got != gap/2 {
+		t.Fatalf("no satellites: margin %v, want %v", got, gap/2)
+	}
+	// Small ring: the area-derived width (above gap/2, below the cap).
+	w, h, sat, side := 200.0, 200.0, 40000.0, 80.0
+	r := spreadRingWidth(w, h, spreadSatAreaFactor*sat)
+	if area := (w+2*r)*(h+2*r) - w*h; math.Abs(area-spreadSatAreaFactor*sat) > 1e-6 {
+		t.Fatalf("ring area %v, want %v", area, spreadSatAreaFactor*sat)
+	}
+	if got := spreadFootprintMargin(w, h, sat, side, gap); math.Abs(got-r) > 1e-9 || r <= gap/2 {
+		t.Fatalf("small ring: margin %v, want ring width %v (> gap/2)", got, r)
+	}
+	// Large ring: capped at spreadRingCapSides rows of the largest satellite.
+	want := spreadRingCapSides*side + gap/2
+	if got := spreadFootprintMargin(w, h, 400000, side, gap); math.Abs(got-want) > 1e-9 {
+		t.Fatalf("large ring: margin %v, want cap %v", got, want)
+	}
+	// Tiny ring: never below gap/2.
+	if got := spreadFootprintMargin(w, h, 1, side, gap); got != gap/2 {
+		t.Fatalf("tiny ring: margin %v, want %v", got, gap/2)
+	}
+}
+
+// Crossings are no hard gate (the search may pass through them) but the answer
+// never has more than the current board, unless the current board is a repair.
+func TestLayoutSpread_AnswerAddsNoCrossings(t *testing.T) {
+	for _, repair := range []bool{false, true} {
+		base := gateResult(10000, 0)
+		base.Metrics.Crossings = 5
+		more := gateResult(100, 0)
+		more.Metrics.Crossings = 6
+		same := gateResult(500, 0)
+		same.Metrics.Crossings = 5
+		s := &spreadSearch{p: &spreadPlan{mains: []spreadMain{{idx: 0}}}, cur: []spreadPose{{0, 0, 0}}, budget: 10, cache: map[string]spreadEval{}, base: spreadCountsOf(base), repair: repair}
+		s.eval = func(cfg []spreadPose) (*lsResult, error) {
+			if cfg[0].x == 1 {
+				return more, nil
+			}
+			return same, nil
+		}
+		e, _ := s.score([]spreadPose{{1, 0, 0}})
+		if math.IsInf(e.score, 1) {
+			t.Fatalf("repair=%v: an added crossing must not be a hard gate", repair)
+		}
+		s.score([]spreadPose{{2, 0, 0}})
+		want := 2.0
+		if repair {
+			want = 1
+		}
+		if s.pick == nil || s.pick[0].x != want {
+			t.Fatalf("repair=%v: pick %v, want x=%v", repair, s.pick, want)
+		}
+	}
+}
