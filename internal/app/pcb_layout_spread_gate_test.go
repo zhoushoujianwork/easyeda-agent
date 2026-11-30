@@ -42,6 +42,27 @@ func TestLayoutSpread_GateRejectsAddedProblems(t *testing.T) {
 	}
 }
 
+// Rejected counts fresh evaluations the gate refused; a cache hit is not counted again.
+func TestLayoutSpread_RejectedCountsFreshEvaluations(t *testing.T) {
+	base := gateResult(10000, 0)
+	bad, good := gateResult(100, 1), gateResult(100, 0)
+	s := &spreadSearch{p: &spreadPlan{mains: []spreadMain{{idx: 0}}}, cur: []spreadPose{{0, 0, 0}}, budget: 10, cache: map[string]spreadEval{}, base: spreadCountsOf(base)}
+	s.eval = func(cfg []spreadPose) (*lsResult, error) {
+		if cfg[0].x < 3 {
+			return bad, nil
+		}
+		return good, nil
+	}
+	for _, x := range []float64{1, 2, 1, 3} { // the second 1 is a cache hit
+		if _, ok := s.score([]spreadPose{{x, 0, 0}}); !ok {
+			t.Fatalf("x=%v not scored", x)
+		}
+	}
+	if s.rejected != 2 || s.used != 3 {
+		t.Errorf("rejected = %d, used = %d; want 2 and 3", s.rejected, s.used)
+	}
+}
+
 // Only mains whose pose changes are posed; an unchanged main keeps its satellites.
 func TestLayoutSpread_OnlyMovedMainsArePosed(t *testing.T) {
 	s := &spreadSearch{p: &spreadPlan{mains: []spreadMain{{idx: 3}, {idx: 7}, {idx: 9}}},
