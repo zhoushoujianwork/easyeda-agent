@@ -1,4 +1,4 @@
-.PHONY: help test mcp-test fmt actions api-index build install dev-build daemon dev eext eext-fresh connector lint-test blocks-audit modules-audit layout-calibrate release release-check release-build release-script-test release-smoke skill-check publish-skill publish-skill-hub skillhub-check replay demo-replay replay-sch replay-pcb
+.PHONY: help test mcp-test fmt actions api-index build install dev-build daemon dev eext eext-fresh connector lint-test blocks-audit modules-audit layout-calibrate pcb-solver-eval release release-check release-build release-script-test release-smoke skill-check publish-skill publish-skill-hub skillhub-check replay demo-replay replay-sch replay-pcb
 
 DIST := dist
 .PHONY: local-build release-assets
@@ -38,7 +38,10 @@ test: ## go test ./...
 
 .PHONY: pcb-solver-test
 pcb-solver-test: ## offline public PCB solver packages (Go only; no EDA or daemon)
-	go test ./pkg/pcbmodel ./pkg/pcblayout ./pkg/pcbrouting ./pkg/pcbsolve -count=1
+	go test ./pkg/pcbmodel ./pkg/pcblayout ./pkg/pcbrouting ./pkg/pcbsolve ./pkg/pcbsolve/evalcheck -count=1
+
+pcb-solver-eval: ## unified offline solver evaluation with independent witness verdict
+	go run ./cmd/easyeda pcb layout eval --cases pkg/pcbsolve/testdata --out bin/pcb-solver-eval.json
 
 mcp-test: build ## install MCP deps and run unit + stdio protocol tests
 	npm --prefix mcp ci --ignore-scripts

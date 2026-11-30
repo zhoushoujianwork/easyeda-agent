@@ -44,6 +44,13 @@ func TestFileCases(t *testing.T) {
 		t.Fatalf("expected at least three solver cases, got %d", len(dirs))
 	}
 	for _, dir := range dirs {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !info.IsDir() {
+			continue
+		}
 		dir := dir
 		t.Run(filepath.Base(dir), func(t *testing.T) {
 			var board pcbmodel.Board

@@ -365,6 +365,11 @@ daemon、Connector、文件系统或 EasyEDA 对象。
 搜索耗尽不归因为某个器件阻挡。初始布局阶段提前估算通道方向/容量属于下一项优化，不能
 以这里的局部修复能力宣称已经完成全局拥塞驱动布局。
 
+**A1 统一评价入口** `pcb layout eval` 在固定案例输入与预算下同时记录生产 solve 状态、
+生产独立 `pcbsolve.Check` 结论、以及由 `pkg/pcbsolve/evalcheck` 给出的 witness 判定；后者
+不调用 `Solve`/`Check`/`CheckJoint`，用独立几何算术核对人工路径。witness 只证明受限路径
+集合的可行性，`unsupported` 不等于通过，评价通过也不表示全局最优或现场 EDA 验收。
+
 ### PCB 求解的可行性、最优性与确定性
 
 **可行性**指候选在声明的完整需求下通过几何、电气及所有路径共同存在的检查；它不表示

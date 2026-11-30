@@ -29,6 +29,7 @@ coordinates. A four-layer count without explicit ordered layer roles is reported
 as incomplete; the current solver supports TOP/BOTTOM only.`,
 	}
 	cmd.AddCommand(newPcbLayoutSolveCmd(stdout, stderr))
+	cmd.AddCommand(newPcbLayoutEvalCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutCheckCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutRenderCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutSimulateCmd(stdout, stderr))
