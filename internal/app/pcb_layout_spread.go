@@ -41,6 +41,21 @@ const (
 	spreadNoMainMessage = "spread: no main chip to spread"
 )
 
+// Outcome of a --spread run (lsSpreadSummary.Outcome) and why a main is left out
+// of it (lsSpreadSkip.Reason).
+const (
+	spreadOutcomeImproved      = "improved"
+	spreadOutcomeNoBetter      = "no-better"
+	spreadOutcomeNothingToMove = "nothing-to-move"
+	spreadOutcomeNoFit         = "no-fit"
+	spreadOutcomeNoOutline     = "no-outline"
+	spreadSkipLocked           = "locked"
+	spreadSkipFixedRouting     = "fixed-routing"
+	spreadSkipFixed            = "fixed"
+	spreadSkipAngle            = "angle"
+	spreadSkipNoBBox           = "no-bbox"
+)
+
 type spreadMain struct {
 	idx        int
 	des        string
@@ -73,7 +88,7 @@ type spreadPlan struct {
 // its index in posed, or nil with an issue when it moves nothing. posed already
 // carries the user poses; a posed main only contributes its rotation (its bbox).
 func simSpreadMains(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]bool, lockedRoute []bool, poly [][2]float64) (map[int][2]float64, []lsIssue) {
-	p, extra := spreadSetup(posed, opt, pre, movable, lockedRoute, poly)
+	p, _, extra := spreadSetup(posed, opt, pre, movable, lockedRoute, poly)
 	if p == nil {
 		return nil, extra
 	}
@@ -92,25 +107,52 @@ func spreadNoFit() []lsIssue {
 	return []lsIssue{{Severity: "P3", Message: spreadNoFitMessage, Fix: "enlarge the board, move connectors/antennas or keep-outs away, or demote a chip with --exclude-main"}}
 }
 
+// spreadInfo is what spreadSetup learned about the main chips, kept even when it
+// returns no plan: how many are spreadable, which were left out and why, and the
+// outcome a nil plan stands for.
+type spreadInfo struct {
+	mains   int
+	skipped []lsSpreadSkip
+	outcome string // set when the plan is nil
+}
+
 // spreadSetup collects the spreadable mains, the packing area, the blockers and
-// the connection weights. A nil plan comes with the issue that explains it.
-func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]bool, lockedRoute []bool, poly [][2]float64) (*spreadPlan, []lsIssue) {
+// the connection weights. A nil plan comes with the issue that explains it and
+// the outcome it stands for.
+func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]bool, lockedRoute []bool, poly [][2]float64) (*spreadPlan, spreadInfo, []lsIssue) {
 	noFit := spreadNoFit()
+	var info spreadInfo
 	var mains []spreadMain
 	isMain := map[int]int{}
 	for _, i := range pre.Mains {
 		c := posed[i]
-		if !c.hasBBox || c.locked || (i < len(lockedRoute) && lockedRoute[i]) || opt.fixed[strings.ToUpper(strings.TrimSpace(c.designator))] {
-			continue
+		reason := ""
+		switch r := simNormDeg(c.rotation); {
+		case !c.hasBBox:
+			reason = spreadSkipNoBBox
+		case i < len(lockedRoute) && lockedRoute[i]:
+			// Checked before c.locked: the simulation also sets c.locked on a part
+			// with locked routing, which would otherwise hide this reason.
+			reason = spreadSkipFixedRouting
+		case c.locked:
+			reason = spreadSkipLocked
+		case opt.fixed[strings.ToUpper(strings.TrimSpace(c.designator))]:
+			reason = spreadSkipFixed
+		case math.Abs(r-math.Round(r/90)*90) > 1e-6:
+			reason = spreadSkipAngle // a pose must be a multiple of 90°: an odd angle stays where it is
 		}
-		if r := simNormDeg(c.rotation); math.Abs(r-math.Round(r/90)*90) > 1e-6 {
-			continue // a pose must be a multiple of 90°: an odd angle stays where it is
+		if reason != "" {
+			info.skipped = append(info.skipped, lsSpreadSkip{Designator: strings.TrimSpace(c.designator), Reason: reason})
+			continue
 		}
 		cx, cy := c.bboxCenter()
 		mains = append(mains, spreadMain{idx: i, des: strings.TrimSpace(c.designator), w: c.width(), h: c.height(), offX: c.x - cx, offY: c.y - cy, side: c.side()})
 	}
+	sort.SliceStable(info.skipped, func(a, b int) bool { return simDesLess(info.skipped[a].Designator, info.skipped[b].Designator) })
+	info.mains = len(mains)
 	if len(mains) == 0 {
-		return nil, []lsIssue{{Severity: "P3", Message: spreadNoMainMessage, Fix: "pin a chip with --anchor, or unlock the chip to spread"}}
+		info.outcome = spreadOutcomeNothingToMove
+		return nil, info, []lsIssue{{Severity: "P3", Message: spreadNoMainMessage, Fix: "pin a chip with --anchor, or unlock the chip to spread"}}
 	}
 	sort.SliceStable(mains, func(a, b int) bool {
 		if mains[a].des != mains[b].des {
@@ -122,7 +164,8 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 		isMain[m.idx] = k
 	}
 	if opt.board == nil {
-		return nil, []lsIssue{{Severity: "P1", Message: "spread: the dump has no usable board outline; the main chips are left in place", Fix: "take a fresh `easyeda pcb dump --include-copper` with the board outline set"}}
+		info.outcome = spreadOutcomeNoOutline
+		return nil, info, []lsIssue{{Severity: "P1", Message: "spread: the dump has no usable board outline; the main chips are left in place", Fix: "take a fresh `easyeda pcb dump --include-copper` with the board outline set"}}
 	}
 
 	// Satellites each main owns: they size its footprint ring.
@@ -148,7 +191,8 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 		board = layoutBBox{MinX: math.Max(board.MinX, pb.MinX), MinY: math.Max(board.MinY, pb.MinY), MaxX: math.Min(board.MaxX, pb.MaxX), MaxY: math.Min(board.MaxY, pb.MaxY)}
 	}
 	if board.MaxX <= board.MinX || board.MaxY <= board.MinY {
-		return nil, noFit
+		info.outcome = spreadOutcomeNoFit
+		return nil, info, noFit
 	}
 	p := &spreadPlan{board: board, poly: poly, mains: mains, gap: opt.gap}
 	for _, ko := range opt.keepouts {
@@ -186,7 +230,7 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 	}
 	p.wMM, p.wMO = spreadWeights(posed, mains, isMain, obstIdx)
 	p.obstIdx = obstIdx
-	return p, nil
+	return p, info, nil
 }
 
 // packSeed is the v1 layout: footprints with the full satellite ring, or the

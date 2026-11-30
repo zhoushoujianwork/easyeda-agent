@@ -128,6 +128,30 @@ func spreadLegal(t *testing.T, r *lsResult) {
 	}
 }
 
+// spreadSkips is the skipped list of a run as "designator=reason".
+func spreadSkips(r *lsResult) []string {
+	var out []string
+	if r.Spread != nil {
+		for _, k := range r.Spread.Skipped {
+			out = append(out, k.Designator+"="+k.Reason)
+		}
+	}
+	return out
+}
+
+func spreadWantSpread(t *testing.T, r *lsResult, outcome string, skips ...string) {
+	t.Helper()
+	if r.Spread == nil {
+		t.Fatalf("no spread summary")
+	}
+	if r.Spread.Outcome != outcome {
+		t.Errorf("outcome = %q, want %q (%+v)", r.Spread.Outcome, outcome, r.Spread)
+	}
+	if got := spreadSkips(r); strings.Join(got, ",") != strings.Join(skips, ",") {
+		t.Errorf("skipped = %v, want %v", got, skips)
+	}
+}
+
 func spreadVia(r *lsResult, des string) string {
 	m, _ := simMoveOf(r, des)
 	return m.Via
@@ -367,6 +391,11 @@ func TestLayoutSpread_LockedFixedAndExcludedMainsStay(t *testing.T) {
 	if u1 := simComp(t, r, "U1"); apOverlaps(apInflate(*u2.BBox, 40), *u1.BBox) {
 		t.Errorf("U2 %+v is within the gap of the excluded U1 %+v", *u2.BBox, *u1.BBox)
 	}
+	// An excluded chip is no main at all: it is not a spread skip either.
+	spreadWantSpread(t, r, spreadOutcomeImproved)
+	if r.Spread.Mains != 1 {
+		t.Errorf("mains = %d, want 1 (U2)", r.Spread.Mains)
+	}
 
 	// A locked main stays; the others are spread around it.
 	snap = simSpreadSnap(t)
@@ -379,6 +408,10 @@ func TestLayoutSpread_LockedFixedAndExcludedMainsStay(t *testing.T) {
 	r = spreadRun(t, snap, lsSimOptions{KeepUnmoved: true})
 	if u2 := simComp(t, r, "U2"); u2.Moved || u2.Role != "main" {
 		t.Errorf("a locked main must not move: %+v", u2)
+	}
+	spreadWantSpread(t, r, spreadOutcomeImproved, "U2=locked")
+	if r.Spread.Mains != 3 {
+		t.Errorf("mains = %d, want 3 (U1, U3, U4)", r.Spread.Mains)
 	}
 	for _, des := range []string{"U1", "U3", "U4"} {
 		c := simComp(t, r, des)
@@ -403,6 +436,10 @@ func TestLayoutSpread_LockedRoutingMainStays(t *testing.T) {
 	r := spreadRun(t, snap, lsSimOptions{KeepUnmoved: true})
 	if u3 := simComp(t, r, "U3"); u3.Moved || u3.Role != "fixed" || u3.Reason != "locked-routing" {
 		t.Errorf("U3 with locked routing must stay fixed: %+v", u3)
+	}
+	spreadWantSpread(t, r, spreadOutcomeImproved, "U3=fixed-routing")
+	if r.Spread.Mains != 3 {
+		t.Errorf("mains = %d, want 3", r.Spread.Mains)
 	}
 	for _, des := range []string{"U1", "U2", "U4"} {
 		if c := simComp(t, r, des); !c.Moved || spreadVia(r, des) != "spread" || apOverlaps(apInflate(*c.BBox, 40), *simComp(t, r, "U3").BBox) {
@@ -435,6 +472,9 @@ func TestLayoutSpread_DoesNotFitLeavesMainsInPlace(t *testing.T) {
 	simRehash(t, snap)
 	for _, keep := range []bool{false, true} {
 		r := spreadRun(t, snap, lsSimOptions{KeepUnmoved: keep})
+		if r.Spread == nil || r.Spread.Outcome != spreadOutcomeNoFit || r.Spread.Improved {
+			t.Errorf("keep=%v: want outcome %q, got %+v", keep, spreadOutcomeNoFit, r.Spread)
+		}
 		// Nothing moved, so it is information (P3), not a problem the spread added.
 		if !simHasIssue(r, "P3", "", "spread: the main chips do not fit on the board; left in place") {
 			t.Errorf("keep=%v: want the P3 does-not-fit issue, got %+v", keep, r.Issues)
@@ -485,6 +525,10 @@ func TestLayoutSpread_NoMainIsAP3NoOp(t *testing.T) {
 	r := spreadRun(t, snap, lsSimOptions{ExcludeMain: map[string]bool{"U1": true, "U2": true, "U3": true, "U4": true}})
 	if !simHasIssue(r, "P3", "", "spread: no main chip to spread") {
 		t.Errorf("want the P3 no-main issue, got %+v", r.Issues)
+	}
+	spreadWantSpread(t, r, spreadOutcomeNothingToMove)
+	if r.Spread.Mains != 0 {
+		t.Errorf("mains = %d, want 0", r.Spread.Mains)
 	}
 	for _, m := range r.Moves {
 		if m.Via == "spread" {
@@ -623,6 +667,9 @@ func TestLayoutSpread_Summary(t *testing.T) {
 	if !r.Spread.Improved || r.Spread.After.Score >= r.Spread.Before.Score {
 		t.Errorf("four stacked chips must improve: %+v", r.Spread)
 	}
+	if r.Spread.Outcome != spreadOutcomeImproved || r.Spread.Mains != 4 || len(r.Spread.Skipped) != 0 {
+		t.Errorf("want outcome improved with 4 mains and none skipped: %+v", r.Spread)
+	}
 	if r.Spread.After.RatsnestMil != r.Metrics.RatsnestMil || r.Spread.After.Crossings != r.Metrics.Crossings {
 		t.Errorf("summary after %+v does not describe the result %+v", r.Spread.After, r.Metrics)
 	}
@@ -662,6 +709,9 @@ func TestLayoutSpread_NeverWorse(t *testing.T) {
 		t.Fatalf("second spread made it worse: %+v", again.Spread)
 	}
 	if !again.Spread.Improved {
+		if again.Spread.Outcome != spreadOutcomeNoBetter || again.Spread.Mains != 4 {
+			t.Errorf("want outcome no-better with 4 mains: %+v", again.Spread)
+		}
 		for _, m := range again.Moves {
 			if m.Via == "spread" {
 				t.Errorf("no improvement but %s moved", m.Designator)
@@ -674,6 +724,103 @@ func TestLayoutSpread_NeverWorse(t *testing.T) {
 		if !found {
 			t.Errorf("no improvement must say so: %+v", again.Issues)
 		}
+	}
+}
+
+// Every reason a main is left out, in the priority spreadSetup gives them, listed
+// by designator. opt.fixed is the group-fixed set of `pcb auto-place`; the layout
+// simulation never sets it, so this is the only place that reason is reachable.
+func TestLayoutSpread_SetupSkipReasons(t *testing.T) {
+	box := func(des string, rot float64, hasBBox, locked bool) apComp {
+		return apComp{designator: des, rotation: rot, hasBBox: hasBBox, locked: locked, minX: 0, maxX: 100, minY: 0, maxY: 100}
+	}
+	posed := []apComp{
+		box("U10", 0, true, false),  // spreadable
+		box("U9", 0, false, true),   // no bbox beats locked
+		box("U8", 0, true, true),    // locked
+		box("U7", 0, true, true),    // fixed-routing beats locked (the simulation sets both) and fixed
+		box("U6", 0, true, false),   // fixed beats angle
+		box("U5", 45, true, false),  // angle
+		box("U4", 45, true, true),   // locked beats angle
+		box("U3", 0, true, false),   // spreadable
+		box("U2", 45, true, false),  // angle, sorted before U5
+		box("U11", 90, true, false), // spreadable: a quarter turn is fine
+	}
+	board := layoutBBox{MinX: 0, MinY: 0, MaxX: 2000, MaxY: 900}
+	opt := apOptions{board: &board, fixed: map[string]bool{"U7": true, "U6": true}}
+	pre := apPlanInfo{Mains: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}}
+	lockedRoute := make([]bool, len(posed))
+	lockedRoute[3] = true
+	p, info, _ := spreadSetup(posed, opt, pre, map[int]bool{}, lockedRoute, nil)
+	if p == nil || info.mains != 3 || len(p.mains) != 3 {
+		t.Fatalf("want 3 spreadable mains, got info %+v plan %v", info, p)
+	}
+	var got []string
+	for _, k := range info.skipped {
+		got = append(got, k.Designator+"="+k.Reason)
+	}
+	want := "U2=angle,U4=locked,U5=angle,U6=fixed,U7=fixed-routing,U8=locked,U9=no-bbox"
+	if strings.Join(got, ",") != want {
+		t.Errorf("skipped = %v, want %s", got, want)
+	}
+
+	// Skips and the outcome are kept when there is no plan.
+	_, info, extra := spreadSetup(posed[1:3], opt, apPlanInfo{Mains: []int{0, 1}}, map[int]bool{}, nil, nil)
+	if info.outcome != spreadOutcomeNothingToMove || info.mains != 0 || len(info.skipped) != 2 || len(extra) != 1 {
+		t.Errorf("nothing to move: info %+v extra %+v", info, extra)
+	}
+	_, info, _ = spreadSetup(posed[:1], apOptions{}, apPlanInfo{Mains: []int{0}}, map[int]bool{}, nil, nil)
+	if info.outcome != spreadOutcomeNoOutline || info.mains != 1 {
+		t.Errorf("no outline: info %+v", info)
+	}
+}
+
+// A main at an angle that is no multiple of 90° is left where it is, and says why.
+func TestLayoutSpread_OddAngleMainIsSkipped(t *testing.T) {
+	snap := simSpreadSnap(t)
+	for i := range snap.Components {
+		if snap.Components[i].Designator == "U3" {
+			snap.Components[i].Rotation = 45
+		}
+	}
+	simRehash(t, snap)
+	r := spreadRun(t, snap, lsSimOptions{KeepUnmoved: true})
+	spreadWantSpread(t, r, spreadOutcomeImproved, "U3=angle")
+	if r.Spread.Mains != 3 {
+		t.Errorf("mains = %d, want 3", r.Spread.Mains)
+	}
+	if u3 := simComp(t, r, "U3"); u3.Moved {
+		t.Errorf("an odd-angle main must stay: %+v", u3)
+	}
+}
+
+// The summary's new keys are always there; skipped only when something was left out.
+func TestLayoutSpread_SummaryJSON(t *testing.T) {
+	keys := func(s lsSpreadSummary) map[string]any {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(b, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	m := keys(lsSpreadSummary{Outcome: spreadOutcomeNoBetter, Mains: 3, Rejected: 2})
+	if m["outcome"] != "no-better" || m["mains"] != float64(3) || m["rejected"] != float64(2) {
+		t.Errorf("summary keys: %v", m)
+	}
+	if _, has := m["skipped"]; has {
+		t.Errorf("skipped must be omitted when empty: %v", m)
+	}
+	m = keys(lsSpreadSummary{Outcome: spreadOutcomeNothingToMove, Skipped: []lsSpreadSkip{{Designator: "U1", Reason: "fixed-routing"}}})
+	sk, _ := m["skipped"].([]any)
+	if len(sk) != 1 || sk[0].(map[string]any)["designator"] != "U1" || sk[0].(map[string]any)["reason"] != "fixed-routing" {
+		t.Errorf("skipped = %v", m["skipped"])
+	}
+	if m["mains"] != float64(0) || m["rejected"] != float64(0) {
+		t.Errorf("mains and rejected are always present: %v", m)
 	}
 }
 
