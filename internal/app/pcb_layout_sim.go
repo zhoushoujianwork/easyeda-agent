@@ -60,11 +60,12 @@ type lsSimOptions struct {
 	Anchors     map[string]bool // --anchor: designators forced into the main set
 	ExcludeMain map[string]bool // --exclude-main: designators barred from it
 	Spread      bool            // --spread: re-distribute the spreadable main chips over the board first
-	// noReflow (with KeepUnmoved): a posed part displaces only the satellites it
-	// overlaps, not every satellite of the chips near it (see simPlanKeepUnmoved).
-	// The spread's second pass uses it on boards where re-planning the
-	// neighbourhood of every moved chip loses parts (internal; no flag).
-	noReflow bool
+	// rigid (with KeepUnmoved): a posed main carries the satellites it owns with
+	// it (same shift and turn, nothing re-planned), and a posed part displaces only
+	// the satellites it overlaps, not every satellite of the chips near it (see
+	// simPlanKeepUnmoved). The spread's second pass uses it on dense boards, where
+	// re-planning the neighbourhood of a moved chip loses parts (internal; no flag).
+	rigid bool
 }
 
 // ── output ───────────────────────────────────────────────────────────────────
@@ -258,7 +259,10 @@ chips stay and a P3 says so (P1 when chips overlap and nothing legal exists). Th
 result carries "spread": {improved, evaluations, before, after} with score,
 ratsnestMil, crossings and rfIssues. The poses are written like user poses, so a
 later run given them without --spread (same --owners, --keep-unmoved) gives the
-same layout. Use it with --keep-unmoved on a laid-out board.
+same layout. Use it with --keep-unmoved on a laid-out board. On a dense board,
+where re-planning the parts around a moved chip loses parts, a second pass moves
+each chip together with its satellites (both sides) as one rigid group, no
+closer to its neighbours than drawn; its layout comes only from --spread.
 
 Every run also checks RF placement (adapted from the MIT layout planner of
 github.com/donghuixin/low-power-iot-hardware-design): P1 for a part in an antenna
@@ -633,24 +637,28 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			}
 			return simulatePcbLayoutOpts(snap, &file, true, plain)
 		}
-		pos, sum, extra := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base, false, eval)
+		mode := spreadModePlain
+		if so.KeepUnmoved && !so.rigid {
+			mode = spreadModeProbe // a second pass follows: stop early when every try loses parts
+		}
+		pos, sum, extra := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base, mode, eval)
 		// Dense boards: moving one chip re-plans every satellite of the chips near
 		// it, and the packer cannot re-fit what a designer packed by hand, so every
-		// candidate loses parts. If nothing better was found, search again with a
-		// moved chip displacing only the satellites it actually overlaps.
-		if pos == nil && sum.Outcome == spreadOutcomeNoBetter && so.KeepUnmoved && !so.noReflow {
-			plain.noReflow = true
+		// candidate loses parts. If nothing better was found, search again moving
+		// each chip together with its satellites as one rigid group.
+		if pos == nil && sum.Outcome == spreadOutcomeNoBetter && mode == spreadModeProbe {
+			plain.rigid = true
 			base2 := base
 			if havePoses {
 				if base2, err = simulatePcbLayoutOpts(snap, pf, havePoses, plain); err != nil {
 					return nil, err
 				}
 			}
-			pos2, sum2, extra2 := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base2, true, eval)
+			pos2, sum2, extra2 := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base2, spreadModeRigid, eval)
 			sum2.Evaluations += sum.Evaluations
 			sum2.Rejected += sum.Rejected
 			if pos2 != nil {
-				pos, extra, so.noReflow = pos2, extra2, true
+				pos, extra, so.rigid = pos2, extra2, true
 			}
 			sum = sum2
 			if pos2 == nil {
@@ -687,7 +695,14 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			opt.owners[strings.ToUpper(strings.TrimSpace(ap[s].designator))] = strings.ToUpper(strings.TrimSpace(ap[mi].designator))
 		}
 		var extra []lsIssue
-		moves, diags, info, displaced, extra = simPlanKeepUnmoved(ap, posed, opt, pre, posedIdx, !so.noReflow)
+		var carried map[int]bool
+		if so.rigid {
+			posed, carried = simCarrySatellites(ap, posed, pre, posedIdx)
+			for s := range carried {
+				spreadVia[s] = spreadVia[pre.Owner[s]]
+			}
+		}
+		moves, diags, info, displaced, extra = simPlanKeepUnmoved(ap, posed, opt, pre, posedIdx, carried)
 		issues = append(issues, extra...)
 	} else {
 		moves, diags, info = planAutoPlaceDetailed(posed, opt)
@@ -1067,7 +1082,7 @@ func simUnion(a, b layoutBBox) layoutBBox {
 // round it was freed. Before that, every chip near a posed part's old zone or new
 // body (simReflowMil) has all its satellites freed too ("reflow"), named after the
 // smallest such posed designator; `orig` is the board before the poses.
-func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, posedIdx map[int]bool, reflow bool) ([]apMove, []apDiag, apPlanInfo, map[int]string, []lsIssue) {
+func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, posedIdx map[int]bool, carried map[int]bool) ([]apMove, []apDiag, apPlanInfo, map[int]string, []lsIssue) {
 	free := map[int]bool{}
 	displaced := map[int]string{}
 	chainOf := map[int][]int{} // antenna → its chain members
@@ -1077,6 +1092,9 @@ func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, pos
 		}
 	}
 	for _, s := range pre.Movable {
+		if carried[s] {
+			continue // moved with its chip and stays there
+		}
 		if owner, ok := pre.Owner[s]; ok && posedIdx[owner] {
 			free[s] = true
 		} else if ant, ok := pre.ChainAnt[s]; ok && posedIdx[ant] {
@@ -1093,7 +1111,7 @@ func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, pos
 		hit := map[int]string{}
 		for _, s := range pre.Movable {
 			c := posed[s]
-			if _, owned := pre.Owner[s]; !owned || free[s] || !c.hasBBox {
+			if _, owned := pre.Owner[s]; !owned || free[s] || carried[s] || !c.hasBBox {
 				continue
 			}
 			sb := layoutBBox{MinX: c.minX, MinY: c.minY, MaxX: c.maxX, MaxY: c.maxY}
@@ -1130,7 +1148,7 @@ func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, pos
 	}
 	var posedBoxes []src
 	for i := range posed {
-		if c := posed[i]; posedIdx[i] && c.hasBBox {
+		if c := posed[i]; (posedIdx[i] || carried[i]) && c.hasBBox {
 			posedBoxes = append(posedBoxes, src{strings.TrimSpace(c.designator), layoutBBox{MinX: c.minX, MinY: c.minY, MaxX: c.maxX, MaxY: c.maxY}, c.side()})
 		}
 	}
@@ -1168,7 +1186,7 @@ func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, pos
 		}
 	}
 	for _, m := range pre.Mains {
-		if !reflow || posedIdx[m] {
+		if carried != nil || posedIdx[m] { // rigid: no reflow
 			continue
 		}
 		z, ok := zone(m)
@@ -1228,6 +1246,30 @@ func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, pos
 			return moves, diags, info, displaced, issues
 		}
 	}
+}
+
+// simCarrySatellites moves every movable satellite of a posed main with it: the
+// same turn about the main's origin and the same shift, so the group keeps the
+// shape the designer drew. It returns the new poses and the carried satellites.
+func simCarrySatellites(orig, posed []apComp, pre apPlanInfo, posedIdx map[int]bool) ([]apComp, map[int]bool) {
+	out := append([]apComp(nil), posed...)
+	carried := map[int]bool{}
+	for _, s := range pre.Movable {
+		m, ok := pre.Owner[s]
+		if !ok || !posedIdx[m] || posedIdx[s] {
+			continue
+		}
+		out[s] = simFollow(orig[m], posed[m], orig[s])
+		carried[s] = true
+	}
+	return out, carried
+}
+
+// simFollow is satellite sat (drawn next to main from) after main moved to to.
+func simFollow(from, to, sat apComp) apComp {
+	d := to.rotation - from.rotation
+	vx, vy := simRotate(sat.x-from.x, sat.y-from.y, d)
+	return simTransform(sat, to.x+vx, to.y+vy, simNormDeg(sat.rotation+d))
 }
 
 // ── issues ───────────────────────────────────────────────────────────────────

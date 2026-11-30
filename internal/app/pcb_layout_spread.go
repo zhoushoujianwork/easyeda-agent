@@ -87,9 +87,11 @@ type spreadPlan struct {
 	wMO      [][]float64
 	obstIdx  []int // posed index of each obstacle column
 	gap      float64
-	// sats are the bodies of the satellites each main owns, where they stand now
-	// (used when a moved main may only displace what it overlaps: keepSats).
-	sats [][]spreadBlock
+	// satIdx are the posed indices of the satellites each main owns: in a rigid
+	// search they move with it.
+	satIdx [][]int
+	// keepouts are the no-components regions (also among blockers).
+	keepouts []spreadBlock
 }
 
 // simSpreadMains returns the anchor pose (x, y) of every spreadable main, keyed by
@@ -238,6 +240,7 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 	}
 	p := &spreadPlan{board: board, poly: poly, mains: mains, gap: opt.gap}
 	p.blockers = append(p.blockers, opt.compKeepouts...)
+	p.keepouts = opt.compKeepouts
 	var obstIdx []int
 	for i, c := range posed {
 		if _, spread := isMain[i]; spread || !c.hasBBox {
@@ -245,10 +248,10 @@ func spreadSetup(posed []apComp, opt apOptions, pre apPlanInfo, movable map[int]
 		}
 		if _, owned := pre.Owner[i]; movable[i] && owned {
 			if k, follows := isMain[pre.Owner[i]]; follows {
-				if p.sats == nil {
-					p.sats = make([][]spreadBlock, len(mains))
+				if p.satIdx == nil {
+					p.satIdx = make([][]int, len(mains))
 				}
-				p.sats[k] = append(p.sats[k], spreadBlock{box: compBox(c), side: c.side()})
+				p.satIdx[k] = append(p.satIdx[k], i)
 				continue // re-planned around its spread chip
 			}
 		}
