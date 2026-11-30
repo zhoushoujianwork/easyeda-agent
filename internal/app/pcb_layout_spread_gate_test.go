@@ -175,26 +175,95 @@ func TestLayoutSpread_AnswerAddsNoCrossings(t *testing.T) {
 	}
 }
 
-// With keepSats a moved main may not land on the satellites of a main that stays;
-// without it (or when that main moves too) it may.
-func TestLayoutSpread_KeepSatsBlocksStayingSatellites(t *testing.T) {
-	p := &spreadPlan{
-		board: layoutBBox{MinX: 0, MinY: 0, MaxX: 2000, MaxY: 2000},
-		mains: []spreadMain{{idx: 0, w: 100, h: 100}, {idx: 1, w: 100, h: 100}},
-		W:     []float64{100, 100}, H: []float64{100, 100},
-		sats: [][]spreadBlock{nil, {{box: layoutBBox{MinX: 500, MinY: 500, MaxX: 560, MaxY: 530}}}},
+// The probe pass ends when its first tries after the seeds all lose parts, and
+// carries on when one of them does not.
+func TestLayoutSpread_ProbeStopsWhenEveryTryLosesParts(t *testing.T) {
+	base := gateResult(10000, 0)
+	for _, keepsOne := range []bool{false, true} {
+		s := &spreadSearch{p: &spreadPlan{mains: []spreadMain{{idx: 0}}}, cur: []spreadPose{{0, 0, 0}}, budget: 20, used: 1,
+			cache: map[string]spreadEval{}, base: spreadCountsOf(base), mode: spreadModeProbe, probeFrom: 1}
+		s.eval = func(cfg []spreadPose) (*lsResult, error) {
+			if keepsOne && cfg[0].x == 2 {
+				return gateResult(100, 0), nil
+			}
+			return gateResult(100, 3), nil
+		}
+		for x := 1.0; x <= spreadProbeTries; x++ {
+			if _, ok := s.score([]spreadPose{{x, 0, 0}}); !ok {
+				t.Fatalf("keepsOne=%v: try %v not scored", keepsOne, x)
+			}
+		}
+		_, more := s.score([]spreadPose{{99, 0, 0}})
+		if more == keepsOne {
+			continue
+		}
+		t.Errorf("keepsOne=%v: a further try scored=%v", keepsOne, more)
 	}
-	cur := []spreadPose{{100, 100, 0}, {1500, 1500, 0}}
-	onSat := []spreadPose{{530, 515, 0}, {1500, 1500, 0}}
-	for _, keep := range []bool{false, true} {
-		s := &spreadSearch{p: p, cur: cur, keepSats: keep}
-		pl := spreadPlaced{fp: layoutBBox{MinX: 480, MinY: 465, MaxX: 580, MaxY: 565}}
-		if got := s.clearsStaying(onSat, 0, pl); got == keep {
-			t.Errorf("keepSats=%v: clearsStaying = %v", keep, got)
+}
+
+// rigidFixture: main U1 (0..100) with satellite C1 drawn 10 mil to its right,
+// an obstacle R9 10 mil right of C1, and main U2 far away. Gap 40.
+func rigidFixture() (*spreadSearch, []spreadPose) {
+	box := func(des string, x0, y0, x1, y1 float64) apComp {
+		return apComp{designator: des, x: (x0 + x1) / 2, y: (y0 + y1) / 2, layer: 1, hasBBox: true, minX: x0, minY: y0, maxX: x1, maxY: y1}
+	}
+	ap := []apComp{
+		box("U1", 0, 0, 100, 100),
+		box("C1", 110, 40, 130, 60),
+		box("R9", 140, 40, 160, 60),
+		box("U2", 1000, 0, 1100, 100),
+	}
+	p := &spreadPlan{
+		board:   layoutBBox{MinX: -500, MinY: -500, MaxX: 2000, MaxY: 2000},
+		mains:   []spreadMain{{idx: 0, side: 1}, {idx: 3, side: 1}},
+		satIdx:  [][]int{{1}, nil},
+		obstIdx: []int{2},
+		gap:     40,
+	}
+	cur := []spreadPose{{50, 50, 0}, {1050, 50, 0}}
+	s := &spreadSearch{p: p, ap: ap, cur: cur, mode: spreadModeRigid}
+	s.rigid = newSpreadRigid(s, ap, cur)
+	return s, cur
+}
+
+// A group keeps the clearance it was drawn with (C1 sits 10 mil from R9), never
+// more than the planner gap, and may not touch another group.
+func TestLayoutSpread_RigidKeepsDrawnClearance(t *testing.T) {
+	s, cur := rigidFixture()
+	if got := s.rigid.req[1]; got != 10 {
+		t.Errorf("C1 required clearance %v, want its drawn 10", got)
+	}
+	if got := s.rigid.req[0]; got != 40 {
+		t.Errorf("U1 required clearance %v, want the gap 40 (drawn 110 > gap)", got)
+	}
+	cases := []struct {
+		name string
+		q    spreadPose
+		ok   bool
+	}{
+		{"as drawn", cur[0], true},
+		{"away from R9", spreadPose{45, 50, 0}, true},
+		{"closer to R9 than drawn", spreadPose{55, 50, 0}, false},
+		{"C1 onto U2", spreadPose{940, 50, 0}, false},
+		{"off the board", spreadPose{-500, 50, 0}, false},
+	}
+	for _, c := range cases {
+		cfg := []spreadPose{c.q, cur[1]}
+		if got := s.rigidLegal(cfg, 0); got != c.ok {
+			t.Errorf("%s: legal=%v, want %v", c.name, got, c.ok)
 		}
-		both := []spreadPose{{530, 515, 0}, {1200, 1200, 0}} // the owner moves too: its satellites go with it
-		if !s.clearsStaying(both, 0, pl) {
-			t.Errorf("keepSats=%v: the satellites of a moving main must not block", keep)
-		}
+	}
+}
+
+// Turning a group turns its satellites about the chip's anchor.
+func TestLayoutSpread_RigidGroupTurnsTogether(t *testing.T) {
+	s, _ := rigidFixture()
+	g := s.groupAt(0, spreadPose{50, 50, 180})
+	c1 := g[1].box
+	if math.Abs(c1.MinX-(-30)) > 1e-6 || math.Abs(c1.MaxX-(-10)) > 1e-6 || math.Abs(c1.MinY-40) > 1e-6 || math.Abs(c1.MaxY-60) > 1e-6 {
+		t.Errorf("C1 after a 180 degree turn of U1: %+v, want x -30..-10, y 40..60", c1)
+	}
+	if !s.rigidLegal([]spreadPose{{50, 50, 180}, {1050, 50, 0}}, 0) {
+		t.Error("the turned group should be legal: C1 now has free room on the left")
 	}
 }
