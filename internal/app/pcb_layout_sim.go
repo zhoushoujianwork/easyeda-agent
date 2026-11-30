@@ -683,6 +683,7 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 	var diags []apDiag
 	var info apPlanInfo
 	var displaced map[int]string // satellite index → part that forced it free (--keep-unmoved)
+	var carried map[int]bool     // satellites moved with their posed main (rigid): via "carried", never a pose
 	if so.KeepUnmoved {
 		// Owners are fixed on the unposed board, whether or not a file said so: the
 		// file's pins stay (an unreachable pin stays unplaced instead of hopping to
@@ -695,12 +696,8 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			opt.owners[strings.ToUpper(strings.TrimSpace(ap[s].designator))] = strings.ToUpper(strings.TrimSpace(ap[mi].designator))
 		}
 		var extra []lsIssue
-		var carried map[int]bool
 		if so.rigid {
 			posed, carried = simCarrySatellites(ap, posed, pre, posedIdx)
-			for s := range carried {
-				spreadVia[s] = spreadVia[pre.Owner[s]]
-			}
 		}
 		moves, diags, info, displaced, extra = simPlanKeepUnmoved(ap, posed, opt, pre, posedIdx, carried)
 		issues = append(issues, extra...)
@@ -806,7 +803,9 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			continue
 		}
 		via := "pose"
-		if spreadVia[i] {
+		if carried[i] {
+			via = "carried"
+		} else if spreadVia[i] {
 			via = "spread"
 		}
 		if m, ok := planned[i]; ok {

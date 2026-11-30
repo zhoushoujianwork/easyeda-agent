@@ -1232,6 +1232,9 @@ func TestLayoutSimulate_RigidCarriesSatellites(t *testing.T) {
 				}
 			case "U2":
 				carried++
+				if m, ok := simMoveOf(r, c.Designator); !ok || m.Via != "carried" {
+					t.Errorf("rot %v: %s should be reported as a carried move (not a pose), got %+v", rot, c.Designator, m)
+				}
 				wx, wy := simRotate(b.X-u2.X, b.Y-u2.Y, rot)
 				if math.Abs(c.X-(x+wx)) > 0.01 || math.Abs(c.Y-(y+wy)) > 0.01 || simAngleDiff(c.Rotation, b.Rotation+rot) > simAngEps {
 					t.Errorf("rot %v: %s at (%v,%v r%v), want (%v,%v r%v)", rot, c.Designator, c.X, c.Y, c.Rotation, x+wx, y+wy, simNormDeg(b.Rotation+rot))
