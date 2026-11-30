@@ -435,8 +435,9 @@ func TestLayoutSpread_DoesNotFitLeavesMainsInPlace(t *testing.T) {
 	simRehash(t, snap)
 	for _, keep := range []bool{false, true} {
 		r := spreadRun(t, snap, lsSimOptions{KeepUnmoved: keep})
-		if !simHasIssue(r, "P1", "", "spread: the main chips do not fit on the board; left in place") {
-			t.Errorf("keep=%v: want the P1 does-not-fit issue, got %+v", keep, r.Issues)
+		// Nothing moved, so it is information (P3), not a problem the spread added.
+		if !simHasIssue(r, "P3", "", "spread: the main chips do not fit on the board; left in place") {
+			t.Errorf("keep=%v: want the P3 does-not-fit issue, got %+v", keep, r.Issues)
 		}
 		for _, c := range spreadMainsOf(r) {
 			if c.Moved {

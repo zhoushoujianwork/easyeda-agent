@@ -795,9 +795,11 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 	}
 	res.Ripup = simRipup(snap, routing.Availability == "available", movedIDs)
 
+	diags, limitIssues := simLimitIssues(final, info, diags)
 	for _, d := range diags {
 		issues = append(issues, simIssueFor(d))
 	}
+	issues = append(issues, limitIssues...)
 	issues = append(issues, rfc.issues(res.Components, opt.board)...)
 	res.Spread = spreadSum
 	sort.SliceStable(issues, func(a, b int) bool {
@@ -1198,6 +1200,55 @@ func simPlanKeepUnmoved(orig, posed []apComp, opt apOptions, pre apPlanInfo, pos
 }
 
 // ── issues ───────────────────────────────────────────────────────────────────
+
+// simLimitIssues measures every satellite with a distance limit (decoupling
+// part, crystal) on the final layout, whether the planner moved it or left it
+// where it was, so the board as drawn and a re-planned candidate are judged by
+// the same ruler. It replaces the packer's own over-limit diagnostics (which
+// only exist for parts placed in this run); their "— reason" is kept as the hint.
+// A satellite the planner could not place keeps its P1 and gets no limit issue.
+func simLimitIssues(final []apComp, info apPlanInfo, diags []apDiag) ([]apDiag, []lsIssue) {
+	reasons := map[string]string{} // designator → packer's reason for being over the limit
+	failed := map[string]bool{}    // designator → the planner reported it unplaced
+	kept := diags[:0:0]
+	for _, d := range diags {
+		des := strings.TrimSpace(d.Designator)
+		if strings.HasPrefix(d.Reason, "placed ") && strings.Contains(d.Reason, "(limit ") {
+			_, reasons[des], _ = strings.Cut(d.Reason, " — ")
+			continue
+		}
+		if simSeverity(d.Reason) == "P1" {
+			failed[des] = true
+		}
+		kept = append(kept, d)
+	}
+	var issues []lsIssue
+	for _, s := range simSortedKeys(info.Target) {
+		t, sat := info.Target[s], final[s]
+		owner, ok := info.Owner[s]
+		des := strings.TrimSpace(sat.designator)
+		if !ok || !sat.hasBBox || failed[des] {
+			continue
+		}
+		chip := final[owner]
+		for _, pad := range chip.pads {
+			if pad.num != t.num || pad.net != t.net {
+				continue
+			}
+			dist := apPointRectDist(pad.x, pad.y, layoutBBox{MinX: sat.minX, MinY: sat.minY, MaxX: sat.maxX, MaxY: sat.maxY})
+			if dist > t.limit+apEps {
+				msg := fmt.Sprintf("placed %.0fmil from %s.%s (limit %.0fmil)", math.Ceil(dist-apEps), chip.designator, t.net, t.limit)
+				fix := fmt.Sprintf("move it within %.0fmil of %s pad %s", t.limit, chip.designator, t.num)
+				if r := reasons[des]; r != "" {
+					msg, fix = msg+" — "+r, r
+				}
+				issues = append(issues, lsIssue{Severity: "P2", Designator: sat.designator, Message: msg, Fix: fix})
+			}
+			break
+		}
+	}
+	return kept, issues
+}
 
 // simSeverity maps a planner diagnostic to P1 (a part is unplaced), P2 (placed
 // but over a limit or off the RF feed line) or P3 (information). The RF-line
