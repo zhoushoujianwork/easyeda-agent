@@ -32,6 +32,7 @@ as incomplete; the current solver supports TOP/BOTTOM only.`,
 	cmd.AddCommand(newPcbLayoutCheckCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutRenderCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutSimulateCmd(stdout, stderr))
+	cmd.AddCommand(newPcbLayoutRipupCmd(stdout, stderr))
 	return cmd
 }
 
