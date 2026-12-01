@@ -267,3 +267,26 @@ func TestLayoutSpread_RigidGroupTurnsTogether(t *testing.T) {
 		t.Error("the turned group should be legal: C1 now has free room on the left")
 	}
 }
+
+// A spread that lowers the score by less than spreadMinGain is no better: it
+// would move parts for noise. Repairing overlapping chips takes any gain.
+func TestLayoutSpread_MinimumGain(t *testing.T) {
+	const base = 906779.04 // RK3568-1 as drawn
+	for _, c := range []struct {
+		repair bool
+		score  float64
+		want   bool
+	}{
+		{false, 906770.97, false}, // 8 mil: RK3568-1 before this rule
+		{false, base * (1 - spreadMinGain/2), false},
+		{false, base * (1 - spreadMinGain), true},
+		{false, base * 0.97, true}, // RK3568-2: about 2.8%
+		{true, base - 1, true},
+		{true, base, false},
+	} {
+		s := &spreadSearch{repair: c.repair}
+		if got := s.gainEnough(base, c.score); got != c.want {
+			t.Errorf("repair=%v score=%v: gainEnough=%v, want %v", c.repair, c.score, got, c.want)
+		}
+	}
+}

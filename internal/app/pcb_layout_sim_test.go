@@ -1211,7 +1211,7 @@ func TestLayoutSimulate_ReflowNeighbourOfMovedChip(t *testing.T) {
 func TestLayoutSimulate_RigidCarriesSatellites(t *testing.T) {
 	tidy := simTidy(t, simLdoSnap(t))
 	base := tidy2r(t, simTidy(t, simLdoSnap(t)))
-	so := lsSimOptions{KeepUnmoved: true, rigid: true}
+	so := lsSimOptions{KeepUnmoved: true, Rigid: true}
 	u2 := simComp(t, base, "U2")
 	for _, rot := range []float64{0, 90} {
 		x, y := u2.X+3000, u2.Y-1500
@@ -1245,5 +1245,20 @@ func TestLayoutSimulate_RigidCarriesSatellites(t *testing.T) {
 			t.Fatalf("rot %v: U2 has no satellites on this board", rot)
 		}
 		simNoOverlaps(t, r)
+	}
+}
+
+// --rigid only makes sense on top of --keep-unmoved; with it, a posed chip
+// carries its satellites (via "carried"), as in TestLayoutSimulate_RigidCarriesSatellites.
+func TestLayoutSimulateCommand_RigidNeedsKeepUnmoved(t *testing.T) {
+	dir := t.TempDir()
+	snap := simBoardSnap(t)
+	board, out := filepath.Join(dir, "board.json"), filepath.Join(dir, "sim.json")
+	simWriteJSON(t, board, snap)
+	if _, _, err := simRunCmd(t, "--board", board, "--rigid", "--out", out); err == nil || !strings.Contains(err.Error(), "--keep-unmoved") {
+		t.Fatalf("--rigid without --keep-unmoved: err = %v", err)
+	}
+	if _, stderr, err := simRunCmd(t, "--board", board, "--keep-unmoved", "--rigid", "--out", out); err != nil {
+		t.Fatalf("--keep-unmoved --rigid: %v\n%s", err, stderr)
 	}
 }

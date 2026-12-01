@@ -37,8 +37,9 @@ const (
 	spreadStall           = 30  // annealing steps without a new best before the step halves
 	spreadAttemptsFactor  = 400 // illegal candidates allowed per evaluation of budget (legality is cheap geometry; on a full board most random moves collide)
 	spreadNoBetterMessage = "spread: no better placement found; left in place"
-	spreadProbeTries      = 3   // probe mode: this many first tries all losing parts end the pass
-	spreadRigidTolMil     = 1.0 // a group may come this much closer than its drawn clearance (rounding)
+	spreadProbeTries      = 3     // probe mode: this many first tries all losing parts end the pass
+	spreadRigidTolMil     = 1.0   // a group may come this much closer than its drawn clearance (rounding)
+	spreadMinGain         = 0.005 // a spread must lower the score by at least 0.5% of it
 )
 
 type spreadPose struct{ x, y, rot float64 }
@@ -744,13 +745,24 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 		sum.Outcome = spreadOutcomeNoFit
 		return nil, sum, spreadNoFit(true) // overlapping chips and no legal place for them
 	}
-	if best == nil || bestE.score >= baseScore-1e-6 || len(s.moved(best)) == 0 {
+	if best == nil || !s.gainEnough(baseScore, bestE.score) || len(s.moved(best)) == 0 {
 		sum.Outcome = spreadOutcomeNoBetter
 		return nil, sum, []lsIssue{{Severity: "P3", Message: spreadNoBetterMessage, Fix: "the chips are already placed better than any spread found; move them by hand if needed"}}
 	}
 	_, sum.After = spreadScore(bestE.res, rf)
 	sum.Improved, sum.Outcome = true, spreadOutcomeImproved
 	return s.moved(best), sum, nil
+}
+
+// gainEnough reports whether score is enough below baseScore to move parts for:
+// a gain under spreadMinGain of the score is noise next to the parts it moves
+// (RK3568-1: 10 parts for 8 mil). Repairing overlapping chips needs no minimum.
+func (s *spreadSearch) gainEnough(baseScore, score float64) bool {
+	need := 1e-6
+	if !s.repair {
+		need = math.Max(need, baseScore*spreadMinGain)
+	}
+	return score <= baseScore-need
 }
 
 // newSpreadSearch sets up the search over plan p: the current poses, the packed
