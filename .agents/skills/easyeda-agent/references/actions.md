@@ -107,7 +107,7 @@ connector 在 handler 前后核对 project/doc/type 和可选 tab；漂移、缺
 | `sch prim-delete/clear` | 删除后按 ID 或完整图元清单验证；默认保护 sheet。未知枚举或幸存图元不能报告清空 |
 | `sch connect/autoconnect`，`schematic.power.connect_pin` | 必须生成非零短线，flag 不能与 pin 重叠；connect 非幂等，autoconnect 可跳过已连接目标网 |
 | `sch disconnect`，`schematic.pin.disconnect` | 检查共享树的 `alsoDisconnectedPins` 和删除残留；逐个恢复受影响引脚 |
-| `sch no-connect` | 显式设置/清除 NC，不创建零长线，不推断缺失数据为 NC |
+| `sch no-connect` | 显式设置/清除 NC，不创建零长线，不推断缺失数据为 NC。同页放了同一器件的多个子件（同位号、同一非空 `uniqueId`）时仍可按 `--designator` 写，逐脚分派到所属子件；`uniqueId` 为空或不同、或同一脚号出现在两个子件时拒写，改用 `--id <primitiveId>` 指定实例。`sch connect --pin` / `sch disconnect --pin` 同此判据 |
 | `sch replace/rebind-symbol/rebind-footprint` | rebind 先回读 Device association，再创建并回读候选，之后才删除原件；恢复后逐字段核对设备/符号或封装绑定、`uniqueId`、位姿和属性。失败回执含 phase、原件/候选存在性和 rollback 事实。超时后禁止盲重试及 `pcb import-changes`，先新鲜回读。换器件另查看 pinDiff，按引脚差异重连和验收 |
 | `sch export-image` | 文档渲染 SVG/PNG/PDF；`--ids` 导局部，不依赖视口截图 |
 | `sch image create/list/modify`，`schematic.image.create/list/modify` | 非电气 PNG/JPEG/SVG；raw 单位、y-UP、源左上角 anchor；list 只读几何，modify 不替换内容，删除走 `schematic.primitives.delete`。历史现场验证仅参考图片，见 [原理图](schematic.md) |

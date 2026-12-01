@@ -2410,6 +2410,78 @@ test('no-connect: noConnected=false clears and persists an existing X marker', a
 	delete (globalThis as any).eda;
 });
 
+/** Two units of one part on the same page, both called U1 (#389). */
+function installMultiUnitNoConnectStub(uniqueIds: [string, string] = ['gge1', 'gge1']) {
+	const units = [
+		{ id: 'u1-2', uniqueId: uniqueIds[0], stored: new Map([['66', false], ['67', false]]) },
+		{ id: 'u1-3', uniqueId: uniqueIds[1], stored: new Map([['120', false]]) },
+	];
+	const doneCalls: Array<{ unit: string; pin: string; value: boolean }> = [];
+	const mk = (u: typeof units[number]) => ({
+		getState_UniqueId: () => u.uniqueId,
+		getState_SubPartName: () => u.id,
+		getAllPins: async () => [...u.stored.entries()].map(([number, persisted]) => {
+			let staged = persisted;
+			const pin: any = {
+				getState_PinNumber: () => number,
+				getState_NoConnected: () => staged,
+				setState_NoConnected: (value: boolean) => { staged = value; return pin; },
+				done: async () => { u.stored.set(number, staged); doneCalls.push({ unit: u.id, pin: number, value: staged }); return pin; },
+			};
+			return pin;
+		}),
+	});
+	(globalThis as any).eda = {
+		sch_PrimitiveAttribute: { getAll: async () => units.map(u => ({
+			getState_Key: () => 'Designator', getState_Value: () => 'U1', getState_ParentPrimitiveId: () => u.id,
+		})) },
+		sch_PrimitiveComponent: {
+			getAllPrimitiveId: async () => units.map(u => u.id),
+			get: async (id: string) => { const u = units.find(x => x.id === id); return u ? mk(u) : undefined; },
+		},
+	};
+	return { units, doneCalls };
+}
+
+test('no-connect: two units of one part on a page are routed by pin ownership', async () => {
+	const fx = installMultiUnitNoConnectStub();
+	try {
+		const res: any = await schematicPinSetNoConnect({ designator: 'U1', pins: ['66', '120'] });
+		assert.deepEqual(fx.doneCalls, [
+			{ unit: 'u1-2', pin: '66', value: true },
+			{ unit: 'u1-3', pin: '120', value: true },
+		]);
+		assert.equal(fx.units[0].stored.get('67'), false);
+		assert.deepEqual(res.result.units, [{ primitiveId: 'u1-2', pins: ['66'] }, { primitiveId: 'u1-3', pins: ['120'] }]);
+		assert.equal(res.result.primitiveId, undefined);
+		assert.deepEqual(res.result.notApplied, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('no-connect: unrelated parts sharing a designator are refused with nothing written', async () => {
+	const fx = installMultiUnitNoConnectStub(['gge1', 'gge2']);
+	try {
+		await assert.rejects(schematicPinSetNoConnect({ designator: 'U1', pins: ['66'] }), /found 2.*different uniqueIds/);
+		assert.deepEqual(fx.doneCalls, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('no-connect: primitiveId picks one instance even when the designator is shared', async () => {
+	const fx = installMultiUnitNoConnectStub(['', '']);
+	try {
+		const res: any = await schematicPinSetNoConnect({ primitiveId: 'u1-3', pins: ['120'] });
+		assert.deepEqual(fx.doneCalls, [{ unit: 'u1-3', pin: '120', value: true }]);
+		assert.equal(res.result.primitiveId, 'u1-3');
+		assert.equal(res.result.designator, 'U1');
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'u1-3', pins: ['66'] }), /no pin\(s\): 66/);
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'u1-3', designator: 'U9', pins: ['120'] }), /not "U9"/);
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'nope', pins: ['120'] }), /No current-page component/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 // ─── pcb.page.clear scope parsing (pure, no eda runtime) ─────────────────
 import { parsePcbClearScopes, settleWithGrace, silkLabelOwnedBy } from './actions';
 
@@ -3657,6 +3729,35 @@ test('disconnect: collects EVERY stub on the pin (no first-wire break) and verif
 		const wireDeletes = fx.deleteCalls.filter(c => c.kind === 'wires');
 		assert.equal(wireDeletes.length, 1);
 		assert.deepEqual([...wireDeletes[0].ids].sort(), ['w1', 'w2']);
+	}
+	finally {
+		delete (globalThis as any).eda;
+	}
+});
+
+test('disconnect: a designator shared by two units resolves the pin through its owning unit', async () => {
+	const fx = installDisconnectStub();
+	const api = (globalThis as any).eda.sch_PrimitiveComponent;
+	const base = api.getAll;
+	const twin = (uniqueId: string): any => ({
+		getState_PrimitiveId: () => 'r5b', getState_ComponentType: () => 'part', getState_Designator: () => 'R5',
+		getState_UniqueId: () => uniqueId, getState_X: () => 500, getState_Y: () => 500,
+	});
+	const basePins = api.getAllPinsByPrimitiveId;
+	api.getAllPinsByPrimitiveId = async (id: string) => (id === 'r5b'
+		? [{ getState_PinNumber: () => '9', getState_X: () => 500, getState_Y: () => 500 }]
+		: basePins(id));
+	try {
+		// The original part reports no uniqueId → not provably one part → refused.
+		api.getAll = async () => [...await base(), twin('gge1')];
+		await assert.rejects(schematicPinDisconnect({ designator: 'R5', pin: '1' }), /found 2.*empty uniqueId/);
+		assert.deepEqual(fx.deleteCalls, []);
+		// Same non-empty uniqueId on both → pin 1 belongs to exactly one unit.
+		api.getAll = async () => [...(await base()).map((c: any) => (c.getState_PrimitiveId() === 'r5'
+			? { ...c, getState_UniqueId: () => 'gge1' } : c)), twin('gge1')];
+		const res: any = await schematicPinDisconnect({ designator: 'R5', pin: '1' });
+		assert.equal(res.result.disconnected, true);
+		assert.deepEqual([...res.result.deletedWires].sort(), ['w1', 'w2']);
 	}
 	finally {
 		delete (globalThis as any).eda;

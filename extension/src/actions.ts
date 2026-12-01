@@ -23,6 +23,7 @@ import { silkSlotFacts, validSilkRect, type SilkLabel } from './pcb-silk-placeme
 import { type BeautifyOptions, runBeautify } from './beautify';
 import { armDeadline, sleep } from './deadlines';
 import { exactJSON, preservedInstance } from './preserve-instance';
+import { type PinUnit, routePinsToUnits } from './multi-unit-pins';
 import { barePcbRuleConfiguration, pcbRulesEqual, planPcbConfig } from './pcb-config';
 import { pcbNetColorSet } from './pcb-net-color';
 import { documentTypeLabel, mutationContextError, pageVisibility, readResponseContext } from './eda-context';
@@ -3948,11 +3949,16 @@ const schematicNetflagCreate: Handler = async (payload) => {
 // `pin.setState_NoConnected(true)` stages the X marker and tells DRC the pin is
 // intentionally unconnected (so it stops reporting the "un-connected pin"
 // error). The staged pin state MUST be committed with `await pin.done()`.
-// Resolve the component by designator, re-fetch its live instance, then obtain
-// its pins through the live-verified `component.getAllPins()` path. Pass
-// noConnected=false to clear.
+// Resolve the component by designator (or an explicit primitiveId), re-fetch its
+// live instance, then obtain its pins through the live-verified
+// `component.getAllPins()` path. Pass noConnected=false to clear.
+//
+// Several units of ONE multi-unit part may share the designator on a page
+// (#389). They are routed pin-by-pin through routePinsToUnits, which refuses
+// anything that is not provably one part.
 export const schematicPinSetNoConnect: Handler = async (payload) => {
-	const designator = requireString(payload, 'designator');
+	const wantId = optionalString(payload, 'primitiveId');
+	const designator = wantId ? (optionalString(payload, 'designator') ?? '') : requireString(payload, 'designator');
 	const rawPins = payload.pins;
 	if (
 		!Array.isArray(rawPins)
@@ -3973,100 +3979,107 @@ export const schematicPinSetNoConnect: Handler = async (payload) => {
 	if (!Array.isArray(ids) || !Array.isArray(attributes)) {
 		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, 'Current-page component inventory is unavailable.');
 	}
-	const targets = new Set(attributes.filter(a => a.getState_Key() === 'Designator'
-		&& a.getState_Value() === designator && ids.includes(a.getState_ParentPrimitiveId()))
-		.map(a => a.getState_ParentPrimitiveId()));
-	if (targets.size !== 1) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Expected one current-page component with designator "${designator}"; found ${targets.size}.`,
-		);
+	const designatorOf = new Map(attributes.filter(a => a.getState_Key() === 'Designator'
+		&& ids.includes(a.getState_ParentPrimitiveId()))
+		.map(a => [a.getState_ParentPrimitiveId(), a.getState_Value()]));
+	let targetIds: string[];
+	if (wantId) {
+		if (!ids.includes(wantId)) {
+			throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `No current-page component with primitiveId "${wantId}".`);
+		}
+		if (designator && designatorOf.get(wantId) !== designator) {
+			throw new ActionError(
+				ErrorCodes.EDA_CALL_FAILED,
+				`Component "${wantId}" has designator "${designatorOf.get(wantId) ?? ''}", not "${designator}".`,
+			);
+		}
+		targetIds = [wantId];
 	}
-	const cid = [...targets][0];
+	else {
+		targetIds = [...designatorOf].filter(([, d]) => d === designator).map(([id]) => id);
+	}
+	const who = designator || String(designatorOf.get(wantId ?? '') ?? wantId);
 
-	let component: SchComponent | undefined;
-	try {
-		component = await eda.sch_PrimitiveComponent.get(cid);
-	}
-	catch (err) {
-		throw edaError(err, `Failed to read component instance "${designator}".`);
-	}
-	if (!component) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Component instance "${designator}" (${cid}) is no longer available.`,
-		);
-	}
-
-	let pins;
-	try {
-		pins = await component.getAllPins();
-	}
-	catch (err) {
-		throw edaError(err, `Failed to read pins of "${designator}".`);
-	}
-	const byNumber = new Map((pins ?? []).map(p => [p.getState_PinNumber(), p]));
-
-	const missing = wantPins.filter(n => !byNumber.has(n));
-	if (missing.length) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`"${designator}" has no pin(s): ${missing.join(', ')}. Available: ${[...byNumber.keys()].join(', ')}.`,
-		);
-	}
-
-	for (const n of wantPins) {
+	const readPins = async (cid: string, verb: string) => {
+		let component: SchComponent | undefined;
 		try {
-			const pin = byNumber.get(n)!;
-			pin.setState_NoConnected(value);
-			await pin.done();
+			component = await eda.sch_PrimitiveComponent.get(cid);
 		}
 		catch (err) {
-			throw edaError(err, `Failed to apply no-connect on ${designator} pin ${n}.`);
+			throw edaError(err, `Failed to ${verb} component instance "${who}".`);
+		}
+		if (!component) {
+			throw new ActionError(
+				ErrorCodes.EDA_CALL_FAILED,
+				`Component instance "${who}" (${cid}) is no longer available.`,
+			);
+		}
+		let pins;
+		try {
+			pins = await component.getAllPins();
+		}
+		catch (err) {
+			throw edaError(err, `Failed to ${verb} pins of "${who}".`);
+		}
+		return { component, byNumber: new Map((pins ?? []).map(p => [p.getState_PinNumber(), p])) };
+	};
+
+	const live = new Map<string, Awaited<ReturnType<typeof readPins>>>();
+	for (const cid of targetIds) live.set(cid, await readPins(cid, 'read'));
+	let routed: Map<string, string[]>;
+	try {
+		routed = routePinsToUnits(who, targetIds.map((cid) => {
+			const { component, byNumber } = live.get(cid)!;
+			return {
+				primitiveId: cid,
+				uniqueId: String(component.getState_UniqueId?.() ?? ''),
+				subPartName: String(component.getState_SubPartName?.() ?? ''),
+				pinNumbers: [...byNumber.keys()],
+			};
+		}), wantPins);
+	}
+	catch (err) {
+		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, describeThrown(err));
+	}
+
+	for (const [cid, pins] of routed) {
+		for (const n of pins) {
+			try {
+				const pin = live.get(cid)!.byNumber.get(n)!;
+				pin.setState_NoConnected(value);
+				await pin.done();
+			}
+			catch (err) {
+				throw edaError(err, `Failed to apply no-connect on ${who} pin ${n}.`);
+			}
 		}
 	}
 
-	// Re-fetch the live component and its pins to confirm the STORED state. The
+	// Re-fetch each live component and its pins to confirm the STORED state. The
 	// just-mutated pin handle only proves the staged value, not that done() stuck.
-	let freshComponent: SchComponent | undefined;
-	try {
-		freshComponent = await eda.sch_PrimitiveComponent.get(cid);
+	const stored = new Map<string, boolean | null>();
+	for (const [cid, pins] of routed) {
+		const fresh = await readPins(cid, 'verify');
+		for (const n of pins) stored.set(n, fresh.byNumber.get(n)?.getState_NoConnected() ?? null);
 	}
-	catch (err) {
-		throw edaError(err, `Failed to verify component instance "${designator}".`);
-	}
-	if (!freshComponent) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Could not re-fetch component instance "${designator}" (${cid}) for verification.`,
-		);
-	}
-	let freshPins;
-	try {
-		freshPins = await freshComponent.getAllPins();
-	}
-	catch (err) {
-		throw edaError(err, `Failed to verify pins of "${designator}".`);
-	}
-	const freshByNumber = new Map((freshPins ?? []).map(p => [p.getState_PinNumber(), p]));
-	const confirmed = wantPins.map(n => ({
-		pin: n,
-		noConnected: freshByNumber.get(n)?.getState_NoConnected() ?? null,
-	}));
+	const confirmed = wantPins.map(n => ({ pin: n, noConnected: stored.get(n) ?? null }));
 
 	const notApplied = confirmed.filter(c => c.noConnected !== value);
 	if (notApplied.length === wantPins.length) {
 		throw new ActionError(
 			ErrorCodes.EDA_CALL_FAILED,
-			`EasyEDA did not persist no-connect on ${designator} pin(s) ${wantPins.join(', ')} `
+			`EasyEDA did not persist no-connect on ${who} pin(s) ${wantPins.join(', ')} `
 			+ 'after pin.done() (verified by fresh component readback).',
 		);
 	}
 
+	const touched = [...routed.keys()];
 	return {
 		result: {
-			designator,
-			primitiveId: cid,
+			designator: who,
+			// One id when a single instance was written; `units` always lists them all.
+			...(touched.length === 1 ? { primitiveId: touched[0] } : {}),
+			units: touched.map(cid => ({ primitiveId: cid, pins: routed.get(cid) })),
 			noConnected: value,
 			pins: confirmed,
 			// Per-pin pass/fail so partial application (should a future build allow
@@ -9167,24 +9180,40 @@ export const schematicPinDisconnect: Handler = async (payload) => {
 	let pinX: number | undefined = payloadPinX;
 	let pinY: number | undefined = payloadPinY;
 	if (!hasCoord && designator && pinNumber) {
+		// Units of one multi-unit part share the designator (#389); the pin is
+		// routed to the single unit that owns it, anything else is refused.
+		const units: PinUnit[] = [];
+		const at = new Map<string, { x: number; y: number }>();
 		for (const c of components ?? []) {
 			if ((c.getState_Designator?.() ?? '') !== designator) continue;
+			const cid = c.getState_PrimitiveId();
 			let pins;
-			try { pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()); }
-			catch { continue; }
+			try { pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(cid); }
+			catch (err) { throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `disconnect: pins of "${designator}" (${cid}) unreadable; no mutation: ${describeThrown(err)}`); }
+			const numbers: string[] = [];
 			for (const p of pins ?? []) {
-				if (String(p.getState_PinNumber?.() ?? '') === pinNumber) {
-					pinX = p.getState_X();
-					pinY = p.getState_Y();
-				}
+				const n = String(p.getState_PinNumber?.() ?? '');
+				numbers.push(n);
+				if (n === pinNumber) at.set(cid, { x: p.getState_X(), y: p.getState_Y() });
 			}
+			units.push({
+				primitiveId: cid,
+				uniqueId: String(c.getState_UniqueId?.() ?? ''),
+				subPartName: String(c.getState_SubPartName?.() ?? ''),
+				pinNumbers: numbers,
+			});
 		}
-		if (pinX === undefined || pinY === undefined) {
+		if (units.length === 0) {
 			throw new ActionError(
 				ErrorCodes.EDA_CALL_FAILED,
 				`Pin ${designator}:${pinNumber} not found on the current schematic.`,
 			);
 		}
+		let owner: string;
+		try { owner = [...routePinsToUnits(designator, units, [pinNumber]).keys()][0]; }
+		catch (err) { throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `disconnect: ${describeThrown(err)}`); }
+		pinX = at.get(owner)!.x;
+		pinY = at.get(owner)!.y;
 	}
 
 	// Match the physical contact classifier; nearby but separate wires are not stubs.
