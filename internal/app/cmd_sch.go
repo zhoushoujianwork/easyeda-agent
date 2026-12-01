@@ -684,7 +684,7 @@ not relax guarded page replacement or clear.`,
 
 	// schematic.component.place
 	{
-		var lib, uuid, designator string
+		var lib, uuid, designator, subPart, uniqueID string
 		var x, y, rotation float64
 		var mirror bool
 		c := &cobra.Command{
@@ -703,10 +703,19 @@ Pass --designator to atomically assign the final designator on the connector
 side right after create, so you skip the place→` + "`sch list`" + `→` + "`sch modify`" + ` round-trip
 and the coordinate-based primitiveId re-matching that batch placement otherwise
 needs. The response's ` + "`primitiveId`" + ` and ` + "`component.designator`" + ` reflect the
-final placed state.`,
+final placed state.
+
+Multi-unit parts (one device drawn as several units, e.g. STM32F429IGT6.1/.2/.3):
+place each unit with --sub-part, and give every unit the same --designator and
+the same --unique-id — a non-empty value you choose that no other part in the
+project uses. The shared uniqueId is what marks the units as one physical part;
+without it each unit is placed with an empty uniqueId. Unit names are the
+device's subPartName values, shown by ` + "`easyeda sch list`" + ` on a placed unit
+(normally <MPN>.1, <MPN>.2, …). --sub-part omitted places the first unit.`,
 			Example: `  easyeda sch place --lib <libraryUuid> --uuid <deviceUuid> --x 100 --y 200
   easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --rotation 90 --mirror
-  easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --designator R12`,
+  easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --designator R12
+  easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --sub-part STM32F429IGT6.2 --designator U1 --unique-id u1mcu`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				if lib == "" {
 					return fmt.Errorf("--lib is required")
@@ -729,6 +738,12 @@ final placed state.`,
 				if cmd.Flags().Changed("designator") {
 					payload["designator"] = designator
 				}
+				if subPart != "" {
+					payload["subPartName"] = subPart
+				}
+				if uniqueID != "" {
+					payload["uniqueId"] = uniqueID
+				}
 				err := dispatchTimed(cfg, "schematic.component.place", window, payload, placeTimeout, stdout, stderr)
 				return placeDispatchError(err)
 			},
@@ -739,6 +754,8 @@ final placed state.`,
 		c.Flags().Float64Var(&y, "y", 0, "Y coordinate")
 		c.Flags().Float64Var(&rotation, "rotation", 0, "rotation in degrees (0/90/180/270)")
 		c.Flags().BoolVar(&mirror, "mirror", false, "mirror the component")
+		c.Flags().StringVar(&subPart, "sub-part", "", "unit of a multi-unit part to place, by subPartName (e.g. STM32F429IGT6.2); default: the first unit")
+		c.Flags().StringVar(&uniqueID, "unique-id", "", "uniqueId to assign right after placement; give every unit of one multi-unit part the same non-empty value")
 		c.Flags().StringVar(&designator, "designator", "", "final designator to assign atomically after placement, e.g. R12 (avoids the place→list→modify round-trip; the response's component.designator reflects the assigned value)")
 		sch.AddCommand(c)
 	}

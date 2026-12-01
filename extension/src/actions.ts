@@ -1812,6 +1812,7 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	const addIntoBom = optionalBoolean(payload, 'addIntoBom');
 	const addIntoPcb = optionalBoolean(payload, 'addIntoPcb');
 	const designator = optionalString(payload, 'designator');
+	const uniqueId = optionalString(payload, 'uniqueId');
 
 	// Read-only V4 model guard must run before sch_PrimitiveComponent.create.
 	await preflightV4DeviceVariant(libraryUuid, uuid);
@@ -1841,19 +1842,24 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	// placed component keeps a placeholder designator (e.g. U?/C?); the modify
 	// return is the authoritative post-assignment state, so overwrite the local
 	// reference with it before serializing.
-	if (designator) {
+	//
+	// uniqueId rides the same call: create leaves it empty, and the units of one
+	// multi-unit part are tied together by sharing one non-empty value (#389).
+	const identity = { ...(designator ? { designator } : {}), ...(uniqueId ? { uniqueId } : {}) };
+	if (Object.keys(identity).length) {
 		const primitiveId = component.getState_PrimitiveId();
+		const what = JSON.stringify(identity);
 		let modified;
 		try {
-			modified = await eda.sch_PrimitiveComponent.modify(primitiveId, { designator });
+			modified = await eda.sch_PrimitiveComponent.modify(primitiveId, identity);
 		}
 		catch (err) {
-			throw edaError(err, `Placed component "${primitiveId}" but failed to assign designator "${designator}".`);
+			throw edaError(err, `Placed component "${primitiveId}" but failed to assign ${what}.`);
 		}
 		if (!modified) {
 			throw new ActionError(
 				ErrorCodes.EDA_CALL_FAILED,
-				`Placed component "${primitiveId}" but designator assignment "${designator}" returned no primitive.`,
+				`Placed component "${primitiveId}" but assigning ${what} returned no primitive.`,
 			);
 		}
 		component = modified;
@@ -1868,6 +1874,15 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	// designator assignment above so the re-assert writes the real designator.
 	const attrs = await backfillOtherProperty(component, { libraryUuid, uuid });
 	component = attrs.component;
+
+	// The backfills above rewrite the instance; the requested identity must survive them.
+	if (uniqueId && component.getState_UniqueId() !== uniqueId) {
+		throw new ActionError(
+			ErrorCodes.EDA_CALL_FAILED,
+			`Placed component "${component.getState_PrimitiveId()}" but uniqueId "${uniqueId}" did not persist `
+			+ `(read back "${component.getState_UniqueId() ?? ''}").`,
+		);
+	}
 
 	const warnings = [backfill.warning, attrs.warning].filter((w): w is string => Boolean(w));
 	return {

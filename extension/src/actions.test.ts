@@ -2058,6 +2058,52 @@ test('place without designator: no modify call, keeps placeholder (issue #68)', 
 	delete (globalThis as any).eda;
 });
 
+/** Multi-unit placement stub (#389): records create args; `keepUniqueId=false`
+ *  models a host that drops the uniqueId write. */
+function installUnitPlaceStub(keepUniqueId = true) {
+	const calls: { create: any[][]; modify: Array<{ id: string; patch: any }> } = { create: [], modify: [] };
+	(globalThis as any).eda = {
+		sch_PrimitiveComponent: {
+			create: async (...args: any[]) => {
+				calls.create.push(args);
+				return mockComponent({ Designator: 'U?', PrimitiveId: 'p1', UniqueId: '', SubPartName: args[3] });
+			},
+			modify: async (id: string, patch: any) => {
+				calls.modify.push({ id, patch });
+				return mockComponent({
+					Designator: patch.designator, PrimitiveId: id, SubPartName: 'MCU.2',
+					UniqueId: keepUniqueId ? patch.uniqueId : '',
+				});
+			},
+		},
+	};
+	return calls;
+}
+
+test('place a unit: subPartName reaches create, designator and uniqueId go in one modify (#389)', async () => {
+	const calls = installUnitPlaceStub();
+	try {
+		const res: any = await schematicComponentPlace({
+			libraryUuid: 'LIB-A', uuid: 'DEV-A', x: 100, y: 200, subPartName: 'MCU.2', designator: 'U1', uniqueId: 'u1mcu',
+		});
+		assert.equal(calls.create[0][3], 'MCU.2');
+		assert.deepEqual(calls.modify, [{ id: 'p1', patch: { designator: 'U1', uniqueId: 'u1mcu' } }]);
+		assert.equal(res.result.component.uniqueId, 'u1mcu');
+		assert.equal(res.result.component.designator, 'U1');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place a unit: a uniqueId that does not read back fails the action (#389)', async () => {
+	installUnitPlaceStub(false);
+	try {
+		await assert.rejects(schematicComponentPlace({
+			libraryUuid: 'LIB-A', uuid: 'DEV-A', x: 100, y: 200, uniqueId: 'u1mcu',
+		}), /Placed component "p1" but uniqueId "u1mcu" did not persist/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 // ─── schematic.component.modify 自定义属性兼容与回读校验 ───────────────
 
 function installComponentModifyStub(options: {
