@@ -152,3 +152,14 @@ func TestLayoutRipup_PreviousRefusals(t *testing.T) {
 		t.Errorf("unreadable previous routing: %+v %v", rep.Ripup, err)
 	}
 }
+
+func TestLayoutRipup_PreviousNeverTakesKeptCopper(t *testing.T) {
+	previous := rpRoutedSnap(t)
+	// The editor merged the GND track (kept: ANT1.2 → J1.3, no moved pad) with a stub
+	// near the moved U1; even if that merged segment now touches a moved pad it stays.
+	now := rpAfter(t, []any{rpLine("rf2", "RF_CHIP", 1000, 200, 2480, 400, false), rpLine("gx", "GND", 1550, 0, -1300, -40, false)}, []any{})
+	rep, err := layoutRipupFrom(now, previous, []string{"p-u1"})
+	if err != nil || strings.Contains(rpIDs(rep.Ripup), "gx") || rpIDs(rep.Ripup) != "rf2" {
+		t.Fatalf("continue: %q %v, want rf2 only", rpIDs(rep.Ripup), err)
+	}
+}
