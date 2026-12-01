@@ -75,7 +75,7 @@ func layoutRipupFrom(snap, previous *boardSnapshot, moved []string) (lsRipupRepo
 			return lsRipupReport{}, fmt.Errorf("moved id %s is not on the --previous board", id)
 		}
 	}
-	rep.Ripup = layoutRipupContinue(previous, snap, set, rep.Ripup)
+	rep.Ripup = layoutRipupContinue(previous, snap, set)
 	return rep, nil
 }
 
@@ -88,20 +88,24 @@ func layoutHasComponent(snap *boardSnapshot, id string) bool {
 	return false
 }
 
-// layoutRipupContinue re-plans a clearing that is under way. Deleting copper
-// cuts paths from the moved pads, so a fresh ripup alone would leave the rest of
-// a half-cleared path behind as floating copper; and the editor merges or splits
-// neighbouring segments under new ids. What is still to clear on now:
+// layoutRipupContinue re-plans a clearing that is under way. The plan on
+// previous decides what goes; nothing it kept is ever listed. Deleting copper
+// cuts paths from the moved pads, so a fresh ripup alone would leave the rest
+// of a half-cleared path behind as floating copper; and the editor merges or
+// splits neighbouring segments under new ids, so a fresh ripup can also take a
+// segment that merged kept copper with a planned stub for copper hanging on a
+// moved pad, and then prune the kept path behind it (RK3568-2: a VCC_1V8 link
+// between two parts that stay). What is still to clear on now:
 //   - every element of the plan on previous that is still on now (same id),
-//   - every element of now's own ripup (copper still hanging on a moved pad),
 //   - every element with an id previous did not have that lies wholly inside
 //     the planned copper of previous (a merge of planned segments): a track or
 //     arc whose centre line is within the tolerance of planned tracks/arcs of
 //     the same net and layer, a via on a planned via of the same net.
 //
 // A new element that is only partly planned copper (merged with copper that
-// stays) is never listed. Locked copper is never listed.
-func layoutRipupContinue(previous, now *boardSnapshot, moved map[string]bool, fresh lsRipup) lsRipup {
+// stays) is never listed: its planned part stays behind. Locked copper is never
+// listed.
+func layoutRipupContinue(previous, now *boardSnapshot, moved map[string]bool) lsRipup {
 	prevElems, prevPads, err := ripupInputs(previous)
 	if err != nil {
 		return newLsRipup("unknown")
@@ -118,19 +122,13 @@ func layoutRipupContinue(previous, now *boardSnapshot, moved map[string]bool, fr
 	for _, e := range prevElems {
 		prevIDs[e.Kind+":"+e.ID] = true
 	}
-	freshIDs := map[string]bool{}
-	for _, ids := range [][2]any{{"track", fresh.Tracks}, {"arc", fresh.Arcs}, {"via", fresh.Vias}} {
-		for _, id := range ids[1].([]string) {
-			freshIDs[ids[0].(string)+":"+id] = true
-		}
-	}
 	var keep []ripupElem
 	for _, e := range nowElems {
 		key := e.Kind + ":" + e.ID
 		if e.Locked || e.Owner != "" {
 			continue
 		}
-		if plannedIDs[key] || freshIDs[key] || !prevIDs[key] && ripupInsidePlanned(e, planned) {
+		if plannedIDs[key] || !prevIDs[key] && ripupInsidePlanned(e, planned) {
 			keep = append(keep, e)
 		}
 	}
@@ -219,10 +217,10 @@ tracks cuts paths away from the moved pads and can make the editor merge or
 split the neighbouring segments under new ids. Take a fresh
 'easyeda pcb dump --include-copper', pass the dump the clearing was first planned
 on as --previous and the same moved ids, and delete the ids it lists now. With
---previous the list is: what is left of the first plan (same ids), what still
-hangs on a moved pad now, and new ids lying wholly on planned copper of the same
-net and layer (merges of planned segments). A new segment that merged planned
-copper with copper that stays is never listed. Locked copper is never listed.
+--previous the first plan decides: the list is what is left of it (same ids) and
+new ids lying wholly on planned copper of the same net and layer (merges of
+planned segments). Copper the first plan kept is never listed, and neither is a
+new segment that merged planned copper with copper that stays, nor locked copper.
 
 --moved is a comma-separated list of component primitive ids; ids not on the
 board are refused. Output (stdout, JSON, easyeda.pcb.layout-ripup/v1):
