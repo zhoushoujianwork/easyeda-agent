@@ -413,9 +413,11 @@ test('polygonSourceToPoints decodes signed ARC sweeps without taking the long wa
 });
 
 test('polygonSourceToPoints keeps unverified curve commands fail-closed', () => {
-	const result = polygonSourceToPoints([0, 0, 'CARC', 90, 10, 10]);
-	assert.equal(result.points, null);
-	assert.equal(result.format, 'unsupported-command:CARC');
+	for (const [source, format] of [[[0, 0, 'C', 1, 2, 3, 4, 10, 10], 'unsupported-command:C'], [[0, 0, 'L', 10, 0, 'CIRCLE', 5, 5, 5], 'unsupported-command:CIRCLE']] as const) {
+		const result = polygonSourceToPoints(source as unknown as Array<string | number>);
+		assert.equal(result.points, null);
+		assert.equal(result.format, format);
+	}
 });
 
 test('polygonSourceToPoints reconstructs a 129-ARC large circle within 0.01mm', () => {
@@ -483,7 +485,7 @@ test('pcb.outline.get returns the sampled containing ring instead of degrading e
 });
 
 test('pcb.outline.get returns raw outline sources only when asked, for layouts the parser does not decode', async () => {
-	const odd = ['R', 0, 0, 100, 80, 0, 10];
+	const odd = [0, 0, 'C', 1, 2, 3, 4, 100, 80];
 	const primitive = (id: string, source: unknown) => ({
 		getState_PrimitiveId: () => id,
 		getState_Polygon: () => ({ getSource: () => source }),
@@ -498,7 +500,7 @@ test('pcb.outline.get returns raw outline sources only when asked, for layouts t
 	};
 	try {
 		const plain: any = await runAction('pcb.outline.get', {});
-		assert.equal(plain.result.outlineFormat, 'unexpected-start:R');
+		assert.equal(plain.result.outlineFormat, 'unsupported-command:C');
 		assert.equal('sources' in plain.result, false);
 		const diag: any = await runAction('pcb.outline.get', { includeSources: true });
 		assert.deepEqual(diag.result.sources, [odd]);
@@ -5855,4 +5857,64 @@ test('pcbRouteRipUp: an empty or malformed net filter is refused, never widened 
 	}
 	assert.equal(read, 0);
 	delete (globalThis as any).eda;
+});
+
+import { readFileSync as readOutlineFixture } from 'node:fs';
+import { join as joinOutlineFixture } from 'node:path';
+import { chainOutlinePaths } from './actions';
+
+const liveOutlines = JSON.parse(readOutlineFixture(joinOutlineFixture(__dirname, 'testdata', 'outline-sources.json'), 'utf8'));
+const ringBounds = (pts: Array<[number, number]>) => ({
+	minX: Math.min(...pts.map(p => p[0])), maxX: Math.max(...pts.map(p => p[0])),
+	minY: Math.min(...pts.map(p => p[1])), maxY: Math.max(...pts.map(p => p[1])),
+});
+
+test('an R source (live 5341704A) is its rounded rectangle, matching the rendered bbox less half the line width', () => {
+	const res = polygonSourceToPoints(liveOutlines.r5341704A);
+	assert.equal(res.format, 'rounded-rect');
+	const b = ringBounds(res.points!);
+	// Rendered bbox on the board: -5..3351.4567 x -5..2170.3543 with a 10 mil outline.
+	assert.ok(Math.abs(b.minX - 0) < 1e-6 && Math.abs(b.maxX - 3346.4567) < 1e-6 && Math.abs(b.minY - 0) < 1e-6 && Math.abs(b.maxY - 2165.3543) < 1e-6, JSON.stringify(b));
+	// The corner is rounded: the bbox corner itself is not on the ring.
+	assert.ok(!res.points!.some(([x, y]) => Math.hypot(x, y) < 1));
+	assert.equal(polygonSourceToPoints(['R', 0, 10, 20, 10, 0, 0]).format, 'rect');
+	assert.equal(polygonSourceToPoints(['R', 0, 10, 20, 10, 45, 2]).format, 'unsupported-command:R-rotated');
+	assert.equal(polygonSourceToPoints(['R', 0, 10, -20, 10]).format, 'malformed-R');
+});
+
+test('CARC reads like ARC (live C3 corner arcs) and separately drawn lines and arcs chain into one ring', () => {
+	const corner = liveOutlines.c3Panel.find((s: unknown[]) => s[0] === 2007.8739);
+	assert.deepEqual(corner.slice(2, 3), ['CARC']);
+	// A 100 x 80 board drawn as four lines with one CARC corner, in shuffled order and directions.
+	const pieces = [
+		[0, 0, 'L', 100, 0],
+		[100, 70, 'L', 100, 0],
+		[100, 70, 'CARC', 90, 90, 80],
+		[0, 80, 'L', 90, 80],
+		[0, 80, 'L', 0, 0],
+	];
+	const chained = chainOutlinePaths(pieces)!;
+	assert.equal(chained.length, 1);
+	const b = ringBounds(chained[0]);
+	assert.deepEqual([b.minX, b.maxX, b.minY, Math.round(b.maxY)], [0, 100, 0, 80]);
+	const sel = selectBoardOutlineSources(pieces);
+	assert.equal(sel.format, 'arc-polyline;chained-from:5');
+	assert.ok(sel.points!.length > 10, 'the arc corner is sampled');
+	// A dangling mark makes it unprovable again.
+	assert.equal(selectBoardOutlineSources([...pieces, [10, 10, 'L', 20, 10]]).points, null);
+});
+
+test('a panel outline with V-cut strips and marks (live C3) stays an admitted bbox', () => {
+	assert.equal(chainOutlinePaths(liveOutlines.c3Panel), null);
+	const sel = selectBoardOutlineSources(liveOutlines.c3Panel);
+	assert.equal(sel.points, null);
+	assert.match(String(sel.format), /^ambiguous:60-polylines/);
+});
+
+test('a board drawn as an outer ring of separate lines plus a separately drawn cutout keeps the outer ring', () => {
+	const outer = [[0, 0, 'L', 100, 0], [100, 0, 'L', 100, 50], [100, 50, 'L', 0, 50], [0, 50, 'L', 0, 0]];
+	const hole = [[40, 20, 'L', 60, 20], [60, 20, 'L', 60, 30], [60, 30, 'L', 40, 30], [40, 30, 'L', 40, 20]];
+	const sel = selectBoardOutlineSources([...hole, ...outer]);
+	assert.equal(sel.format, 'polyline;chained-from:8;outer-of:2');
+	assert.deepEqual(ringBounds(sel.points!), { minX: 0, maxX: 100, minY: 0, maxY: 50 });
 });
