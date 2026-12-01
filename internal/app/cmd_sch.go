@@ -1598,19 +1598,28 @@ pull fresh ids before any follow-up mutation on it.`,
 	// ── no-connect ──────────────────────────────────────────────────────────
 	// schematic.pin.set_no_connect
 	{
-		var designator string
+		var designator, primitiveID string
 		var pins []string
 		var clear bool
 		c := &cobra.Command{
 			Use:   "no-connect",
 			Short: "Mark (or clear) a pin's no-connect flag (非连接标识)",
-			Args:  cobra.NoArgs,
+			Long: `Mark (or clear) a pin's no-connect flag (非连接标识).
+
+Multi-unit parts: several units of one part (U1.2 and U1.3) may sit on the
+same page under one designator. --designator still works there — each pin is
+routed to the one unit that owns it — provided all those units share the same
+non-empty uniqueId. Unrelated parts that merely share a designator, or a pin
+number present in two units, are refused; name the instance with --id
+(primitiveId from 'easyeda sch list').`,
+			Args: cobra.NoArgs,
 			Example: `  easyeda sch no-connect --designator U1 --pin 23
   easyeda sch no-connect --designator U1 --pin 23,24,25
-  easyeda sch no-connect --designator U1 --pin 23 --clear`,
+  easyeda sch no-connect --designator U1 --pin 23 --clear
+  easyeda sch no-connect --id <primitiveId> --pin 66`,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				if designator == "" {
-					return fmt.Errorf("--designator is required")
+				if designator == "" && primitiveID == "" {
+					return fmt.Errorf("--designator or --id is required")
 				}
 				if len(pins) == 0 {
 					return fmt.Errorf("--pin is required (one or more pin numbers)")
@@ -1619,9 +1628,12 @@ pull fresh ids before any follow-up mutation on it.`,
 				for i, p := range pins {
 					anyPins[i] = p
 				}
-				payload := map[string]any{
-					"designator": designator,
-					"pins":       anyPins,
+				payload := map[string]any{"pins": anyPins}
+				if designator != "" {
+					payload["designator"] = designator
+				}
+				if primitiveID != "" {
+					payload["primitiveId"] = primitiveID
 				}
 				if clear {
 					payload["noConnected"] = false
@@ -1646,7 +1658,8 @@ pull fresh ids before any follow-up mutation on it.`,
 				return nil
 			},
 		}
-		c.Flags().StringVar(&designator, "designator", "", "component designator, e.g. U1 (required)")
+		c.Flags().StringVar(&designator, "designator", "", "component designator, e.g. U1 (required unless --id is given)")
+		c.Flags().StringVar(&primitiveID, "id", "", "component primitiveId; picks one exact instance when a designator is shared")
 		c.Flags().StringSliceVar(&pins, "pin", nil, "pin number(s); repeat the flag or comma-separate (required)")
 		c.Flags().BoolVar(&clear, "clear", false, "clear the no-connect flag instead of setting it")
 		sch.AddCommand(c)
