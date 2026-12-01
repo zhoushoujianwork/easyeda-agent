@@ -94,9 +94,11 @@ type acPin struct {
 // "placed on another page" apart from "truly not placed / pin typo".
 type acComponent struct {
 	Designator string
-	HasPins    bool
-	PageUuid   string
-	PageName   string
+	// UniqueId ties the units of one multi-unit part together (#389).
+	UniqueId string
+	HasPins  bool
+	PageUuid string
+	PageName string
 }
 
 // wireSegment is one existing schematic wire segment (a single polyline edge),

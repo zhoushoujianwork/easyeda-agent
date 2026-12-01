@@ -196,6 +196,7 @@ func buildScene(result map[string]any) acScene {
 			if designator != "" {
 				scene.Components = append(scene.Components, acComponent{
 					Designator: designator,
+					UniqueId:   asString(m["uniqueId"]),
 					HasPins:    hasPins,
 					PageUuid:   asString(m["pageUuid"]),
 					PageName:   asString(m["pageName"]),
@@ -324,6 +325,9 @@ func resolvePinCoord(scene acScene, ref string) (acPin, error) {
 	}
 	switch len(matches) {
 	case 1:
+		if err := sharedDesignatorRefusal(scene, desig); err != nil {
+			return acPin{}, err
+		}
 		return matches[0], nil
 	case 0:
 		// The pin isn't on the active page. Before blaming a typo, check whether
@@ -347,6 +351,26 @@ func resolvePinCoord(scene acScene, ref string) (acPin, error) {
 			"or %q to bond ALL of them to the net (right for a connector's redundant VBUS/GND/shield pins)",
 			ref, len(matches), strings.Join(nums, " "), ref+acPinFanoutSuffix)
 	}
+}
+
+// sharedDesignatorRefusal refuses a DESIGNATOR:PIN reference when several
+// pin-bearing components on the page share the designator without being units
+// of one multi-unit part (#389). Units of one part carry the same non-empty
+// uniqueId; anything else is two unrelated parts and the pin's owner is a guess.
+func sharedDesignatorRefusal(scene acScene, desig string) error {
+	n := 0
+	ids := map[string]bool{}
+	for _, c := range scene.Components {
+		if c.Designator == desig && c.HasPins {
+			n++
+			ids[c.UniqueId] = true
+		}
+	}
+	if n < 2 || (len(ids) == 1 && !ids[""]) {
+		return nil
+	}
+	return fmt.Errorf("designator %q is shared by %d components on this page that are not units of one multi-unit part "+
+		"(uniqueId empty or different); fix the duplicate designator, or target the pin by coordinates (--x/--y)", desig, n)
 }
 
 // offPageHint builds the "this component is on another page — switch first"

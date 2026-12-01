@@ -60,12 +60,13 @@ type lsSimOptions struct {
 	Anchors     map[string]bool // --anchor: designators forced into the main set
 	ExcludeMain map[string]bool // --exclude-main: designators barred from it
 	Spread      bool            // --spread: re-distribute the spreadable main chips over the board first
-	// rigid (with KeepUnmoved): a posed main carries the satellites it owns with
-	// it (same shift and turn, nothing re-planned), and a posed part displaces only
-	// the satellites it overlaps, not every satellite of the chips near it (see
-	// simPlanKeepUnmoved). The spread's second pass uses it on dense boards, where
-	// re-planning the neighbourhood of a moved chip loses parts (internal; no flag).
-	rigid bool
+	// Rigid (--rigid, with KeepUnmoved): a posed main carries the satellites it
+	// owns with it (same shift and turn, nothing re-planned), and a posed part
+	// displaces only the satellites it overlaps, not every satellite of the chips
+	// near it (see simPlanKeepUnmoved). The spread's second pass uses it on dense
+	// boards, where re-planning the neighbourhood of a moved chip loses parts; a
+	// later run on that spread's poses passes --rigid to get the same board.
+	Rigid bool
 }
 
 // ── output ───────────────────────────────────────────────────────────────────
@@ -175,7 +176,7 @@ type lsResult struct {
 
 func newPcbLayoutSimulateCmd(stdout, stderr io.Writer) *cobra.Command {
 	var boardPath, posesPath, ownersPath, outPath, anchorCSV, excludeMainCSV string
-	var keepUnmoved, spread bool
+	var keepUnmoved, spread, rigid bool
 	cmd := &cobra.Command{
 		Use:   "simulate",
 		Short: "Re-plan satellites around hand-placed chips/connectors/antennas and report the result (offline)",
@@ -262,7 +263,10 @@ later run given them without --spread (same --owners, --keep-unmoved) gives the
 same layout. Use it with --keep-unmoved on a laid-out board. On a dense board,
 where re-planning the parts around a moved chip loses parts, a second pass moves
 each chip together with its satellites (both sides) as one rigid group, no
-closer to its neighbours than drawn; its layout comes only from --spread.
+closer to its neighbours than drawn; its moves of those satellites say via
+"carried". A later run on such a spread's poses passes --rigid (with
+--keep-unmoved) so every posed chip again carries its satellites and the board
+comes out the same; --spread --rigid searches only by rigid groups.
 
 Every run also checks RF placement (adapted from the MIT layout planner of
 github.com/donghuixin/low-power-iot-hardware-design): P1 for a part in an antenna
@@ -330,8 +334,11 @@ moves a component. Output is deterministic: identical inputs give identical byte
 					return fmt.Errorf("decode poses: %w", err)
 				}
 			}
+			if rigid && !keepUnmoved {
+				return fmt.Errorf("--rigid needs --keep-unmoved")
+			}
 			var so lsSimOptions
-			so.KeepUnmoved, so.Spread = keepUnmoved, spread
+			so.KeepUnmoved, so.Spread, so.Rigid = keepUnmoved, spread, rigid
 			so.Anchors, so.ExcludeMain = designatorSet(anchorCSV), designatorSet(excludeMainCSV)
 			if ownersPath != "" {
 				raw, err := os.ReadFile(ownersPath)
@@ -360,6 +367,7 @@ moves a component. Output is deterministic: identical inputs give identical byte
 	cmd.Flags().StringVar(&ownersPath, "owners", "", "optional owners JSON: satellite → main pins (bound to the board's semanticSha256)")
 	cmd.Flags().BoolVar(&keepUnmoved, "keep-unmoved", false, "re-plan only satellites disturbed by the poses; the rest stay at their dump pose")
 	cmd.Flags().BoolVar(&spread, "spread", false, "search better places and quarter turns for the movable main chips (scored by the real result incl. RF rules, never worse than the board), then plan satellites as usual; poses of mains are replaced")
+	cmd.Flags().BoolVar(&rigid, "rigid", false, "with --keep-unmoved: each posed main chip carries its satellites as one rigid group (same shift and turn, not re-planned); pass it after a spread whose moves say via \"carried\"")
 	cmd.Flags().StringVar(&anchorCSV, "anchor", "", "designator(s) forced to be main parts (CSV), as in pcb auto-place")
 	cmd.Flags().StringVar(&excludeMainCSV, "exclude-main", "", "designator(s) barred from the main set (CSV): a small IC becomes a satellite, a high-pin part stays put")
 	cmd.Flags().StringVar(&outPath, "out", "", "result JSON output path (easyeda.pcb.layout-sim/v1)")
@@ -638,7 +646,9 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			return simulatePcbLayoutOpts(snap, &file, true, plain)
 		}
 		mode := spreadModePlain
-		if so.KeepUnmoved && !so.rigid {
+		if so.KeepUnmoved && so.Rigid {
+			mode = spreadModeRigid // the board already moves in rigid groups: search that way only
+		} else if so.KeepUnmoved {
 			mode = spreadModeProbe // a second pass follows: stop early when every try loses parts
 		}
 		pos, sum, extra := simSpreadSearch(ap, posed, opt, pre, movable, lockedRoute, poly, rfc, base, mode, eval)
@@ -647,7 +657,7 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 		// candidate loses parts. If nothing better was found, search again moving
 		// each chip together with its satellites as one rigid group.
 		if pos == nil && sum.Outcome == spreadOutcomeNoBetter && mode == spreadModeProbe {
-			plain.rigid = true
+			plain.Rigid = true
 			base2 := base
 			if havePoses {
 				if base2, err = simulatePcbLayoutOpts(snap, pf, havePoses, plain); err != nil {
@@ -658,7 +668,7 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			sum2.Evaluations += sum.Evaluations
 			sum2.Rejected += sum.Rejected
 			if pos2 != nil {
-				pos, extra, so.rigid = pos2, extra2, true
+				pos, extra, so.Rigid = pos2, extra2, true
 			}
 			sum = sum2
 			if pos2 == nil {
@@ -683,6 +693,7 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 	var diags []apDiag
 	var info apPlanInfo
 	var displaced map[int]string // satellite index → part that forced it free (--keep-unmoved)
+	var carried map[int]bool     // satellites moved with their posed main (rigid): via "carried", never a pose
 	if so.KeepUnmoved {
 		// Owners are fixed on the unposed board, whether or not a file said so: the
 		// file's pins stay (an unreachable pin stays unplaced instead of hopping to
@@ -695,12 +706,8 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			opt.owners[strings.ToUpper(strings.TrimSpace(ap[s].designator))] = strings.ToUpper(strings.TrimSpace(ap[mi].designator))
 		}
 		var extra []lsIssue
-		var carried map[int]bool
-		if so.rigid {
+		if so.Rigid {
 			posed, carried = simCarrySatellites(ap, posed, pre, posedIdx)
-			for s := range carried {
-				spreadVia[s] = spreadVia[pre.Owner[s]]
-			}
 		}
 		moves, diags, info, displaced, extra = simPlanKeepUnmoved(ap, posed, opt, pre, posedIdx, carried)
 		issues = append(issues, extra...)
@@ -806,7 +813,9 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 			continue
 		}
 		via := "pose"
-		if spreadVia[i] {
+		if carried[i] {
+			via = "carried"
+		} else if spreadVia[i] {
 			via = "spread"
 		}
 		if m, ok := planned[i]; ok {

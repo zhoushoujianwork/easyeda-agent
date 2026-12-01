@@ -455,6 +455,30 @@ func TestResolvePinCoord(t *testing.T) {
 	}
 }
 
+// #389: units of one multi-unit part share a designator on the page; a pin
+// reference resolves through the unit that owns it. Unrelated parts sharing a
+// designator are refused even when the pin number happens to be unique.
+func TestResolvePinCoord_SharedDesignator(t *testing.T) {
+	pins := []acPin{
+		{X: 10, Y: 20, Designator: "U1", PinNumber: "66", PinName: "PA0"},
+		{X: 30, Y: 40, Designator: "U1", PinNumber: "120", PinName: "PB0"},
+	}
+	units := func(a, b string) acScene {
+		return acScene{Pins: pins, Components: []acComponent{
+			{Designator: "U1", UniqueId: a, HasPins: true},
+			{Designator: "U1", UniqueId: b, HasPins: true},
+		}}
+	}
+	if p, err := resolvePinCoord(units("gge1", "gge1"), "U1:120"); err != nil || p.X != 30 {
+		t.Fatalf("multi-unit U1:120 → %+v err=%v", p, err)
+	}
+	for _, sc := range []acScene{units("gge1", "gge2"), units("", ""), units("gge1", "")} {
+		if _, err := resolvePinCoord(sc, "U1:120"); err == nil || !strings.Contains(err.Error(), "not units of one multi-unit part") {
+			t.Fatalf("unrelated parts sharing U1 must be refused, got %v", err)
+		}
+	}
+}
+
 func TestResolvePinCoord_OffPageHintWithPageInfo(t *testing.T) {
 	// D7 is known to the scene (from --all-pages) but has no pins here — it lives
 	// on page B. The error must name the page and point at `doc switch`, not blame

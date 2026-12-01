@@ -1434,14 +1434,27 @@ the placement priorities in pcb-layout-conventions.md (easyeda-agent) afterward.
 	}
 
 	// ── outline-get / outline-set / outline-clear (板框) ───────────────────
-	pcb.AddCommand(&cobra.Command{
-		Use:   "outline-get",
-		Short: "Read the board outline, including true center-line dimensions and rendered bbox",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return dispatch(cfg, "pcb.outline.get", window, nil, stdout, stderr)
-		},
-	})
+	{
+		var withSources bool
+		c := &cobra.Command{
+			Use:   "outline-get",
+			Short: "Read the board outline, including true center-line dimensions and rendered bbox",
+			Long: `Read the board outline, including true center-line dimensions and rendered bbox.
+
+--sources also prints the raw polygon source of every outline polyline: use it to
+see why an outline degrades to its bbox (outlineFormat) on a real board.`,
+			Args: cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				var payload map[string]any
+				if withSources {
+					payload = map[string]any{"includeSources": true}
+				}
+				return dispatch(cfg, "pcb.outline.get", window, payload, stdout, stderr)
+			},
+		}
+		c.Flags().BoolVar(&withSources, "sources", false, "also print the raw polygon source of every outline polyline (diagnostics)")
+		pcb.AddCommand(c)
+	}
 	{
 		var pointsJSON string
 		var lineWidth float64
