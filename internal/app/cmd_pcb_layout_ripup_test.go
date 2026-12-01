@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -85,5 +86,69 @@ func TestLayoutRipupCommand(t *testing.T) {
 	cmd.SetArgs([]string{"--board", board})
 	if err := cmd.Execute(); err == nil {
 		t.Error("missing --moved accepted")
+	}
+}
+
+// rpAfter is rpRoutedSnap after a first clearing batch removed rf1: the rest of
+// the planned path (rfv, rf2) no longer touches the moved U1.
+func rpAfter(t *testing.T, lines []any, vias []any) *boardSnapshot {
+	t.Helper()
+	snap := rpRoutedSnap(t)
+	snap.Copper.Lines, snap.Copper.Vias = lines, vias
+	simRehash(t, snap)
+	return snap
+}
+
+func rpIDs(r lsRipup) string {
+	ids := append(append(append([]string{}, r.Tracks...), r.Arcs...), r.Vias...)
+	sort.Strings(ids)
+	return strings.Join(ids, ",")
+}
+
+func TestLayoutRipup_PreviousFinishesACutPath(t *testing.T) {
+	previous := rpRoutedSnap(t)
+	via := map[string]any{"primitiveId": "rfv", "net": "RF_CHIP", "x": 1000.0, "y": 200.0, "holeDiameter": 12.0, "diameter": 24.0, "locked": false}
+	now := rpAfter(t, []any{rpLine("rf2", "RF_CHIP", 1000, 200, 2480, 400, false), rpLine("g1", "GND", 1550, 0, -1300, -40, false)}, []any{via})
+	alone, err := layoutRipup(now, []string{"p-u1"})
+	if err != nil || rpIDs(alone.Ripup) != "" {
+		t.Fatalf("a fresh ripup alone no longer sees the cut path: %q %v", rpIDs(alone.Ripup), err)
+	}
+	rep, err := layoutRipupFrom(now, previous, []string{"p-u1"})
+	if err != nil || rpIDs(rep.Ripup) != "rf2,rfv" {
+		t.Fatalf("continue: %q %v, want rf2,rfv", rpIDs(rep.Ripup), err)
+	}
+}
+
+func TestLayoutRipup_PreviousTakesMergesOfPlannedCopperOnly(t *testing.T) {
+	previous := rpRoutedSnap(t)
+	// rf1+rf2 were merged by the editor under a new id: wholly planned copper.
+	merged := rpAfter(t, []any{rpLine("m1", "RF_CHIP", 190, 0, 1000, 200, false), rpLine("m2", "RF_CHIP", 1000, 200, 2480, 400, false),
+		rpLine("g1", "GND", 1550, 0, -1300, -40, false)}, []any{})
+	rep, err := layoutRipupFrom(merged, previous, []string{"p-u1"})
+	if err != nil || !strings.Contains(rpIDs(rep.Ripup), "m2") || strings.Contains(rpIDs(rep.Ripup), "g1") {
+		t.Fatalf("merged planned copper: %q %v", rpIDs(rep.Ripup), err)
+	}
+	// A new segment that also covers copper that stays (rf2 extended past L1.1) is never listed,
+	// and neither is locked copper.
+	partly := rpAfter(t, []any{rpLine("x1", "RF_CHIP", 1000, 200, 2554, 410, false), rpLine("lk", "RF_CHIP", 1000, 200, 2480, 400, true),
+		rpLine("g1", "GND", 1550, 0, -1300, -40, false)}, []any{})
+	rep, err = layoutRipupFrom(partly, previous, []string{"p-u1"})
+	if err != nil || strings.Contains(rpIDs(rep.Ripup), "x1") || strings.Contains(rpIDs(rep.Ripup), "lk") {
+		t.Fatalf("partly planned / locked listed: %q %v", rpIDs(rep.Ripup), err)
+	}
+}
+
+func TestLayoutRipup_PreviousRefusals(t *testing.T) {
+	previous := rpRoutedSnap(t)
+	now := rpRoutedSnap(t)
+	previous.Components = previous.Components[:0]
+	if _, err := layoutRipupFrom(now, previous, []string{"p-u1"}); err == nil || !strings.Contains(err.Error(), "--previous") {
+		t.Errorf("moved id missing on previous: %v", err)
+	}
+	previous = rpRoutedSnap(t)
+	previous.Copper.Availability["routing"] = "unknown"
+	rep, err := layoutRipupFrom(now, previous, []string{"p-u1"})
+	if err != nil || rep.Ripup.Availability != "unknown" {
+		t.Errorf("unreadable previous routing: %+v %v", rep.Ripup, err)
 	}
 }

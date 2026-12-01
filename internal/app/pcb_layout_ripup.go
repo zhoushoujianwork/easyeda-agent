@@ -131,12 +131,16 @@ func simRipup(snap *boardSnapshot, routingAvailable bool, moved map[string]bool)
 	if err != nil {
 		return newLsRipup("unknown")
 	}
+	return ripupReport(ripupClear(elems, pads, moved), ripupPourNets(snap))
+}
+
+// ripupReport lists cleared elements as a ripup: ids per kind (sorted, once),
+// per-net counts and the cleared nets that have a pour.
+func ripupReport(cleared []ripupElem, pour map[string]bool) lsRipup {
 	out := newLsRipup("available")
-	cleared := ripupClear(elems, pads, moved)
 	if len(cleared) == 0 {
 		return out
 	}
-	pour := ripupPourNets(snap)
 	counts := map[string]*lsRipupNet{}
 	seen := map[string]bool{}
 	for _, e := range cleared {
