@@ -17,3 +17,4 @@
 | [项目方向评估.md](项目方向评估.md) | 整体态势、roadmap 取舍、高价值前沿在哪 |
 | [pcb-自动布线方向.md](pcb-自动布线方向.md) | 自动布线能不能做、文件式往返 vs 提 issue vs 等 API |
 | [对标-jlceda-mcp.md](对标-jlceda-mcp.md) | 第三方 MCP 路线对标，4 条对已实现部分的改进建议 |
+| [对标-heypcb.md](对标-heypcb.md) | HeyPCB 公开面离线调研：MCP 66+6 工具、双层接口与 fixWith；Circuit World 仅元数据公开、设计文件需登录，不能直接作校准语料 |

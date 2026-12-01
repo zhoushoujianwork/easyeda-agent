@@ -1,6 +1,6 @@
 # PCB Layout/Router：开源调研与二层验证计划
 
-调研日期：2026-09-23；社区算法与多层可行性复核：2026-09-24。适用问题：Layout 抽包、布局与布线共同求解、宽松估计与最优性、
+调研日期：2026-09-23；社区算法与多层可行性复核：2026-09-24；HeyPCB 公开面复核：2026-12-02。适用问题：Layout 抽包、布局与布线共同求解、宽松估计与最优性、
 典型案例测试，以及 KiCad、AI MCP/Skill 的可借鉴能力。
 
 **证据状态：外部项目调研为 `source-only`；本仓二层 MVP 的计算与复验为
@@ -76,10 +76,26 @@ HPWL 是网络端点包围盒的半周长，只是线长估计；RUDY 是根据�
 | [Konnect](https://github.com/mixelpixx/Konnect) | Rust 后继路线，KiCad IPC、绑定板版本的 DSN 导出/SES 导入和工作流 Skills | 借鉴结果与源板版本绑定、写后回读；实际集成前核对 API 和许可证，调研时提供 AGPL/商业许可路线 |
 | [Seeed kicad-mcp-server](https://github.com/Seeed-Studio/kicad-mcp-server) | 以分析、网络追踪和 ERC/DRC 能力为主 | 结构化分析可以提升检查覆盖，不等于自动布局求解 |
 | [kicad-happy Skill](https://github.com/aklofas/kicad-happy/blob/main/skills/kicad/SKILL.md) | 结构化提取后由 Agent 审查，组织 EMC、热和 SPICE 等分析 | 借鉴按需读取与证据分类；不把 Agent 解释或截图当几何/电气证明 |
+| [HeyPCB](https://heypcb.ai/) · [MCP](https://heypcb.ai/mcp) · [heypcb-mcp](https://github.com/HeyPCB/heypcb-mcp) | 托管式 AI-native EDA（KiCad）；Inky agent；公开 MCP 面为 66 个远程工具 + 6 个本地文件工具，高层 `build_board` 与底层 parts/layout/check 并存；finding 带 `fixWith`，放置支持 `preview_placement`→`apply_placement` | 借鉴双层接口、可执行 finding 和预览后精确落地；其托管引擎、付费额度和 Circuit World 数据不能直接复用，演示的 0 DRC/0 ERC 不能当本仓证据 |
 
-上述外部 Skill 作为资料阅读，没有作为本仓库操作指令执行。运行外部 MCP/Skill 的演示
+上述外部 Skill 与 MCP 作为资料阅读，没有作为本仓库操作指令执行。运行外部 MCP/Skill 的演示
 不能继承为本项目已验证能力。对我们的 AI 层应验证：缺测是否如实报告、输入/候选版本是否
 一致、错误是否向上传递、是否绑定实际对象、保存重载后是否与候选一致。
+
+### HeyPCB 公开面复核（2026-12-02）
+
+本次只读公开页面、公开仓库和 npm 元数据，未登录、未调用 MCP、未操作 EDA。HeyPCB 的远程
+MCP 端点为 OAuth 保护的 `https://api.heypcb.ai/mcp`，公开 README 列 66 个远程工具和 6 个
+本地文件工具，仓库与 npm 包均为 MIT。值得对照的是双层接口（整板 `build_board` 与
+parts/layout/check 细粒度工具）、check finding 的 `fixWith`、`preview_placement`→
+`apply_placement`，以及 `estimate` 在付费工具前的报价；这些都不证明其布局/布线质量。
+
+数据面另需分清：2026-12-02 的 sitemap 有 40,013 个 `/world/b/` 板页，博客称 Explore 收录
+11,000+ 块开源板；公开板页只给名称、作者、尺寸、器件数和许可证，正文要求登录，设计文件
+不可公开下载，抽样可见 Unlicense、Apache-2.0、CERN-OHL-P v2、CC BY-SA 4.0、GPL-2.0
+等不同许可证，且 `robots.txt` 禁止抓取 `/explore`。
+因此 Circuit World 只能作为发现原始开源项目的索引，不能当批量校准语料；真实板语料仍须
+回源、核对许可证并锁定版本。详细记录与工具分组见 [HeyPCB 对标](../chat/对标-heypcb.md)。
 
 ## 建议的职责边界
 
@@ -435,6 +451,10 @@ flowchart LR
 评价工具应分别覆盖：小型可穷尽题、真实模块局部题、完整网表板级题，以及故意缺测/违规的负例。增加器件时同步增加连接需求、密度、移动组与通道竞争；二层、四层、六层分别记录，不按器件数单独声称规模突破。
 
 建议先选一块有授权可公开的真实模块板，提取完整外部连接和固定几何，在相同规则下构造不同密度/通道宽度的变体；后续加入不同封装、板形和多端网。开发案例与独立选取的验证案例分开，后者由维护者运行后公开结果，避免只针对一个手工样例调参。此数据集扩充尚未执行。
+
+2026-12-02 对 HeyPCB Explore/Circuit World 的公开面复核显示：其板页只有名称、作者、尺寸、
+器件数和许可证等元数据，设计文件需登录，不能直接充当批量语料；只能作为发现原始开源项目
+的索引，详见 [HeyPCB 对标](../chat/对标-heypcb.md#1-公开数据面有索引不等于有语料)。
 
 公平比较按前述[同预算策略对照](#4-同预算策略对照与消融)执行，并补充：不同算法的一个“状态”未必等价，跨实现比较需要同时限制墙钟、线程和内存；状态数适合诊断同一实现。外部 Router 的转换若丢失规则，标记该例不适用，不能静默把问题变简单。候选经统一 checker 后，真实 DRC/回读继续提供另一层证据。
 
