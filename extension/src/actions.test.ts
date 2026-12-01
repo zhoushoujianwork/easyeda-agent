@@ -482,6 +482,30 @@ test('pcb.outline.get returns the sampled containing ring instead of degrading e
 	finally { delete (globalThis as any).eda; }
 });
 
+test('pcb.outline.get returns raw outline sources only when asked, for layouts the parser does not decode', async () => {
+	const odd = ['R', 0, 0, 100, 80, 0, 10];
+	const primitive = (id: string, source: unknown) => ({
+		getState_PrimitiveId: () => id,
+		getState_Polygon: () => ({ getSource: () => source }),
+		getState_LineWidth: () => 10,
+		getState_PrimitiveLock: () => false,
+	});
+	(globalThis as any).eda = {
+		pcb_PrimitivePolyline: { getAll: async () => [primitive('o', odd)] },
+		pcb_PrimitiveLine: { getAll: async () => [] },
+		pcb_PrimitiveArc: { getAll: async () => [] },
+		pcb_Primitive: { getPrimitivesBBox: async () => ({ minX: -5, maxX: 105, minY: -5, maxY: 85 }) },
+	};
+	try {
+		const plain: any = await runAction('pcb.outline.get', {});
+		assert.equal(plain.result.outlineFormat, 'unexpected-start:R');
+		assert.equal('sources' in plain.result, false);
+		const diag: any = await runAction('pcb.outline.get', { includeSources: true });
+		assert.deepEqual(diag.result.sources, [odd]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 test('pcb.outline.set preserves native ARC tokens in one locked 10mil polyline', async () => {
 	const source: Array<string | number> = [
 		10, 0, 'L', 90, 0, 'ARC', 90, 100, 10,

@@ -16190,7 +16190,8 @@ const pcbOutlineSet: Handler = async (payload) => {
 
 /** Read the current board outline: the polyline (类型=板框) + its bounding box,
  * plus any legacy line/arc segments for backward compatibility. */
-const pcbOutlineGet: Handler = async () => {
+const pcbOutlineGet: Handler = async (payload) => {
+	const includeSources = (payload as { includeSources?: unknown } | undefined)?.includeSources === true;
 	let polylines, lines;
 	try {
 		polylines = await eda.pcb_PrimitivePolyline.getAll(undefined, BOARD_OUTLINE_LAYER);
@@ -16240,9 +16241,13 @@ const pcbOutlineGet: Handler = async () => {
 	let locked: boolean | null = null;
 	let sourceSegments: number | null = null;
 	let sourceArcs: number | null = null;
+	// Diagnostics only (includeSources): the raw polygon source of every outline polyline, so a
+	// layout the parser does not decode yet can be read from a real board before it is supported.
+	let rawSources: unknown[] | null = null;
 	if (polylines.length > 0) {
 		try {
 			const sources = polylines.map(p => p.getState_Polygon()?.getSource());
+			if (includeSources) rawSources = sources.map(src => Array.isArray(src) ? src.slice(0, 4000) : src ?? null);
 			const selected = selectBoardOutlineSource(sources);
 			points = selected.points;
 			outlineFormat = selected.format;
@@ -16267,6 +16272,7 @@ const pcbOutlineGet: Handler = async () => {
 		outline: polylines.length, segments: lines.length, arcs: arcCount, legacyArcs: arcCount,
 		sourceSegments, sourceArcs, nativeArcs: sourceArcs, bbox,
 		points, outlineFormat, centerlineBBox, width, height, radius, lineWidth, locked,
+		...(includeSources ? { sources: rawSources } : {}),
 	} };
 };
 

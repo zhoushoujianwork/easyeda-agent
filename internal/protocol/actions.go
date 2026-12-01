@@ -1899,8 +1899,9 @@ func AllActions() []ActionSpec {
 			Domain:      DomainPcb,
 			Phase:       2,
 			NeedsWindow: true,
-			Description: "Read the current board outline: outline (polyline 类型=板框 count) + legacy segment/arc counts + rendered bbox + the TRUE center-line polygon points (the milled board edge). Verified ARC sources `[ARC,signedSweepDegrees,endX,endY]` are sampled at <=2 degrees for measurement while the stored outline remains curved. For one proven outer ring, returns centerlineBBox/width/height, rounded-rectangle radius when recognized, actual lineWidth, and locked. With multiple parseable rings, points are returned only when one unique largest ring contains every other ring; ambiguous/unsupported geometry degrades to rendered bbox.",
-			Outputs:     []string{"outline", "segments (legacy lines)", "arcs/legacyArcs (legacy arc primitives)", "sourceSegments", "sourceArcs/nativeArcs (ARC tokens in selected polyline)", "bbox (rendered; includes stroke)", "points", "outlineFormat", "centerlineBBox", "width", "height", "radius", "lineWidth", "locked"},
+			Description: "Read the current board outline: outline (polyline 类型=板框 count) + legacy segment/arc counts + rendered bbox + the TRUE center-line polygon points (the milled board edge). Verified ARC sources `[ARC,signedSweepDegrees,endX,endY]` are sampled at <=2 degrees for measurement while the stored outline remains curved. For one proven outer ring, returns centerlineBBox/width/height, rounded-rectangle radius when recognized, actual lineWidth, and locked. With multiple parseable rings, points are returned only when one unique largest ring contains every other ring; ambiguous/unsupported geometry degrades to rendered bbox. includeSources=true also returns sources[]: the raw polygon source of every outline polyline (diagnostics for layouts the parser does not decode yet).",
+			Inputs:      []string{"includeSources optional (default false)"},
+			Outputs:     []string{"outline", "segments (legacy lines)", "arcs/legacyArcs (legacy arc primitives)", "sourceSegments", "sourceArcs/nativeArcs (ARC tokens in selected polyline)", "bbox (rendered; includes stroke)", "points", "outlineFormat", "centerlineBBox", "width", "height", "radius", "lineWidth", "locked", "sources (with includeSources)"},
 		},
 		{
 			Name: "pcb.outline.clear", Access: accessDesignWrite,
