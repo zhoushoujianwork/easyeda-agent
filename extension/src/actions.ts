@@ -16266,16 +16266,27 @@ const pcbOutlineGet: Handler = async (payload) => {
 			const selected = selectBoardOutlineSource(sources);
 			points = selected.points;
 			outlineFormat = selected.format;
-			if (points && selected.index >= 0) {
+			if (points) {
 				centerlineBBox = centerlineBounds(points);
 				width = centerlineBBox.maxX - centerlineBBox.minX;
 				height = centerlineBBox.maxY - centerlineBBox.minY;
-				radius = roundedRectRadius(sources[selected.index]);
+			}
+			if (points && selected.index >= 0) {
+				const source = sources[selected.index] as Array<string | number>;
+				if (source[0] === 'R') {
+					const r = Number(source[6]);
+					radius = Number.isFinite(r) && r > 0 ? Math.min(r, width! / 2, height! / 2) : null;
+					sourceSegments = 4;
+					sourceArcs = radius ? 4 : 0;
+				}
+				else {
+					radius = roundedRectRadius(source);
+					const sourceCounts = outlineSourceCounts(source);
+					sourceSegments = sourceCounts.segments;
+					sourceArcs = sourceCounts.arcs;
+				}
 				lineWidth = polylines[selected.index].getState_LineWidth();
 				locked = polylines[selected.index].getState_PrimitiveLock();
-				const sourceCounts = outlineSourceCounts(sources[selected.index] as Array<string | number>);
-				sourceSegments = sourceCounts.segments;
-				sourceArcs = sourceCounts.arcs;
 			}
 		}
 		catch { /* best-effort: callers fall back to the bbox */ }
@@ -16308,7 +16319,58 @@ const pcbOutlineGet: Handler = async (payload) => {
  * edge remains a native curved path.
  */
 export function polygonSourceToPoints(src: unknown): { points: Array<[number, number]> | null; format: string | null } {
+	if (Array.isArray(src) && src[0] === 'R') return roundedRectSourceToPoints(src);
 	if (!Array.isArray(src) || src.length < 6) return { points: null, format: 'empty' };
+	const path = polygonSourceToPath(src);
+	if (!path.points) return path;
+	const pts = path.points;
+	// A closed ring repeats its first point last; drop the duplicate so consumers
+	// can treat the list as a plain ring without special-casing it.
+	if (pts.length > 2) {
+		const [fx, fy] = pts[0];
+		const [lx, ly] = pts[pts.length - 1];
+		if (Math.abs(fx - lx) < 1e-6 && Math.abs(fy - ly) < 1e-6) pts.pop();
+	}
+	if (pts.length < 3) return { points: null, format: 'degenerate' };
+	return { points: pts, format: path.format };
+}
+
+/**
+ * `R` is EasyEDA's rectangle source: `['R', left, top, width, height, rotation, cornerRadius]`
+ * (verified on a live board, 5341704A: `['R', 0, 2165.3543, 3346.4567, 2165.3543, 0, 118.1102]`
+ * against its rendered bbox, which is the same rectangle grown by half the 10 mil line width).
+ * Corners are sampled like ARC (<=2 degrees). A rotated rectangle stays fail-closed until a
+ * real sample shows the rotation centre.
+ */
+function roundedRectSourceToPoints(src: unknown[]): { points: Array<[number, number]> | null; format: string | null } {
+	const [, left, top, w, h, rotation, radius] = src;
+	const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+	if (src.length < 5 || !finite(left) || !finite(top) || !finite(w) || !finite(h) || w <= 0 || h <= 0) return { points: null, format: 'malformed-R' };
+	if (rotation !== undefined && (!finite(rotation) || Math.abs(rotation % 360) > 1e-9)) return { points: null, format: 'unsupported-command:R-rotated' };
+	const r = Math.min(finite(radius) && radius > 0 ? radius : 0, w / 2, h / 2);
+	const right = left + w, bottom = top - h;
+	if (r <= 1e-9) return { points: [[left, top], [right, top], [right, bottom], [left, bottom]], format: 'rect' };
+	const pts: Array<[number, number]> = [];
+	const corner = (cx: number, cy: number, from: number) => {
+		for (let step = 0; step <= 45; step++) {
+			const a = (from + 90 * step / 45) * Math.PI / 180;
+			pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+		}
+	};
+	corner(right - r, top - r, 0);
+	corner(left + r, top - r, 90);
+	corner(left + r, bottom + r, 180);
+	corner(right - r, bottom + r, 270);
+	return { points: pts, format: 'rounded-rect' };
+}
+
+/**
+ * The points of one source read as an open path (start point, then L runs and ARC/CARC arcs),
+ * without closing it: the building block for one closed ring or for a ring chained from
+ * several outline primitives.
+ */
+function polygonSourceToPath(src: unknown): { points: Array<[number, number]> | null; format: string | null } {
+	if (!Array.isArray(src) || src.length < 5) return { points: null, format: 'empty' };
 	const pts: Array<[number, number]> = [];
 	let i = 0;
 	if (typeof src[0] !== 'number' || !Number.isFinite(src[0]) || typeof src[1] !== 'number' || !Number.isFinite(src[1])) {
@@ -16335,7 +16397,9 @@ export function polygonSourceToPoints(src: unknown): { points: Array<[number, nu
 			if (consumed === 0) return { points: null, format: 'malformed-L' };
 			continue;
 		}
-		if (tok !== 'ARC') return { points: null, format: `unsupported-command:${tok}` };
+		// CARC carries the same [signedSweep, endX, endY] as ARC (verified on 11 live arcs of a
+		// C3 board outline: every one matches one centre within the sweep tolerance below).
+		if (tok !== 'ARC' && tok !== 'CARC') return { points: null, format: `unsupported-command:${tok}` };
 		if (i + 3 >= src.length || typeof src[i + 1] !== 'number' || !Number.isFinite(src[i + 1])
 			|| typeof src[i + 2] !== 'number' || !Number.isFinite(src[i + 2])
 			|| typeof src[i + 3] !== 'number' || !Number.isFinite(src[i + 3])) {
@@ -16383,15 +16447,55 @@ export function polygonSourceToPoints(src: unknown): { points: Array<[number, nu
 		hasArc = true;
 		i += 4;
 	}
-	// A closed ring repeats its first point last; drop the duplicate so consumers
-	// can treat the list as a plain ring without special-casing it.
-	if (pts.length > 2) {
-		const [fx, fy] = pts[0];
-		const [lx, ly] = pts[pts.length - 1];
-		if (Math.abs(fx - lx) < 1e-6 && Math.abs(fy - ly) < 1e-6) pts.pop();
-	}
-	if (pts.length < 3) return { points: null, format: 'degenerate' };
+	if (pts.length < 2) return { points: null, format: 'degenerate' };
 	return { points: pts, format: hasArc ? 'arc-polyline' : 'polyline' };
+}
+
+const CHAIN_TOLERANCE = 0.05; // mil: ends of separately drawn outline primitives that meet
+
+/**
+ * Chain open outline primitives (a board drawn as separate lines and arcs) into closed rings.
+ * Only a clean result counts: every end must meet exactly one other end, so each connected
+ * piece is one loop. A dangling end, a T or a crossing (marks, V-cut strips, panels) gives null.
+ */
+export function chainOutlinePaths(sources: unknown[]): Array<Array<[number, number]>> | null {
+	const paths: Array<Array<[number, number]>> = [];
+	for (const src of sources) {
+		const path = polygonSourceToPath(src);
+		if (!path.points) return null;
+		paths.push(path.points);
+	}
+	const nodes: Array<[number, number]> = [];
+	const node = (p: [number, number]) => {
+		const k = nodes.findIndex(q => Math.hypot(p[0] - q[0], p[1] - q[1]) <= CHAIN_TOLERANCE);
+		if (k >= 0) return k;
+		nodes.push(p);
+		return nodes.length - 1;
+	};
+	const ends = paths.map(p => [node(p[0]), node(p[p.length - 1])] as const);
+	const touching = new Map<number, number[]>();
+	ends.forEach(([a, b], k) => { touching.set(a, [...touching.get(a) ?? [], k]); touching.set(b, [...touching.get(b) ?? [], k]); });
+	if ([...touching.values()].some(list => list.length !== 2)) return null;
+	const used = new Set<number>();
+	const rings: Array<Array<[number, number]>> = [];
+	for (let first = 0; first < paths.length; first++) {
+		if (used.has(first)) continue;
+		const ring: Array<[number, number]> = [];
+		let k = first, at = ends[first][0];
+		while (!used.has(k)) {
+			used.add(k);
+			const forward = ends[k][0] === at;
+			const pts = forward ? paths[k] : [...paths[k]].reverse();
+			ring.push(...(ring.length ? pts.slice(1) : pts));
+			at = forward ? ends[k][1] : ends[k][0];
+			k = touching.get(at)!.find(j => j !== k) ?? k;
+		}
+		if (at !== ends[first][0]) return null;
+		ring.pop(); // the closing point repeats the first
+		if (ring.length < 3) return null;
+		rings.push(ring);
+	}
+	return rings;
 }
 
 function polygonArea(points: Array<[number, number]>): number {
@@ -16448,10 +16552,16 @@ type SelectedBoardOutlineSource = {
 /** Select a proven outer ring and preserve its source index for primitive metadata. */
 function selectBoardOutlineSource(sources: unknown[]): SelectedBoardOutlineSource {
 	if (!Array.isArray(sources) || sources.length === 0) return { points: null, format: 'empty', index: -1 };
-	const parsed = sources.map(polygonSourceToPoints);
+	let parsed = sources.map(polygonSourceToPoints);
 	const failed = parsed.find(result => !result.points);
 	if (failed) {
-		return { points: null, format: sources.length === 1 ? failed.format : `ambiguous:${sources.length}-polylines:${failed.format}`, index: -1 };
+		// A board drawn as separate lines/arcs: accept it only when they close into clean rings.
+		const chained = sources.length > 1 ? chainOutlinePaths(sources) : null;
+		if (!chained) return { points: null, format: sources.length === 1 ? failed.format : `ambiguous:${sources.length}-polylines:${failed.format}`, index: -1 };
+		const hasArc = sources.some(src => Array.isArray(src) && src.some(t => t === 'ARC' || t === 'CARC'));
+		const format = `${hasArc ? 'arc-polyline' : 'polyline'};chained-from:${sources.length}`;
+		if (chained.length === 1) return { points: chained[0], format, index: -1 };
+		parsed = chained.map(points => ({ points, format }));
 	}
 	if (parsed.length === 1) return { ...parsed[0], index: 0 };
 
@@ -16467,7 +16577,7 @@ function selectBoardOutlineSource(sources: unknown[]): SelectedBoardOutlineSourc
 	// the outer boundary before claiming a proven containing ring.
 	const containsEveryOtherRing = ranked.slice(1).every(candidate => ringStrictlyInside(candidate.points!, outer));
 	if (!containsEveryOtherRing) return { points: null, format: `ambiguous:${sources.length}-polylines`, index: -1 };
-	return { points: outer, format: `${ranked[0].format};outer-of:${sources.length}`, index: ranked[0].index };
+	return { points: outer, format: `${ranked[0].format};outer-of:${parsed.length}`, index: parsed.length === sources.length ? ranked[0].index : -1 };
 }
 
 /** Select a proven outer ring from one or more outline-layer polygon sources. */
