@@ -14,6 +14,7 @@ easyeda <domain> <action> [flags]
 |---|---|
 | `easyeda sch` | 原理图操作（connectivity / plan / apply / place / wire / drc / save / export …） |
 | `easyeda pcb` | PCB 操作（layout / line / via / import / align …） |
+| `easyeda pcb layout eval` | 离线求解案例统一评价：同一输入/预算下输出 solve 状态、独立 `pcbsolve.Check` 结果、不调用生产 `Solve` 的 witness 判定、质量向量和代价；不连接 EDA，不替代现场验收 |
 | `easyeda pcb config` | 当前 PCB 配置：get / clearance / track / via / bind；局部参数修改、单位换算、dry-run 和真实回读 |
 | `easyeda selection` | 只读读取用户在当前原理图/PCB 画布上的选区（`selection.get`）；选区只用于定位，写入命令仍须显式传 id |
 | `easyeda bom` | BOM 导出与补全 |
