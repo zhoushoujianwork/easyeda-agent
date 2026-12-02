@@ -52,6 +52,12 @@ type zoneArrangeZoneOut struct {
 	// Content 是收敛后全图元并集(区内局部)—— 执行侧把局部坐标映射到落位框的
 	// 绝对坐标要靠它:abs = rect.Min + (pad, noteBand+pad) + (local − Content.Min)。
 	Content layoutBBox `json:"content"`
+	// ContentOrigin 是从落位框左下角到 Content.Min 的偏移 (pad, 说明带+pad)
+	// —— 预览宿主据此把 groups 画进框里,与 --apply 落位同一函数(zaContentOrigin)。
+	ContentOrigin [2]float64 `json:"contentOrigin"`
+	// Current 是本区现在在页面上的框(成员现状并集套同一个外框函数),
+	// 预览里淡显现状、画出「从哪儿挪到哪儿」用。
+	Current layoutBBox `json:"current"`
 }
 
 // zoneArrangeOut 是 --json 的完整输出。
@@ -408,11 +414,14 @@ func planZoneArrangeScenePinned(zones map[string]*schZoneClaim, comps []layoutCo
 		}
 		rawW, rawH := zoneArrangeRawFrame(raw, opts, noteSizes[name].H)
 		home := [2]float64{(raw.MinX + raw.MaxX) / 2, (raw.MinY + raw.MaxY) / 2}
-		out.Zones = append(out.Zones, zoneArrangeZoneOut{
+		zout := zoneArrangeZoneOut{
 			Name: name, Mode: plan.Mode, RawW: rawW, RawH: rawH,
 			FrameW: plan.FrameW, FrameH: plan.FrameH, Home: home, Groups: plan.Groups,
 			Content: plan.Content, Retained: plan.Retained, RetainWhy: plan.RetainWhy,
-		})
+			Current: partitionFrameRect(raw, opts.TitleBand, zopts.NoteBand),
+		}
+		zout.ContentOrigin = zaContentOrigin(zout, opts.TitleBand)
+		out.Zones = append(out.Zones, zout)
 		zz := zaZone{Name: name, W: plan.FrameW, H: plan.FrameH, Home: home}
 		if xy, ok := pins[name]; ok {
 			xy := xy

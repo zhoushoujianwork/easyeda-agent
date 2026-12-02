@@ -396,13 +396,14 @@ func zaaBuildExec(out *zoneArrangeOut, scene *zaScene, opts partitionOpts) ([]za
 		if !ok {
 			return nil, nil, fmt.Errorf("区 %s 有收敛计划但无落位框(内部不一致)", z.Name)
 		}
-		offX := rect.MinX + partitionContentPad - z.Content.MinX
 		// 说明带高必须取**本区**的(zaaZoneNoteBand 从规划框反推,框是唯一函数),
 		// 不是全局默认 opts.NoteBand:规划给登记过说明的区留的是 42 以上的带,
 		// 执行却按 42 落位 —— 内容整体下沉进说明带,框跟着往下长,严重时直接探出
 		// 图纸下沿(真机 `C5 左沿 -34`、`U2 上沿 840` 那一类越界的帮凶)。
 		// 复判侧早就用的是反推带高,这里再用一次全局常量就是两把尺。
-		offY := rect.MinY + zaaZoneNoteBand(z, opts.TitleBand) + partitionContentPad - z.Content.MinY
+		origin := zaContentOrigin(z, opts.TitleBand)
+		offX := rect.MinX + origin[0] - z.Content.MinX
+		offY := rect.MinY + origin[1] - z.Content.MinY
 		for _, g := range z.Groups {
 			d := strings.ToUpper(g.Designator)
 			live, ok := partOf[d]
@@ -897,6 +898,12 @@ func zaaRecheckFindings(zones []zaaLandedZone, gutter float64) []string {
 		}
 	}
 	return out
+}
+
+// zaContentOrigin 是区内容在落位框里的起点(相对框左下角):左边距 pad,
+// 下方说明带 + pad。--apply 落位与 --json 的 contentOrigin 都走这一个函数。
+func zaContentOrigin(z zoneArrangeZoneOut, titleBand float64) [2]float64 {
+	return [2]float64{partitionContentPad, zaaZoneNoteBand(z, titleBand) + partitionContentPad}
 }
 
 // zaaZoneNoteBand 从规划输出反推这一区的说明带高 —— 框是唯一函数
