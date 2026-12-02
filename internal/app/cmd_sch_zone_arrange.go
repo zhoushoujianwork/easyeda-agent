@@ -56,12 +56,21 @@ type zoneArrangeZoneOut struct {
 
 // zoneArrangeOut 是 --json 的完整输出。
 type zoneArrangeOut struct {
-	Sheet      layoutBBox           `json:"sheet"`
-	Keepout    *layoutBBox          `json:"keepout,omitempty"`
-	Zones      []zoneArrangeZoneOut `json:"zones"`
-	Arrange    zaResult             `json:"arrange"`
-	Validation *partitionValidation `json:"validation,omitempty"`
-	Verdict    string               `json:"verdict"` // pass | blocked
+	Schema string `json:"schema"`
+	// PageSemanticSha256 绑定规划所依据的那一份页面读数(见 sch_zone_arrange_preview.go);
+	// --pins 与 --apply --plan 都必须与它一致。
+	PageSemanticSha256 string `json:"pageSemanticSha256"`
+	// WireRead 是导线读取通道:typed(schematic.wire.list,只读)或
+	// debug-exec(旧连接器回退)。预览宿主只接受 typed。
+	WireRead string `json:"wireRead,omitempty"`
+	// Pins 是本次规划采用的固定区(区名 → 区框左下角)。
+	Pins       map[string][2]float64 `json:"pins,omitempty"`
+	Sheet      layoutBBox            `json:"sheet"`
+	Keepout    *layoutBBox           `json:"keepout,omitempty"`
+	Zones      []zoneArrangeZoneOut  `json:"zones"`
+	Arrange    zaResult              `json:"arrange"`
+	Validation *partitionValidation  `json:"validation,omitempty"`
+	Verdict    string                `json:"verdict"` // pass | blocked
 	// SheetAssumed:页上没有图框图元(sheet),按 A4-only 域界假定 1170×825 +
 	// 标准图签角在规划。真机 2026-08-16:P3 的图框在一次连接器停摆期的 save 中
 	// 丢失,而平台没有任何重建图框的 API(sheet 组件 uuid 为空,titleblock 写
@@ -258,7 +267,7 @@ type zaScene struct {
 }
 
 // computeZoneArrange 取真机数据 → 两段规划。纯读,零改动。
-func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOpts) (*zoneArrangeOut, *zaScene, error) {
+func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOpts, pinReq *zoneArrangePins) (*zoneArrangeOut, *zaScene, error) {
 	zones, project, err := loadSchZoneModules(cfg, window, docUUID)
 	if err != nil {
 		return nil, nil, err
@@ -279,7 +288,7 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 		return nil, nil, perr
 	}
 	// 标签入框是硬约束:导线是端子归属的唯一可靠来源,读不到就不规划。
-	wires, werr := fetchSchWirePolylines(cfg, window, docUUID)
+	wires, wireRead, werr := fetchSchWirePolylinesSourced(cfg, window, docUUID)
 	if werr != nil {
 		return nil, nil, fmt.Errorf("zone-arrange 需要导线数据做端子归属(标签入框是硬约束,距离启发式必错):%w", werr)
 	}
@@ -288,10 +297,16 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	// 的实际渲染高度**算 —— 两套带账。按常量带收紧出来的框,画完再放 note 就装不下,
 	// 说明探出框外(9ee3e13 自己挂的那笔账)。尺寸只由内容+字号推导,与落点无关。
 	noteSizes := zoneNoteSizes(zones, fetchZoneNoteTexts(cfg, window, docUUID, zones))
-	out, perr := planZoneArrangeScene(zones, comps, wires, noteSizes, opts)
+	hash := zoneArrangeSceneHash(zones, comps, wires, noteSizes)
+	pins, err := checkZoneArrangePins(pinReq, hash, zones)
+	if err != nil {
+		return nil, nil, err
+	}
+	out, perr := planZoneArrangeScenePinned(zones, comps, wires, noteSizes, opts, pins)
 	if perr != nil {
 		return nil, nil, perr
 	}
+	out.WireRead = wireRead
 	return out, &zaScene{comps: comps, wires: wires}, nil
 }
 
@@ -301,6 +316,13 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 // 不必开着 EasyEDA 才敢改规划器。
 func planZoneArrangeScene(zones map[string]*schZoneClaim, comps []layoutComp, wires []schGroupWire,
 	noteSizes map[string]zoneNoteSize, opts partitionOpts) (*zoneArrangeOut, error) {
+	return planZoneArrangeScenePinned(zones, comps, wires, noteSizes, opts, nil)
+}
+
+// planZoneArrangeScenePinned 同上,另带人在预览里固定的区(区名 → 区框左下角)。
+// 固定只作用于 phase B;phase A 的区形状与固定与否无关。
+func planZoneArrangeScenePinned(zones map[string]*schZoneClaim, comps []layoutComp, wires []schGroupWire,
+	noteSizes map[string]zoneNoteSize, opts partitionOpts, pins map[string][2]float64) (*zoneArrangeOut, error) {
 
 	sheet, sheetAssumed := schSheetOrA4(comps)
 	keepout, _ := titleBlockKeepout(sheet)
@@ -331,7 +353,11 @@ func planZoneArrangeScene(zones map[string]*schZoneClaim, comps []layoutComp, wi
 	}
 	sort.Strings(names)
 
-	out := &zoneArrangeOut{Sheet: *sheet, Keepout: keepout, SheetAssumed: sheetAssumed}
+	out := &zoneArrangeOut{Schema: zoneArrangeSchema, PageSemanticSha256: zoneArrangeSceneHash(zones, comps, wires, noteSizes),
+		Sheet: *sheet, Keepout: keepout, SheetAssumed: sheetAssumed}
+	if len(pins) > 0 {
+		out.Pins = pins
+	}
 	var zaZones []zaZone
 	for _, name := range names {
 		zc := zones[name]
@@ -387,7 +413,12 @@ func planZoneArrangeScene(zones map[string]*schZoneClaim, comps []layoutComp, wi
 			FrameW: plan.FrameW, FrameH: plan.FrameH, Home: home, Groups: plan.Groups,
 			Content: plan.Content, Retained: plan.Retained, RetainWhy: plan.RetainWhy,
 		})
-		zaZones = append(zaZones, zaZone{Name: name, W: plan.FrameW, H: plan.FrameH, Home: home})
+		zz := zaZone{Name: name, W: plan.FrameW, H: plan.FrameH, Home: home}
+		if xy, ok := pins[name]; ok {
+			xy := xy
+			zz.Pin = &xy
+		}
+		zaZones = append(zaZones, zz)
 	}
 	if len(zaZones) == 0 {
 		return nil, fmt.Errorf("no zone resolved any parts on this page — 认领的件不在本页(place / `doc switch`)")
@@ -433,6 +464,11 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 	fmt.Fprintf(w, "phase B 落位(边归属 → 回退链 → 多层货架装箱 + 回溯)\n")
 	for _, p := range out.Arrange.Placed {
 		fb := ""
+		if p.Edge == zaPinnedEdge {
+			fmt.Fprintf(w, "  %-8s 固定(预览中拖放)       框 [%.0f,%.0f → %.0f,%.0f]\n",
+				p.Name, p.Rect.MinX, p.Rect.MinY, p.Rect.MaxX, p.Rect.MaxY)
+			continue
+		}
 		if p.Edge != p.Chain[0] {
 			fb = fmt.Sprintf("(回退,首选 %s)", p.Chain[0])
 		}
@@ -452,7 +488,8 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 
 // newSchZoneArrangeCmd 注册 `sch zone-arrange`。
 func newSchZoneArrangeCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
-	var asJSON, apply bool
+	var asJSON, apply, progressJSON bool
+	var pinsPath, planPath string
 	var margin, gutter, titleBand float64
 	c := &cobra.Command{
 		Use:   "zone-arrange",
@@ -472,16 +509,36 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 落位重连 → 电气对账,失败自动恢复,救不回的 pin 以 REF→期望网清单退出)。`,
 		Example: `  easyeda sch zone-arrange --project ceshi --doc P3_USB_DEBUG --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// ADR-0004 Decision 4(dry-run 纯计算铁律)在此**有意不接**
-			// setDispatchDryRun:computeZoneArrange 硬依赖 fetchSchWirePolylines
-			// (debug.exec_js 读通道,catalog 上 Mutates=true),接了会把 dry-run
-			// 规划直接打死。等导线读升格为 typed action 后再接。
+			// ADR-0004 Decision 4(dry-run 纯计算铁律)在此仍**有意不接**
+			// setDispatchDryRun:导线读已有 typed 只读动作 schematic.wire.list,
+			// 但旧连接器仍回退到 debug.exec_js(catalog 上 Mutates=true),接了会把
+			// 旧连接器上的规划直接打死。输出的 wireRead 如实标明走的哪条通道,
+			// 需要纯只读的宿主(EdaDesk 预览)只接受 typed。
+			if planPath != "" && !apply {
+				return fmt.Errorf("--plan 只用于 --apply(按预览过的方案落地)")
+			}
+			if planPath != "" && pinsPath != "" {
+				return fmt.Errorf("--plan 自带固定区,不能再给 --pins")
+			}
 			pinnedCfg, win, docUUID, err := pinZonePage(cfg, *window)
 			if err != nil {
 				return err
 			}
 			opts := partitionOptsFrom(margin, gutter, titleBand)
-			out, scene, err := computeZoneArrange(pinnedCfg, win, docUUID, opts)
+			var pinReq *zoneArrangePins
+			var previewed *zoneArrangeOut
+			if pinsPath != "" {
+				if pinReq, err = readZoneArrangePins(pinsPath); err != nil {
+					return err
+				}
+			}
+			if planPath != "" {
+				if previewed, err = readZoneArrangePlan(planPath); err != nil {
+					return err
+				}
+				pinReq = pinsOfPlan(previewed)
+			}
+			out, scene, err := computeZoneArrange(pinnedCfg, win, docUUID, opts, pinReq)
 			if err != nil {
 				// phase A 失败也要给得出诊断:`--json` 承诺机器可读,失败路径
 				// 尤其需要(成功时人还能看输出,失败时人只有这一份)。
@@ -510,10 +567,27 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 				fmt.Fprintln(stdout, "dry-run(默认):未改画布 —— 加 --apply 落地(断言① → 页级 sweep → 落位重连 → 断言② → 自检)")
 				return nil
 			}
-			return runZoneArrangeApply(pinnedCfg, win, docUUID, out, scene, opts, stdout, stderr)
+			if previewed != nil {
+				// 写入的必须就是预览的那一份:页面版本已由 pins 绑定核过,这里再逐字节比方案。
+				same, cerr := samePlan(out, previewed)
+				if cerr != nil {
+					return cerr
+				}
+				if !same {
+					return fmt.Errorf("按当前页面重算的方案与 --plan 不一致(同一页面版本却得到不同方案,通常是 CLI 版本或参数不同)—— 未改动画布,请重新规划")
+				}
+			}
+			var progress zoneArrangeProgress
+			if progressJSON {
+				progress = newZoneArrangeProgress(stderr)
+			}
+			return runZoneArrangeApply(pinnedCfg, win, docUUID, out, scene, opts, stdout, stderr, progress)
 		},
 	}
 	c.Flags().BoolVar(&asJSON, "json", false, "emit the full two-phase plan + validation as JSON")
+	c.Flags().StringVar(&pinsPath, "pins", "", "固定区位置文件 {pageSemanticSha256, zones:{区名:{x,y}}}(区框左下角);页面版本不符即拒绝")
+	c.Flags().StringVar(&planPath, "plan", "", "与 --apply 同用:按先前 --json 输出的方案落地;页面版本或重算方案不一致即拒绝,不改画布")
+	c.Flags().BoolVar(&progressJSON, "progress-json", false, "--apply 时每个阶段/每件落位向 stderr 写一行 JSON 进度事件")
 	c.Flags().BoolVar(&apply, "apply", false, "落地执行:断言①(删除集=重建集) → 页级深度清扫 → 逐件落位重连 → 断言②(曾连接 pin 仍连接) → layout-lint+bridge-check → save;任一红逐步回滚")
 	def := defaultPartitionOpts()
 	c.Flags().Float64Var(&margin, "margin", def.Margin, "page margin inset from the sheet edge")

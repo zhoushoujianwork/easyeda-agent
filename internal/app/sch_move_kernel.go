@@ -146,6 +146,15 @@ type moveKernelOpts struct {
 	// 「能自动救回」变成「N 个 pin 待手工恢复」。恢复段带来的伸展由 --apply 的
 	// 落地复判如实报出来(而不是打绿勾),这是「正确性 > 收敛性,但偏差必须可见」。
 	MaxStub float64
+	// Placed, when set, is told each part the move step has landed or found
+	// already in place (progress only; it cannot influence the move).
+	Placed func(designator string)
+}
+
+func (o moveKernelOpts) placed(designator string) {
+	if o.Placed != nil {
+		o.Placed(designator)
+	}
 }
 
 // stubRules 是常规重连步给 autoconnect 的规则(带硬上限)。
@@ -745,11 +754,13 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 				return rep, recoverConns("移动", fmt.Errorf("%s 全部 rotation 候选实测不符(符号基向异常)", it.Designator))
 			}
 			rep.Moved = append(rep.Moved, it.Designator)
+			opts.placed(it.Designator)
 			continue
 		}
 		// 零位移 no-op:不发 mutation(判定坐标 = 落地坐标,都已 snap)。
 		if it.Rot == nil && math.Abs(tx-m.X) <= moveKernelPosEps && math.Abs(ty-m.Y) <= moveKernelPosEps {
 			rep.Skipped = append(rep.Skipped, it.Designator)
+			opts.placed(it.Designator)
 			continue
 		}
 		if merr := ops.modify(m.ID, tx, ty, it.Rot); merr != nil {
@@ -759,6 +770,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 			if lerr == nil && okp && math.Abs(ax-tx) <= moveKernelPosEps && math.Abs(ay-ty) <= moveKernelPosEps {
 				rep.FakeSuccess = append(rep.FakeSuccess, it.Designator)
 				rep.Moved = append(rep.Moved, it.Designator)
+				opts.placed(it.Designator)
 				rep.Notes = append(rep.Notes, fmt.Sprintf("%s modify 报错(%v)但轻读复核证实已落地(假失败),按成功继续", it.Designator, merr))
 				fmt.Fprintf(stderr, "  ⚠ %s modify 报错但轻读复核已在目标位(平台假失败)—— 按成功继续\n", it.Designator)
 				continue
@@ -766,6 +778,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 			return rep, recoverConns("移动", fmt.Errorf("平移 %s → (%g,%g) 失败:%w", it.Designator, tx, ty, merr))
 		}
 		rep.Moved = append(rep.Moved, it.Designator)
+		opts.placed(it.Designator)
 	}
 	if len(rep.Moved) > 0 {
 		fmt.Fprintf(stdout, "  移动:%d 件落位(snap 5 网格)\n", len(rep.Moved))

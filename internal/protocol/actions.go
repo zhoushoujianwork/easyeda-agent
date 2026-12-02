@@ -477,6 +477,16 @@ func AllActions() []ActionSpec {
 			Outputs:     []string{"count", "scope (activePage)", "texts[].primitiveId", "texts[].content", "texts[].x", "texts[].y", "texts[].rotation", "texts[].fontSize", "texts[].color"},
 		},
 		{
+			Name: "schematic.wire.list", Access: accessDocumentRead,
+			Domain:      DomainSchematic,
+			Phase:       1,
+			Mutates:     false,
+			NeedsWindow: true,
+			Description: "Read-only list of ALL wires on the ACTIVE schematic page — the typed wire read for layout planners (sch zone-arrange), replacing their debug.exec_js read. Each entry carries primitiveId, the host's raw line geometry (independent [x0,y0,x1,y1] records) and net. Page-lazy-load law applies: only the active page's wires are returned.",
+			Inputs:      []string{},
+			Outputs:     []string{"count", "scope (activePage)", "wires[].primitiveId", "wires[].line", "wires[].net"},
+		},
+		{
 			Name: "schematic.text.create", Access: accessDesignWrite,
 			Domain: DomainSchematic, Phase: 1, Mutates: true, NeedsWindow: true,
 			Description: "Create one free text on the active real schematic page using the official API exactly once. Freeze document identity and verify a stable new ID by fresh getAll readback. Partial or unknown writes must never be retried or automatically deleted. Not persistence verification.",

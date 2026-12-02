@@ -795,7 +795,35 @@ var schGroupFlagTypes = map[string]bool{"netflag": true, "netport": true, "netla
 // debug.exec_js hatch: the typed components.list `wires` payload flattens to
 // segments WITHOUT primitiveIds, and group-move must name the wire primitives
 // it moves. Read-only; same hatch precedent as autolayout-official/zone-draw.
+// Wire read sources: the typed schematic.wire.list action, or the
+// debug.exec_js read kept for connectors that predate it.
+const (
+	schWireReadTyped     = "typed"
+	schWireReadDebugExec = "debug-exec"
+)
+
 func fetchSchWirePolylines(cfg *appConfig, window, docUUID string) ([]schGroupWire, error) {
+	wires, _, err := fetchSchWirePolylinesSourced(cfg, window, docUUID)
+	return wires, err
+}
+
+// fetchSchWirePolylinesSourced reads the active page's wires and says which
+// channel answered. The typed read is tried first; only a connector that does
+// not know the action (UNKNOWN_ACTION) falls back to the debug.exec_js read,
+// so callers that must stay read-only can refuse the fallback.
+func fetchSchWirePolylinesSourced(cfg *appConfig, window, docUUID string) ([]schGroupWire, string, error) {
+	res, err := requestAutolayoutActionTimed(cfg, "schematic.wire.list", window,
+		map[string]any{}, 30*time.Second, docUUID, "read wire polylines")
+	if err == nil {
+		raw, ok := res.Result["wires"].([]any)
+		if !ok {
+			return nil, "", fmt.Errorf("schematic.wire.list returned no wires list (result: %v)", res.Result)
+		}
+		return parseSchWirePolylines(raw, "primitiveId"), schWireReadTyped, nil
+	}
+	if res == nil || res.errorCode != "UNKNOWN_ACTION" {
+		return nil, "", err
+	}
 	const code = `
 const wires = await eda.sch_PrimitiveWire.getAll() ?? [];
 const out = [];
@@ -806,23 +834,30 @@ for (const w of wires) {
 	if (id && Array.isArray(line) && line.length >= 4) out.push({ id, line });
 }
 return { wires: out };`
-	res, err := requestAutolayoutActionTimed(cfg, "debug.exec_js", window,
+	res, err = requestAutolayoutActionTimed(cfg, "debug.exec_js", window,
 		map[string]any{"code": code}, 30*time.Second, docUUID, "read wire polylines")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	value, _ := res.Result["value"].(map[string]any)
 	if value == nil {
-		return nil, fmt.Errorf("wire read returned no value (result: %v)", res.Result)
+		return nil, "", fmt.Errorf("wire read returned no value (result: %v)", res.Result)
 	}
 	raw, _ := value["wires"].([]any)
+	return parseSchWirePolylines(raw, "id"), schWireReadDebugExec, nil
+}
+
+// parseSchWirePolylines turns raw wire records into schGroupWire. Records
+// without an id, with fewer than four coordinates or with any non-finite or
+// nested coordinate are skipped, as the original escape-hatch read did.
+func parseSchWirePolylines(raw []any, idKey string) []schGroupWire {
 	out := make([]schGroupWire, 0, len(raw))
 	for _, item := range raw {
 		m, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		id := asString(m["id"])
+		id := asString(m[idKey])
 		lineRaw, _ := m["line"].([]any)
 		if id == "" || len(lineRaw) < 4 {
 			continue
@@ -852,7 +887,7 @@ return { wires: out };`
 			out = append(out, wire)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // schGroupMoveSet is the fully-expanded id set group-move dispatches.

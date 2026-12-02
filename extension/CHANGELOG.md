@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+- 新增连接器动作 `schematic.wire.list`：只读列出当前原理图页全部导线（primitiveId、原始 line、net）。`sch zone-arrange` 等读导线的命令优先用它，旧连接器（`UNKNOWN_ACTION`）才回退到 `debug.exec_js`；其他读取失败照常报错，不回退。
+- `sch zone-arrange` 支持预览后落地：
+  - `--json` 输出新增 `schema`（`easyeda.sch.zone-arrange/v1`）、`pageSemanticSha256`（按区认领、器件、导线与说明尺寸计算，与列举顺序无关）、`wireRead`（`typed` / `debug-exec`）与 `pins`。
+  - `--pins <file>`：固定指定区的区框左下角，其余区围绕它求解；文件绑定页面版本，不一致、区名不在本页、固定位置越出纸面或与图签/其他固定区重叠时拒绝或 `blocked` 并点名。
+  - `--apply --plan <file>`：按先前 `--json` 的方案落地；重读页面后版本或重算方案与文件不一致即拒绝，不改画布。
+  - `--progress-json`：`--apply` 时逐阶段与逐件落位向 stderr 写 JSON 进度事件。
+- 连接器运行时有变化（新增 `schematic.wire.list`），需更新连接器后预览宿主才能拿到 `wireRead: typed`。
+
 ## [1.23.0] - 2026-12-02
 
 - 一键布局（`pcb layout simulate --spread`）：

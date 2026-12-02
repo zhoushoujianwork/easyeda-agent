@@ -7929,6 +7929,27 @@ const schematicTextList: Handler = async () => {
 	return { result: { count: items.length, scope: 'activePage', texts: items } };
 };
 
+// schematic.wire.list — read-only enumeration of every wire on the ACTIVE
+// schematic page: primitive id, the host's raw line geometry and net. Replaces
+// the debug.exec_js wire read the zone planners used, so a layout plan can be a
+// typed read with no write channel involved. The line is passed through as the
+// host encodes it (independent [x0,y0,x1,y1] records today); wires without an
+// id or a line are skipped, the same as the escape-hatch read they replace.
+const schematicWireList: Handler = async () => {
+	let wires;
+	try { wires = await eda.sch_PrimitiveWire.getAll(); }
+	catch (err) { throw edaError(err, 'Failed to list schematic wires.'); }
+	const items: Array<{ primitiveId: string; line: unknown[]; net: string }> = [];
+	for (const w of Array.isArray(wires) ? wires : []) {
+		let primitiveId = '', line: unknown = null, net = '';
+		try { primitiveId = String(w.getState_PrimitiveId?.() ?? ''); } catch { /* skipped below */ }
+		try { line = w.getState_Line?.(); } catch { /* skipped below */ }
+		try { const n = w.getState_Net?.(); if (typeof n === 'string') net = n; } catch { /* unnamed */ }
+		if (primitiveId && Array.isArray(line) && line.length >= 4) items.push({ primitiveId, line, net });
+	}
+	return { result: { count: items.length, scope: 'activePage', wires: items } };
+};
+
 // schematic.text.move — move free text primitives to absolute targets with the
 // official modify(id, {x, y}) and a fresh read-back per text. Replaces the
 // zone-move exec_js delete+recreate (#212): nothing is deleted, so a host that
@@ -16931,6 +16952,7 @@ const HANDLERS: Record<string, Handler> = {
 	'schematic.component.replace': schematicComponentReplace,
 	'schematic.component.resolve_lcsc': schematicComponentResolveLcsc,
 	'schematic.text.list': schematicTextList,
+	'schematic.wire.list': schematicWireList,
 	'schematic.text.create': createSchematicText,
 	'schematic.text.move': schematicTextMove,
 	'schematic.visible_text.bboxes': schematicVisibleTextBBoxes,

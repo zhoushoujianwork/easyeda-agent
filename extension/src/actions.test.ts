@@ -5918,3 +5918,24 @@ test('a board drawn as an outer ring of separate lines plus a separately drawn c
 	assert.equal(sel.format, 'polyline;chained-from:8;outer-of:2');
 	assert.deepEqual(ringBounds(sel.points!), { minX: 0, maxX: 100, minY: 0, maxY: 50 });
 });
+
+test('schematic.wire.list returns every identified wire with raw line and net, skipping unreadable ones', async () => {
+	const wire = (id: string, line: unknown, net = '') => ({ getState_PrimitiveId: () => id, getState_Line: () => line, getState_Net: () => net });
+	(globalThis as any).eda = { sch_PrimitiveWire: { getAll: async () => [
+		wire('w1', [0, 0, 40, 0], 'VBUS'),
+		wire('w2', [0, 0, 0, 20, 0, 20, 30, 20]),
+		wire('', [0, 0, 1, 1]),
+		wire('w3', [0, 0]),
+		{ getState_PrimitiveId: () => 'w4', getState_Line: () => { throw new Error('gone'); } },
+	] } };
+	try {
+		const res: any = await runAction('schematic.wire.list', {});
+		assert.equal(res.result.count, 2);
+		assert.equal(res.result.scope, 'activePage');
+		assert.deepEqual(res.result.wires, [
+			{ primitiveId: 'w1', line: [0, 0, 40, 0], net: 'VBUS' },
+			{ primitiveId: 'w2', line: [0, 0, 0, 20, 0, 20, 30, 20], net: '' },
+		]);
+	}
+	finally { delete (globalThis as any).eda; }
+});

@@ -579,15 +579,19 @@ func zaaVerifyConnectivity(cfg *appConfig, win, docUUID string, snaps []zaaPinSn
 
 // runZoneArrangeApply 是 --apply 主编排。
 func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOut, scene *zaScene,
-	opts partitionOpts, stdout, stderr io.Writer) error {
+	opts partitionOpts, stdout, stderr io.Writer, progress zoneArrangeProgress) error {
 	if out.Verdict != "pass" {
 		return fmt.Errorf("规划 verdict=%s,拒绝落地(先解决 blocked)", out.Verdict)
 	}
+	progress.stage("gate-set")
 	execs, sweepSet, err := zaaBuildExec(out, scene, opts)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "断言①绿:删除集 = 重建集(%d 件),pin 级覆盖逐件相等\n", len(execs))
+	progress.stage("move")
+	zoneOf := zoneArrangeZoneOfPart(out)
+	placed := 0
 	_ = sweepSet // 名单守卫已在 zaaBuildExec 落判;清扫本体归内核(同一份成员集)
 
 	// 执行只准调内核(ADR-0004):快照 → 页级一次深度清扫(删证回读)→ 逐件
@@ -632,7 +636,11 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 比规划走得更深 —— 否则区框当场比规划胖一档,而 dry-run 还在打 pass。
 	krep, kerr := schMoveKernel(cfg, win, docUUID, items,
 		moveKernelOpts{Label: "zone-arrange", Stdout: stdout, Stderr: stderr,
-			StubPolicy: moveStubPreserve, MaxStub: zaaMaxPlannedStub(execs)})
+			StubPolicy: moveStubPreserve, MaxStub: zaaMaxPlannedStub(execs),
+			Placed: func(desig string) {
+				placed++
+				progress.part(zoneOf[strings.ToUpper(desig)], desig, placed, len(execs))
+			}})
 	if kerr != nil {
 		return kerr
 	}
@@ -641,6 +649,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 
 	// 断言② + 对账修复:缺哪只 pin 就按计划端子补哪只(最多两轮),修不动才报。
 	// 首跑实录:平台随机吃掉 2/4 条补连,对账循环正是治它的(block-apply 同款)。
+	progress.stage("verify-connections")
 	var verr error
 	for round := 0; round < 3; round++ {
 		verr = zaaVerifyConnectivity(cfg, win, docUUID, allSnaps(execs))
@@ -691,6 +700,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 大概率已落地,重试即同位重复/同树冗余标记 —— 判据现成(check 的
 	// duplicate/redundant-net-marker 带 suggestDeleteIds),这里直接执行处方。
 	// best-effort:清不掉只 warn,电气正确性由 bridge-check 把关。
+	progress.stage("cleanup")
 	if n, derr := zaaSweepGhostMarkers(cfg, win, docUUID); derr != nil {
 		fmt.Fprintf(stderr, "⚠ 假失败清创未完成(%v)—— 手补:`sch check` 按 suggestDeleteIds `sch prim-delete`\n", derr)
 	} else if n > 0 {
@@ -706,6 +716,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	} else if !rep.OK {
 		lintWarn = fmt.Sprintf("layout-lint:%s(标签实测伸展 > 规划估算 —— 重跑一轮 `zone-arrange --apply` 用实测反哺收敛)", rep.Summary)
 	}
+	progress.stage("save")
 	if _, err := requestAutolayoutAction(cfg, "schematic.save", win, nil, docUUID, "zone-arrange save"); err != nil {
 		fmt.Fprintf(stderr, "⚠ 显式保存失败(%v)—— daemon 防抖自动保存仍会兜底\n", err)
 	}
@@ -715,6 +726,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 看网表、layout-lint 看器件两两重叠,没有一条看得见「区框胖了撞邻区」。
 	// 这里重读一次真几何,按**同一个外框函数**算实测框,与规划框逐区比 ——
 	// 偏差 > gutter 或区框重叠 → 如实报,并以非零退出让它可 gate。
+	progress.stage("recheck")
 	var recheck []string
 	if landed, rerr := zaaLandedRecheck(cfg, win, docUUID, out, execs, opts); rerr != nil {
 		recheck = []string{fmt.Sprintf("落地复判无法运行(%v)—— 没有证明不算过", rerr)}
