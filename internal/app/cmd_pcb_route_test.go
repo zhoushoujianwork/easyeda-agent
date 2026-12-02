@@ -310,3 +310,52 @@ func TestPCBRouteRejectsCurvedOrUnknownAreaSemantics(t *testing.T) {
 		}
 	}
 }
+
+// #404 ①: thermal spokes (unfilled 2-point stroked paths) no longer make
+// route solve incomplete. Spokes on other layers are ignored; an other-net
+// spoke on the route layer is a stroked obstacle; curved spokes on the route
+// layer still cannot be proven exactly.
+func TestPCBRouteThermalSpokes(t *testing.T) {
+	spoke := func(net string, layer float64, source []any) []any {
+		return []any{map[string]any{"primitiveId": "pour-" + net, "net": net, "layer": layer, "fills": []any{
+			map[string]any{"id": "spoke", "fill": false, "lineWidth": 4.0, "geometryKind": "stroked-thermal-spoke-path", "source": source},
+		}}}
+	}
+	across := []any{[]any{150.0, 60.0, "L", 150.0, 100.0}} // crosses the straight U1.1→J1.1 path at y=80
+	curved := []any{[]any{150.0, 60.0, "ARC", 90.0, 150.0, 100.0}}
+	for _, tc := range []struct {
+		name    string
+		poured  []any
+		status  string
+		detours bool
+	}{
+		{"inner-layer spoke", spoke("GND", 15, across), "pass", false},
+		{"inner-layer curved spoke is not read", spoke("GND", 15, curved), "pass", false},
+		{"same-net spoke on route layer", spoke("A", 1, across), "pass", false},
+		{"other-net spoke on route layer", spoke("GND", 1, across), "pass", true},
+		{"curved spoke on route layer", spoke("GND", 1, curved), "incomplete", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in, s := routeSolverFixture()
+			s.Copper.Poured = tc.poured
+			rep := newPCBRouteReport(nil, nil)
+			err := solvePCBRoute(context.Background(), in, s, &rep)
+			if rep.Status != tc.status {
+				t.Fatalf("status %s, want %s: %v", rep.Status, tc.status, err)
+			}
+			if tc.status != "pass" {
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if detoured := rep.LengthMil > 200+1e-6; detoured != tc.detours {
+				t.Fatalf("length %.2f: detoured=%t, want %t", rep.LengthMil, detoured, tc.detours)
+			}
+			check := newPCBRouteReport(nil, nil)
+			if err := checkPCBRoute(context.Background(), in, s, rep, &check); err != nil || check.Status != "pass" {
+				t.Fatalf("independent check: %s %v", check.Status, err)
+			}
+		})
+	}
+}
