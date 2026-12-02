@@ -55,7 +55,8 @@ list. 工程写入只允许参数化数据经 Cobra 子命令、typed action 或
 
 `pcb check --strict` 对任何 WARN/ERROR 返回非零，包括只由当前规则产生的 `clearance`
 ERROR；INFO 不阻断。读取 `findings`、`summary.errors`、`limitations` 与 stderr 的跳过项，
-不能以进程码或 `passed` 替代未覆盖项目的证据。
+不能以进程码或 `passed` 替代未覆盖项目的证据。`summary.errors`/`warnings`/`infos` 按 finding 级别各计一次，三者之和等于 `total`；
+clearance 明细只列前 40 条，其余计入 `summary.omitted` 与 `errors`，并在 `limitations` 写明。
 
 已有工程的 SCH↔PCB 对账同时保留带真实引脚的 `sch list`、connectivity、带焊盘的
 `pcb list` 与 `pcb dump --include-copper`。当前 canonical/dump 投影不足以替代原始
