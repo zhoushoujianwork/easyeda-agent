@@ -502,7 +502,9 @@ piles another recompute onto the webview and makes it worse).
 
 Both output modes exit non-zero when the native verdict is false or unavailable,
 with the result preserved on stdout. --json also retains the original result in
-nativeResult so unrecognized native detail is not silently discarded. Action or
+nativeResult so unrecognized native detail is not silently discarded, and keeps
+the response context (projectUuid, documentUuid, windowId, createdAt) so the
+report alone identifies the board it judged. Action or
 response-shape failures preserve the original response instead of a flat report.`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb drc
@@ -526,7 +528,10 @@ response-shape failures preserve the original response instead of a flat report.
 					return drcTimeoutHint(err, stderr)
 				}
 				var envelope struct {
-					Result map[string]any `json:"result"`
+					Result    map[string]any `json:"result"`
+					Context   *actionContext `json:"context"`
+					WindowID  string         `json:"windowId"`
+					CreatedAt string         `json:"createdAt"`
 				}
 				if err := json.Unmarshal(response.Bytes(), &envelope); err != nil {
 					if flatJSON {
@@ -539,10 +544,15 @@ response-shape failures preserve the original response instead of a flat report.
 				if !flatJSON {
 					return pcbDrcVerdictError(envelope.Result)
 				}
+				// Keep the document identity so drc.json alone says which board
+				// it judged (#407).
 				report := struct {
+					Context   *actionContext `json:"context,omitempty"`
+					WindowID  string         `json:"windowId,omitempty"`
+					CreatedAt string         `json:"createdAt,omitempty"`
 					drcFlatReport
 					NativeResult map[string]any `json:"nativeResult"`
-				}{flattenDrcResult(envelope.Result), envelope.Result}
+				}{envelope.Context, envelope.WindowID, envelope.CreatedAt, flattenDrcResult(envelope.Result), envelope.Result}
 				out, err := json.MarshalIndent(report, "", "  ")
 				if err != nil {
 					return err
