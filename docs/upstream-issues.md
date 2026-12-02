@@ -21,6 +21,7 @@
 | [#34](https://github.com/easyeda/pro-api-sdk/issues/34) | ✅ | 07-06 | 新建未重载 PCB 的 reflow 用创建时规则快照 | **open**,`seems like AI` + `help wanted` | Xieguangyuan(07-08):**线上最新版已无此问题**,并附「覆写当前设计规则.js」官方示例 | 4 步配方([[pour-reflow-divergence-and-rules-api]])保留;**待办**:对照官方示例核对我们的规则覆写调用形状 |
 | [#35](https://github.com/easyeda/pro-api-sdk/issues/35) | ✅ | 07-07 | **开放「组合 / 多通道复用(Reuse Block / Group ID / Channel ID)」读写 API** | **open**,`enhancement` + `seems like AI` | **零文字回复**,仅 07-08 打标签 | `schematic.group.move` 无状态虚拟分组([[easyeda-native-group-no-api]])顶着;**08-22 于 3.2.149 复验:三扇门仍全关**(读 3 路全失败 / 写静默丢弃 / `lib_Cbb.search('')`=0) |
 | [#36](https://github.com/easyeda/pro-api-sdk/issues/36) | ✅ | 07-24 | `sch_PrimitiveText.delete` 返回成功但未入持久化事务,存盘重开文字复活 | **open** | 零回复 | 删文字后必须**存盘再回读**验证,不信 delete 回执 |
+| [#44](https://github.com/easyeda/easyeda-api-sdk/issues/44) | 跟评 | 09-26 | `pcb_Layer.modifyLayer` 无法修改内层类型 SIGNAL↔PLANE:传 `'PLANE'` 返回 `false`;传 `'INTERNAL_ELECTRICAL'` 返回 `true` 但不生效 | **open** | 零回复 | `pcb.stackup.set` 按回读返回 `outcome`/`reason`/`layerTypeChangeSupport`;`power-planes` 不再把未验证的 `ok:true` 当 PLANE,默认失败,`--allow-signal-fallback` 显式接受信号层铺铜。4.1.100 为同一指纹(issue [#402](https://github.com/zhoushoujianwork/easyeda-agent/issues/402)) |
 
 ## 待定项(已登记,**未**提交)
 

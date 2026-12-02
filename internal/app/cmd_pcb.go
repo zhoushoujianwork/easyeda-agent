@@ -40,17 +40,67 @@ func checkPcbStackupResponse(data []byte) error {
 	var response struct {
 		OK     bool `json:"ok"`
 		Result struct {
-			Verified bool `json:"verified"`
-			Partial  bool `json:"partial"`
+			Verified    bool   `json:"verified"`
+			Partial     bool   `json:"partial"`
+			HostVersion string `json:"hostVersion"`
+			Reason      string `json:"reason"`
+			Modified    []struct {
+				Layer   int    `json:"layer"`
+				Outcome string `json:"outcome"`
+				Reason  string `json:"reason"`
+				Actual  struct {
+					Type string `json:"type"`
+					Name string `json:"name"`
+				} `json:"actual"`
+			} `json:"modified"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return fmt.Errorf("decode PCB stackup readback: %w", err)
 	}
-	if !response.OK || !response.Result.Verified || response.Result.Partial {
-		return fmt.Errorf("PCB stackup was not fully applied; inspect written and actual layer fields before retrying")
+	if response.OK && response.Result.Verified && !response.Result.Partial {
+		return nil
 	}
-	return nil
+	var details []string
+	for _, item := range response.Result.Modified {
+		if item.Outcome == "verified" || item.Outcome == "already-matches" {
+			continue
+		}
+		detail := fmt.Sprintf("layer %d: outcome=%s", item.Layer, item.Outcome)
+		if item.Reason != "" {
+			detail += " reason=" + item.Reason
+		}
+		if item.Actual.Type != "" {
+			detail += " actual.type=" + item.Actual.Type
+		}
+		if item.Actual.Name != "" {
+			detail += " actual.name=" + item.Actual.Name
+		}
+		details = append(details, detail)
+	}
+	reason := response.Result.Reason
+	if reason == "" {
+		for _, item := range response.Result.Modified {
+			if item.Reason != "" {
+				reason = item.Reason
+				break
+			}
+		}
+	}
+	message := "PCB stackup was not fully applied"
+	if reason != "" {
+		message += " (" + reason + ")"
+	}
+	if response.Result.HostVersion != "" {
+		message += " on host " + response.Result.HostVersion
+	}
+	if len(details) > 0 {
+		message += "; " + strings.Join(details, ", ")
+	}
+	if reason == "HOST_MODIFY_LAYER_REJECTED" || reason == "HOST_MODIFY_LAYER_TRUE_NOOP" {
+		message += "; the host rejected pcb_Layer.modifyLayer inner-layer type changes (easyeda-api-sdk#44) — use a signal-layer pour or upgrade the host"
+	}
+	return fmt.Errorf("%s", message)
 }
 
 // PCB DRC's native verdict is independent of a successful action round-trip.
@@ -4201,7 +4251,10 @@ so it can gate the flow. Arcs are out of scope for v1 (line/via/pad only).`,
 inner layer. A PLANE (内电层) inner layer is a solid negative plane, the clean way
 to distribute GND + power on 4+ layer boards: each gets a dedicated plane instead
 of two power nets fighting over one layer (the 2-layer pour conflict). Read the
-current stackup with 'pcb layers' (copperLayerCount + each layer's type).`,
+current stackup with 'pcb layers' (copperLayerCount + each layer's type).
+Some EasyEDA hosts reject pcb_Layer.modifyLayer type changes (4.1.100 is tracked
+in easyeda-api-sdk#44); the result then reports the per-layer outcome/reason and
+leaves the layer unchanged — use a signal-layer pour instead of retrying.`,
 		}
 		{
 			c := &cobra.Command{
@@ -4269,7 +4322,7 @@ current stackup with 'pcb layers' (copperLayerCount + each layer's type).`,
 	// ceshi: DRC No-Connection → 0. Core in pcb_powerplanes.go.
 	{
 		var gndLayer, powerLayer int
-		var dryRun, gndPlane, allowStackupChange bool
+		var dryRun, gndPlane, allowSignalFallback, allowStackupChange bool
 		c := &cobra.Command{
 			Use:   "power-planes",
 			Short: "4-layer power distribution: GND 内电层 + power inner plane + via-stitch (fixes 2-layer pour conflict)",
@@ -4285,11 +4338,13 @@ stranded 5 of ceshi's 3V3 pads). This:
   4. pours each net on its inner layer,
   5. flips the GND inner layer to 内电层/PLANE (--gnd-plane, default on), then rebuilds.
 
-Step 5 uses the verified pour-while-SIGNAL → flip-type → rebuild recipe: the net-bound
-GND fill survives the flip and DRC stays clean (0 Plane-Zone/via clashes). The power
-layer stays 信号层 so its net pour is an ordinary positive plane — matching the common
-customer stackup (GND=内电层, VCC/3V3=信号层). Pass --gnd-plane=false to keep GND as a
-plain signal-layer pour.
+Step 5 uses the pour-while-SIGNAL → flip-type → rebuild recipe when the host actually
+applies the type change: the net-bound GND fill survives the flip and DRC stays clean
+(0 Plane-Zone/via clashes). The power layer stays 信号层 so its net pour is an ordinary
+positive plane — matching the common customer stackup (GND=内电层, VCC/3V3=信号层).
+Hosts whose pcb_Layer.modifyLayer rejects the type change (e.g. 4.1.100, tracked in
+easyeda-api-sdk#44) leave GND as a signal-layer pour; the command fails by default
+unless --gnd-plane=false or --allow-signal-fallback explicitly accepts that result.
 
 Validated on ceshi: DRC 31 → 0, No-Connection → 0. Run AFTER auto-place + outline-fit
 + route-short (signals). Two power nets sharing one plane layer re-create the conflict
@@ -4300,14 +4355,19 @@ current/target layer counts without mutation. Missing layer evidence always refu
 			Example: `  easyeda pcb power-planes
   easyeda pcb power-planes --gnd-layer 15 --power-layer 16
   easyeda pcb power-planes --gnd-plane=false   # keep GND as a signal-layer pour
+  easyeda pcb power-planes --allow-signal-fallback  # explicit degraded result if the host rejects PLANE
   easyeda pcb power-planes --dry-run`,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return runPowerPlanes(cfg, window, gndLayer, powerLayer, gndPlane, dryRun, allowStackupChange, stdout, stderr)
+				return runPowerPlanes(cfg, window, gndLayer, powerLayer, gndPlane, allowSignalFallback, dryRun, allowStackupChange, stdout, stderr)
 			},
 		}
 		c.Flags().IntVar(&gndLayer, "gnd-layer", 15, "inner layer id for the GND plane (15=Inner1)")
 		c.Flags().IntVar(&powerLayer, "power-layer", 16, "inner layer id for the power plane (16=Inner2)")
 		c.Flags().BoolVar(&gndPlane, "gnd-plane", true, "flip the GND inner layer to 内电层/PLANE after pouring (customer-stackup correct)")
+		c.Flags().BoolVar(&allowSignalFallback, "allow-signal-fallback", false,
+			"accept a host that rejects the PLANE type change: keep the poured GND as a signal-layer pour and succeed with degraded=true. "+
+				"Off by default so a missing 内电层 is never reported as success; use --gnd-plane=false to choose that stackup up front. "+
+				"Tracked host limitation: easyeda-api-sdk#44")
 		c.Flags().BoolVar(&dryRun, "dry-run", false, "print the plan (nets→layers, pad counts) without mutating")
 		c.Flags().BoolVar(&allowStackupChange, "allow-stackup-change", false,
 			"permit step 1 to CHANGE the board's copper layer count (pcb stackup set --layers 4). "+

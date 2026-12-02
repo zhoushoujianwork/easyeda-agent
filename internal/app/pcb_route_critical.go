@@ -372,7 +372,7 @@ with --spec stackup.layers refuses before routing; no default layer count is ass
 			} else {
 				if copper >= 4 {
 					out["power"] = fmt.Sprintf("power-planes (%d-layer, from %s)", copper, copperSrc)
-					if err := runPowerPlanes(cfg, *window, 15, 16, true, dryRun, allowStackupChange, stderr, stderr); err != nil {
+					if err := runPowerPlanes(cfg, *window, 15, 16, true, false, dryRun, allowStackupChange, stderr, stderr); err != nil {
 						return fmt.Errorf("power step (power-planes): %w", err)
 					}
 				} else {

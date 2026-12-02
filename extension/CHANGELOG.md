@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `pcb.stackup.set` 不再把动作信封 `ok:true` 当作层类型已写入：每个内层返回 `outcome`（verified/already-matches/host-rejected/host-noop/verification-failed）、`reason`、`operations` 和 `layerTypeChangeSupport`，并带 `hostVersion`；类型与名称分开调用，层数变更后重新读取层表，非内层/未启用/锁定层在写前拒绝。
+- `pcb power-planes` 按 `pcb.stackup.set` 的回读验证 PLANE，宿主拒绝类型变更时不再虚报 `gndPlaneFlipped:true`、不再把 GND 记入 `planePouredNets`；默认失败并保留信号层铺铜，`--allow-signal-fallback` 显式接受降级（`degraded:true`），`--gnd-plane=false` 预先选择信号层。
+- 文档记录宿主限制 `easyeda-api-sdk#44`（EasyEDA 4.1.100 同一指纹，issue #402），不再宣称所有版本都能通过 API 翻内电层。
 - 新增连接器动作 `schematic.wire.list`：只读列出当前原理图页全部导线（primitiveId、原始 line、net）。`sch zone-arrange` 等读导线的命令优先用它，旧连接器（`UNKNOWN_ACTION`）才回退到 `debug.exec_js`；其他读取失败照常报错，不回退。
 - `sch zone-arrange` 支持预览后落地：
   - `--json` 输出新增 `schema`（`easyeda.sch.zone-arrange/v1`）、`pageSemanticSha256`（按区认领、器件、导线与说明尺寸计算，与列举顺序无关）、`wireRead`（`typed` / `debug-exec`）与 `pins`。

@@ -1005,9 +1005,9 @@ func AllActions() []ActionSpec {
 			Phase:       2,
 			Mutates:     true,
 			NeedsWindow: true,
-			Description: "Configure the board stackup: set the copper layer count (`count` = 2|4|6|…|32, eda.pcb_Layer.setTheNumberOfCopperLayers) and/or set inner layers' type via `layers` ([{id, type: signal|plane, name?}] → modifyLayer; only INNER layers accept a type change). A PLANE (内电层) inner layer is the clean way to distribute GND + power on 4+ layer boards — each net gets a dedicated plane instead of two power nets fighting over one layer (the ceshi 2-layer pour-conflict that stranded 5 pads). Returns the new copperLayerCount + all layers. NOTE: changing layer count restructures the stackup — set it BEFORE routing/pouring inner layers.",
+			Description: "Configure the board stackup: set the copper layer count (`count` = 2|4|6|…|32, eda.pcb_Layer.setTheNumberOfCopperLayers) and/or set inner layers' type/name via `layers` ([{id, type: signal|plane, name?}] → modifyLayer; only INNER layers accept a type change). A PLANE (内电层) inner layer can distribute GND + power on 4+ layer boards, but some hosts reject the type change even though the action ran: the per-layer result reports outcome (verified|already-matches|host-rejected|host-noop|verification-failed), reason, hostVersion and layerTypeChangeSupport instead of treating ok:true as success. EasyEDA 4.1.100 is tracked by easyeda-api-sdk#44. NOTE: changing layer count restructures the stackup — set it BEFORE routing/pouring inner layers.",
 			Inputs:      []string{"count optional (2|4|6|…)", "layers optional ([{id, type: signal|plane, name?}])"},
-			Outputs:     []string{"copperLayerCount", "setCount", "modified", "layers"},
+			Outputs:     []string{"copperLayerCount", "setCount", "modified[].outcome/reason/operations", "hostVersion", "layerTypeChangeSupport", "layers"},
 			VerifyWith:  []string{"pcb.layers.list"},
 		},
 		{

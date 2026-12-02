@@ -25,6 +25,20 @@ func stackupTestBoardResponse(c autolayoutTestCall, layersResponse string) strin
 		return `{"ok":true,"result":{"bbox":{"minX":0,"minY":0,"maxX":1000,"maxY":1000}}}`
 	case "pcb.pour.create":
 		return `{"ok":true,"result":{"primitiveId":"fixture-pour","verified":true,"poured":true}}`
+	case "pcb.stackup.set":
+		if raw, ok := c.Payload["layers"].([]any); ok && len(raw) > 0 {
+			layer, typ := 15, "PLANE"
+			if item, ok := raw[0].(map[string]any); ok {
+				if n, ok := asFloatOK(item["id"]); ok {
+					layer = int(n)
+				}
+				if value, ok := item["type"].(string); ok {
+					typ = strings.ToUpper(value)
+				}
+			}
+			return fmt.Sprintf(`{"ok":true,"result":{"verified":true,"partial":false,"modified":[{"layer":%d,"written":true,"verified":true,"outcome":"verified","actual":{"type":%q}}]}}`, layer, typ)
+		}
+		return `{"ok":true,"result":{"verified":true,"partial":false,"setCount":true}}`
 	default:
 		return `{"ok":true,"result":{}}`
 	}
@@ -218,5 +232,117 @@ func TestPcbPowerPlanesStackupPreflightCLI(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func rejectedPlaneStackupResponse(c autolayoutTestCall) string {
+	if c.Action == "pcb.stackup.set" {
+		if _, ok := c.Payload["layers"]; ok {
+			return `{"ok":true,"result":{"verified":false,"partial":false,"hostVersion":"4.1.100","reason":"HOST_MODIFY_LAYER_REJECTED","modified":[{"layer":15,"written":false,"verified":false,"outcome":"host-rejected","reason":"HOST_MODIFY_LAYER_REJECTED","actual":{"type":"SIGNAL"}}]}}`
+		}
+	}
+	return stackupTestBoardResponse(c, `{"ok":true,"result":{"copperLayerCount":4}}`)
+}
+
+func TestPcbPowerPlanesRejectedPlaneIsNotReportedAsFlipped(t *testing.T) {
+	cfg, _, closeFn := newAutolayoutTestDaemon(t, func(_ int, c autolayoutTestCall) string {
+		return rejectedPlaneStackupResponse(c)
+	})
+	defer closeFn()
+	var out, errOut bytes.Buffer
+	cmd := newPcbCmd(cfg, &out, &errOut)
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"power-planes", "--window", "w1"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "did not apply") {
+		t.Fatalf("want explicit plane rejection, got %v; stdout=%s stderr=%s", err, out.String(), errOut.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("decode output: %v; %s", err, out.String())
+	}
+	if result["ok"] != false || result["gndPlaneFlipped"] != false || result["partial"] != true {
+		t.Fatalf("rejected plane claimed success: %s", out.String())
+	}
+	if result["gndPlaneStatus"] != "unsupported" || result["gndPlaneReason"] != "HOST_MODIFY_LAYER_REJECTED" {
+		t.Fatalf("missing rejection evidence: %s", out.String())
+	}
+}
+
+func TestPcbPowerPlanesRefusesPourOnAlreadyPlaneLayer(t *testing.T) {
+	layers := `{"ok":true,"result":{"copperLayerCount":4,"layers":[{"id":15,"name":"Inner1","type":"PLANE"}]}}`
+	cfg, state, closeFn := newAutolayoutTestDaemon(t, func(_ int, c autolayoutTestCall) string {
+		if c.Action == "pcb.stackup.set" {
+			if _, ok := c.Payload["layers"]; ok {
+				return `{"ok":true,"result":{"verified":false,"modified":[{"layer":15,"written":false,"verified":false,"outcome":"host-rejected","reason":"HOST_MODIFY_LAYER_REJECTED","actual":{"type":"PLANE"}}]}}`
+			}
+		}
+		return stackupTestBoardResponse(c, layers)
+	})
+	defer closeFn()
+	var out, errOut bytes.Buffer
+	cmd := newPcbCmd(cfg, &out, &errOut)
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"power-planes", "--window", "w1"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "netless-pour") {
+		t.Fatalf("want refusal before pouring on PLANE, got %v; stdout=%s stderr=%s", err, out.String(), errOut.String())
+	}
+	for _, call := range state.snapshot() {
+		if call.Action == "pcb.via.create" || call.Action == "pcb.pour.create" {
+			t.Fatalf("must stop before copper writes: %+v", call)
+		}
+	}
+}
+
+func TestPcbPowerPlanesGndPlaneOffKeepsSignalPour(t *testing.T) {
+	cfg, state, closeFn := newAutolayoutTestDaemon(t, func(_ int, c autolayoutTestCall) string {
+		return rejectedPlaneStackupResponse(c)
+	})
+	defer closeFn()
+	var out, errOut bytes.Buffer
+	cmd := newPcbCmd(cfg, &out, &errOut)
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"power-planes", "--window", "w1", "--gnd-plane=false"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("explicit signal pour should succeed: %v; stdout=%s stderr=%s", err, out.String(), errOut.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("decode output: %v; %s", err, out.String())
+	}
+	if result["ok"] != true || result["gndPlaneFlipped"] != false || result["gndPlaneStatus"] != "signal-pour" {
+		t.Fatalf("wrong signal-pour result: %s", out.String())
+	}
+	for _, call := range state.snapshot() {
+		if call.Action == "pcb.stackup.set" {
+			if _, ok := call.Payload["layers"]; ok {
+				t.Fatalf("--gnd-plane=false must not attempt a layer type write: %+v", call)
+			}
+		}
+	}
+}
+
+func TestPcbPowerPlanesExplicitSignalFallbackSucceeds(t *testing.T) {
+	cfg, _, closeFn := newAutolayoutTestDaemon(t, func(_ int, c autolayoutTestCall) string {
+		return rejectedPlaneStackupResponse(c)
+	})
+	defer closeFn()
+	var out, errOut bytes.Buffer
+	cmd := newPcbCmd(cfg, &out, &errOut)
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	cmd.SetArgs([]string{"power-planes", "--window", "w1", "--allow-signal-fallback"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("explicit fallback should succeed: %v; stdout=%s stderr=%s", err, out.String(), errOut.String())
+	}
+	var result map[string]any
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("decode output: %v; %s", err, out.String())
+	}
+	if result["ok"] != true || result["degraded"] != true || result["gndPlaneFlipped"] != false {
+		t.Fatalf("wrong fallback result: %s", out.String())
+	}
+	if result["gndPlaneStatus"] != "unsupported" {
+		t.Fatalf("wrong fallback status: %s", out.String())
 	}
 }
