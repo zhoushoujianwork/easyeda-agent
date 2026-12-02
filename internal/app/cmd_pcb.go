@@ -1797,6 +1797,69 @@ pours reflow under the new clearance.`,
 		c.Flags().StringVar(&net, "net", "", "net name to bind the via to")
 		pcb.AddCommand(c)
 	}
+	{
+		var id, net string
+		var x, y, hole, diameter float64
+		var lock, unlock bool
+		c := &cobra.Command{
+			Use:   "via-modify",
+			Short: "Modify one via by primitiveId (exact sizes, net or lock) with precise readback",
+			Long: `Modify one via by primitiveId and verify the requested fields against a fresh
+toAsync()+reset() readback.
+
+The host rounds unspecified via geometry to a 0.1 mil display grid when it
+applies modify(), so a lock-only write can turn 24.0199/12.01 into 24/12
+(#403). Pass the exact --hole/--diameter values to restore them; this command
+is also the repair path for a via that was already rounded by an older lock.`,
+			Args: cobra.NoArgs,
+			Example: `  easyeda pcb via-modify --id <pid> --hole 12.01 --diameter 24.0199
+  easyeda pcb via-modify --id <pid> --lock
+  easyeda pcb via-modify --id <pid> --unlock`,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if id == "" {
+					return fmt.Errorf("--id is required")
+				}
+				if lock && unlock {
+					return fmt.Errorf("--lock and --unlock are mutually exclusive")
+				}
+				payload := map[string]any{"primitiveId": id}
+				if cmd.Flags().Changed("x") {
+					payload["x"] = x
+				}
+				if cmd.Flags().Changed("y") {
+					payload["y"] = y
+				}
+				if cmd.Flags().Changed("hole") {
+					payload["holeDiameter"] = hole
+				}
+				if cmd.Flags().Changed("diameter") {
+					payload["diameter"] = diameter
+				}
+				if net != "" {
+					payload["net"] = net
+				}
+				if lock {
+					payload["primitiveLock"] = true
+				}
+				if unlock {
+					payload["primitiveLock"] = false
+				}
+				if len(payload) == 1 {
+					return fmt.Errorf("provide at least one of --net/--x/--y/--hole/--diameter/--lock/--unlock")
+				}
+				return dispatch(cfg, "pcb.via.modify", window, payload, stdout, stderr)
+			},
+		}
+		c.Flags().StringVar(&id, "id", "", "via primitiveId (required)")
+		c.Flags().Float64Var(&x, "x", 0, "via center X (mil)")
+		c.Flags().Float64Var(&y, "y", 0, "via center Y (mil)")
+		c.Flags().Float64Var(&hole, "hole", 0, "exact hole (drill) diameter (mil)")
+		c.Flags().Float64Var(&diameter, "diameter", 0, "exact outer diameter (mil)")
+		c.Flags().StringVar(&net, "net", "", "net name to bind")
+		c.Flags().BoolVar(&lock, "lock", false, "set the primitive lock")
+		c.Flags().BoolVar(&unlock, "unlock", false, "clear the primitive lock")
+		pcb.AddCommand(c)
+	}
 
 	// ── save ───────────────────────────────────────────────────────────────
 	// pcb.save — PCB counterpart to `sch save`. PCB edits are in-memory until
@@ -1814,11 +1877,13 @@ pours reflow under the new clearance.`,
 	{
 		var net string
 		var layer int
+		var precise bool
 		c := &cobra.Command{
-			Use:     "track-list",
-			Short:   "List copper tracks (导线), optionally by net/layer",
-			Args:    cobra.NoArgs,
-			Example: `  easyeda pcb track-list --net GND`,
+			Use:   "track-list",
+			Short: "List copper tracks (导线), optionally by net/layer",
+			Args:  cobra.NoArgs,
+			Example: `  easyeda pcb track-list --net GND
+  easyeda pcb track-list --net RF --precise   # exact width/endpoints (slower)`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				payload := map[string]any{}
 				if net != "" {
@@ -1827,29 +1892,44 @@ pours reflow under the new clearance.`,
 				if cmd.Flags().Changed("layer") {
 					payload["layer"] = layer
 				}
+				if precise {
+					payload["precise"] = true
+				}
 				return dispatch(cfg, "pcb.line.list", window, payload, stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "", "filter by net name")
 		c.Flags().IntVar(&layer, "layer", 0, "filter by copper layer id (TOP=1, BOTTOM=2)")
+		c.Flags().BoolVar(&precise, "precise", false, "read exact width/endpoints per primitive (slower; default sizes are display-rounded to 0.1 mil)")
 		pcb.AddCommand(c)
 	}
 	{
 		var net string
+		var fast bool
 		c := &cobra.Command{
-			Use:     "via-list",
-			Short:   "List vias (过孔), optionally by net",
-			Args:    cobra.NoArgs,
-			Example: `  easyeda pcb via-list --net GND`,
+			Use:   "via-list",
+			Short: "List vias (过孔) with exact drill/outer diameters, optionally by net",
+			Long: `List vias (过孔) with exact drill/outer diameters.
+
+The SDK's bulk read rounds via sizes to a 0.1 mil display grid (24.02/12.01
+reads as 24/12), so each via is refreshed with toAsync()+reset() by default.
+Pass --fast for a plain bulk read when IDs are all you need.`,
+			Args: cobra.NoArgs,
+			Example: `  easyeda pcb via-list --net GND
+  easyeda pcb via-list --net GND --fast   # display-rounded 0.1 mil sizes`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				payload := map[string]any{}
 				if net != "" {
 					payload["net"] = net
 				}
+				if !fast {
+					payload["precise"] = true
+				}
 				return dispatch(cfg, "pcb.via.list", window, payload, stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "", "filter by net name")
+		c.Flags().BoolVar(&fast, "fast", false, "plain bulk read (sizes display-rounded to 0.1 mil)")
 		pcb.AddCommand(c)
 	}
 

@@ -1113,7 +1113,7 @@ func (s *boardSnapshot) fetchCopper(cfg *appConfig, window string, capture *pcbC
 		c.Availability[name] = "available"
 		return res.Result
 	}
-	lineResult := read("routing", "pcb.line.list", nil, "lines", &c.Lines)
+	lineResult := read("routing", "pcb.line.list", map[string]any{"precise": true}, "lines", &c.Lines)
 	if lineResult != nil {
 		if arcs, ok := lineResult["arcs"].([]any); ok {
 			c.Arcs = arcs
@@ -1124,8 +1124,16 @@ func (s *boardSnapshot) fetchCopper(cfg *appConfig, window string, capture *pcbC
 			c.Availability["routing"] = "unknown"
 			s.note("copper routing arc availability is unknown")
 		}
+		if precise, ok := lineResult["precise"].(bool); ok && !precise {
+			s.note("copper routing sizes are display-rounded (0.1 mil) because precise track readback was unavailable")
+		}
 	}
-	read("vias", "pcb.via.list", nil, "vias", &c.Vias)
+	viaResult := read("vias", "pcb.via.list", map[string]any{"precise": true}, "vias", &c.Vias)
+	if viaResult != nil {
+		if precise, ok := viaResult["precise"].(bool); ok && !precise {
+			s.note("via drill/outer diameters are display-rounded (0.1 mil) because precise via readback was unavailable")
+		}
+	}
 	read("pours", "pcb.pour.list", nil, "pours", &c.Pours)
 	read("poured", "pcb.poured.list", nil, "poured", &c.Poured)
 	read("regions", "pcb.region.list", nil, "regions", &c.Regions)

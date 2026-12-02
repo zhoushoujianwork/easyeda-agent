@@ -911,6 +911,7 @@ Agent 组件绑定一致、已解析的器件 UUID 不冲突时，才视为同�
 - **散布电源轨走信号层铺铜,不穿细线**:8 个散布 5V 焊盘无法用细线干净连;焊盘在顶层就**顶层铺一片 net-bound pour** 直连(`pour-fit --net 5V --layer 1`)。**同层多网 pour 靠优先级**:顶层 GND pour 优先级高会把 5V 挤没 → **删掉/降低竞争的 GND 顶层 pour** 让 5V 独占该层(「2 层接地」由 GND 内电层 + 底层 GND pour 兜)。
 - **tier② 原生自动布线** 布信号:route-short 84 clearance 的板,原生路由器 Track-to-Track 降到个位数(推挤/撕绕/规则原生一致);前提=P7.0 关键网/电源先布并 `track-lock`,对话框选「保留 + 只顶底层 + 忽略已在平面的电源网」。
 - **孤立铜清理**:被 `track-lock --all` 锁住的残留短轨桩 rip 不掉 → 先 `track-lock --net X --unlock` 再 `rip-up --net X`。
+- **锁定只改锁位**:`pcb.track.lock` 先用 `toAsync()+reset()` 取精确几何,再把精确字段与 `primitiveLock` 一起传给 `pcb_Primitive*.modify`,不用 `setState+done()` 全量回写,也不只传锁位;现场确认宿主会把未指定几何按 0.1 mil 写回(`24.0199/12.01 → 24/12`,#403)。无精确预读时拒绝写锁。精确读用 `toAsync()+reset()`;`pcb via-list` 默认精确,`--fast` 才是显示值;`pcb dump --include-copper` 也请求精确几何;已取整的孔用 `pcb via-modify` 修复。
 ## 芯片功能 Zone（原理图计算层）
 
 功能 zone 是一个已确认功能核心（芯片、接口或晶振等）与其专属外围的布局所有权边界，不是 Lib 库资产，
