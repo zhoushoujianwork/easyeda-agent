@@ -10,7 +10,7 @@
 
 ## 可选文件
 
-- `witness.json`：`[]pcbrouting.JointCandidate`，人工构造的可审查路径集合。存在时必须由 `pkg/pcbsolve/evalcheck` 独立判定通过；该判定不调用生产 `Solve`/`Check`/`CheckJoint`。多层或过孔形式的 witness 明确记为 `unsupported`，不等于通过。
+- `witness.json`：`[]pcbrouting.JointCandidate`，人工构造的可审查路径集合。存在时必须由 `pkg/pcbsolve/evalcheck` 独立判定通过；该判定不调用生产 `Solve`/`Check`/`CheckJoint`。多层或过孔形式的 witness 明确记为 `unsupported`，不等于通过。间距只比较 witness 与同层、不同网络的铜（witness 之间、已有走线、过孔、焊盘），已有铜之间不互相比较；焊盘按外接圆保守判定，精确焊盘形状仍是 `unsupported`。
 
 ## 报告字段
 

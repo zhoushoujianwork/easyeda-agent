@@ -112,3 +112,75 @@ func TestVerifyDeclaresViaWitnessUnsupported(t *testing.T) {
 		t.Fatalf("via witness must be declared unsupported: %+v", report)
 	}
 }
+
+func TestVerifyIgnoresUnrelatedExistingCopper(t *testing.T) {
+	cases := map[string]func(*pcbmodel.Board){
+		"same-net tracks joined at one point": func(b *pcbmodel.Board) {
+			b.Tracks = []pcbmodel.Track{
+				{ID: "g1", Net: "GND", Layer: 1, Width: 4, Points: []pcbmodel.Point{{20, 20}, {60, 20}}},
+				{ID: "g2", Net: "GND", Layer: 1, Width: 4, Points: []pcbmodel.Point{{60, 20}, {60, 40}}},
+			}
+		},
+		"other-net track on the other layer": func(b *pcbmodel.Board) {
+			b.Tracks = []pcbmodel.Track{{ID: "bot", Net: "GND", Layer: 2, Width: 4, Points: []pcbmodel.Point{{200, 20}, {200, 180}}}}
+		},
+		"same-net track touching the witness": func(b *pcbmodel.Board) {
+			b.Tracks = []pcbmodel.Track{{ID: "a2", Net: "A", Layer: 1, Width: 4, Points: []pcbmodel.Point{{150, 70}, {150, 40}}}}
+		},
+		"via sitting on its own existing track": func(b *pcbmodel.Board) {
+			b.Tracks = []pcbmodel.Track{{ID: "g", Net: "GND", Layer: 1, Width: 4, Points: []pcbmodel.Point{{20, 160}, {60, 160}}}}
+			b.Vias = []pcbmodel.Via{{ID: "gv", Net: "GND", At: pcbmodel.Point{60, 160}, Diameter: 16, Drill: 8, From: 1, To: 2}}
+		},
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			board, request, witness := loadCase(t)
+			edit(&board)
+			report, err := evalcheck.Verify(board, request, witness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Status != evalcheck.Pass {
+				t.Fatalf("unrelated copper must not fail the witness: %+v", report)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsForeignCopperOnRoute(t *testing.T) {
+	cases := map[string]func(*pcbmodel.Board){
+		"other-net pad on route a": func(b *pcbmodel.Board) {
+			b.Components = append(b.Components, pcbmodel.Component{
+				Ref: "CX", Side: 1, Anchor: pcbmodel.Point{150, 70}, Locked: true,
+				BBox: pcbmodel.BBox{MinX: 145, MinY: 65, MaxX: 155, MaxY: 75},
+				Pads: []pcbmodel.Pad{{Number: "1", Net: "C", Layer: 1, Center: pcbmodel.Point{150, 70}, Width: 6, Height: 6, Shape: "circle"}},
+			})
+		},
+		"other-net through-hole pad on route a": func(b *pcbmodel.Board) {
+			b.Components = append(b.Components, pcbmodel.Component{
+				Ref: "JX", Side: 2, Anchor: pcbmodel.Point{150, 70}, Locked: true,
+				BBox: pcbmodel.BBox{MinX: 145, MinY: 65, MaxX: 155, MaxY: 75},
+				Pads: []pcbmodel.Pad{{Number: "1", Net: "C", Layer: pcbmodel.LayerMulti, Center: pcbmodel.Point{150, 70}, Width: 6, Height: 6, Shape: "circle"}},
+			})
+		},
+		"other-net track crossing on the same layer": func(b *pcbmodel.Board) {
+			b.Tracks = []pcbmodel.Track{{ID: "c", Net: "C", Layer: 1, Width: 4, Points: []pcbmodel.Point{{200, 20}, {200, 180}}}}
+		},
+		"other-net via on route a": func(b *pcbmodel.Board) {
+			b.Vias = []pcbmodel.Via{{ID: "cv", Net: "C", At: pcbmodel.Point{150, 70}, Diameter: 16, Drill: 8, From: 1, To: 2}}
+		},
+	}
+	for name, edit := range cases {
+		t.Run(name, func(t *testing.T) {
+			board, request, witness := loadCase(t)
+			edit(&board)
+			report, err := evalcheck.Verify(board, request, witness)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Status != evalcheck.Fail {
+				t.Fatalf("foreign copper on the route must fail the witness: %+v", report)
+			}
+		})
+	}
+}

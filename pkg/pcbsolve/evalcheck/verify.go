@@ -5,7 +5,8 @@
 // solver without being certified by the same code path that produced the
 // candidate. The checker is intentionally narrow. It covers single-layer,
 // zero-via witnesses with straight/45-degree segments, measured pad endpoints,
-// route-to-route, route-to-existing-copper and route-to-outline clearance.
+// route-to-route and route-to-existing-copper clearance against other nets on
+// the same layer (pads as circumscribed circles) and route-to-outline clearance.
 // Multi-layer or via-bearing witnesses, plane/zone connectivity, differential
 // pairs, equal length and return paths are reported as unsupported rather than
 // silently assumed clean.
@@ -46,8 +47,9 @@ var checkedRules = []string{
 	"pad-endpoint-and-net",
 	"allowed-layer-and-min-width",
 	"straight-45-segments-and-turns",
-	"route-to-route-clearance",
-	"route-to-existing-copper-clearance",
+	"route-to-route-clearance-other-nets-same-layer",
+	"route-to-existing-track-and-via-clearance-other-nets",
+	"route-to-foreign-pad-clearance-circumscribed",
 	"route-to-outline-clearance",
 }
 
@@ -192,50 +194,83 @@ func verifyPath(board pcbmodel.Board, route pcbrouting.LayerRoute) (float64, int
 	return length, max0(len(pts) - 2), ""
 }
 
+// verifyCrossRoutes checks the witness against itself and against existing
+// copper. Only witness segments are checked: existing copper is the fixed
+// input, not something the witness has to certify. Copper on the same named
+// net may touch, and copper on another layer cannot collide with a
+// single-layer witness. Pads use their circumscribed circle, which can reject
+// a legal route next to a long pad but never accepts one that runs into it.
 func verifyCrossRoutes(board pcbmodel.Board, selected []pcbrouting.JointCandidate) string {
 	need := math.Max(board.Rules.Clearance, board.Rules.TrackTrack)
 	type segment struct {
-		a, b        pcbmodel.Point
-		width       float64
-		path        string
-		indexInPath int
+		a, b  pcbmodel.Point
+		width float64
+		net   string
+		layer int
 	}
 	var witness []segment
 	for _, c := range selected {
 		for _, r := range c.Routes {
 			pts := compactPoints(r.Points)
 			for i := 1; i < len(pts); i++ {
-				witness = append(witness, segment{a: pts[i-1], b: pts[i], width: r.Width, path: c.DemandID + "/" + r.ID, indexInPath: i})
+				witness = append(witness, segment{a: pts[i-1], b: pts[i], width: r.Width, net: r.Net, layer: r.Layer})
 			}
-		}
-	}
-	for _, t := range board.Tracks {
-		pts := compactPoints(t.Points)
-		for i := 1; i < len(pts); i++ {
-			witness = append(witness, segment{a: pts[i-1], b: pts[i], width: t.Width, path: "existing/" + t.ID, indexInPath: i})
 		}
 	}
 	for i, a := range witness {
 		for _, b := range witness[i+1:] {
-			// Consecutive segments of one polyline share a legal junction.
-			if a.path == b.path && b.indexInPath-a.indexInPath == 1 {
+			if a.layer != b.layer || sameNet(a.net, b.net) {
 				continue
 			}
-			required := need + (a.width+b.width)/2
-			if segmentDistance(a.a, a.b, b.a, b.b)+epsilon < required {
-				return "witness routes overlap or violate same-board copper clearance"
+			if segmentDistance(a.a, a.b, b.a, b.b)+epsilon < need+(a.width+b.width)/2 {
+				return fmt.Sprintf("witness routes on nets %s and %s violate copper clearance", a.net, b.net)
 			}
 		}
 	}
-	for _, via := range board.Vias {
-		for _, s := range witness {
-			required := need + via.Diameter/2 + s.width/2
-			if minEndpointSegmentDistance(via.At, s.a, s.b)+epsilon < required {
-				return "witness route violates existing via clearance"
+	for _, s := range witness {
+		for _, t := range board.Tracks {
+			if t.Layer != s.layer || sameNet(t.Net, s.net) {
+				continue
+			}
+			pts := compactPoints(t.Points)
+			for i := 1; i < len(pts); i++ {
+				if segmentDistance(s.a, s.b, pts[i-1], pts[i])+epsilon < need+(s.width+t.Width)/2 {
+					return fmt.Sprintf("witness route on net %s violates clearance to existing track %s (%s)", s.net, t.ID, t.Net)
+				}
+			}
+		}
+		for _, via := range board.Vias {
+			if !viaSpans(via, s.layer) || sameNet(via.Net, s.net) {
+				continue
+			}
+			if pointSegmentDistance(via.At, s.a, s.b)+epsilon < need+(via.Diameter+s.width)/2 {
+				return fmt.Sprintf("witness route on net %s violates clearance to existing via %s (%s)", s.net, via.ID, via.Net)
+			}
+		}
+		for _, comp := range board.Components {
+			for _, pad := range comp.Pads {
+				if (pad.Layer != s.layer && !pad.ThroughHole()) || sameNet(pad.Net, s.net) {
+					continue
+				}
+				radius := math.Hypot(pad.Width, pad.Height) / 2
+				if pointSegmentDistance(pad.Center, s.a, s.b)+epsilon < need+radius+s.width/2 {
+					return fmt.Sprintf("witness route on net %s violates clearance to pad %s (%s)", s.net, pad.Ref(comp.Ref), pad.Net)
+				}
 			}
 		}
 	}
 	return ""
+}
+
+// sameNet treats an empty net name as unknown, never as a match.
+func sameNet(a, b string) bool { return a != "" && a == b }
+
+func viaSpans(via pcbmodel.Via, layer int) bool {
+	lo, hi := via.From, via.To
+	if lo > hi {
+		lo, hi = hi, lo
+	}
+	return layer >= lo && layer <= hi
 }
 
 func outlineEdges(board pcbmodel.Board) [][2]pcbmodel.Point {
@@ -296,10 +331,6 @@ func segmentDistance(a, b, c, d pcbmodel.Point) float64 {
 		math.Min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d)),
 		math.Min(pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b)),
 	)
-}
-
-func minEndpointSegmentDistance(p, a, b pcbmodel.Point) float64 {
-	return pointSegmentDistance(p, a, b)
 }
 
 func pointSegmentDistance(p, a, b pcbmodel.Point) float64 {
