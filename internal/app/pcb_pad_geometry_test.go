@@ -236,3 +236,32 @@ func TestPCBRouteUsesTrackEdgeRule(t *testing.T) {
 		t.Fatal("legal edge distance rejected")
 	}
 }
+
+// #406 ①: the host keeps a default hole tuple on single-layer SMD pads (a
+// 16P USB-C's A1B12 on TOP reports ROUND 14.17 mil, plated) that is never
+// drilled. Only MULTI-layer pads produce holeGeometry and Hole↔Track checks.
+func TestSingleLayerPadHoleTupleIsNotADrill(t *testing.T) {
+	plated := true
+	zero := 0.0
+	pad := func(layer int) boardPad {
+		return boardPad{ID: "p", Number: "A1B12", Net: "VBUS", Layer: layer, X: 100, Y: 100, W: 24, H: 40,
+			Hole: []any{"ROUND", 1.41726, 1.41726}, Metallization: &plated, HoleOffsetX: &zero, HoleOffsetY: &zero}
+	}
+	for _, layer := range []int{1, 2, 15} {
+		if g := pcbPadHoleGeometry(pad(layer)); g != nil {
+			t.Fatalf("layer %d SMD pad must not carry a drill, got %+v", layer, g)
+		}
+	}
+	th := pcbPadHoleGeometry(pad(pcbLayerMulti))
+	if th == nil || th.Status != "available" || th.DiameterMil != 14.1726 {
+		t.Fatalf("through-hole pad keeps its drill: %+v", th)
+	}
+	// A track 3 mil from the SMD pad's would-be drill wall is not a
+	// hole-to-track violation, because there is no drill.
+	smd := pcbPadP{Designator: "J1", Number: "A1B12", Net: "VBUS", Layer: 1, X: 100, Y: 100, W: 24, H: 40}
+	smd.Hole = pcbPadHoleGeometry(pad(1))
+	track := pcbTrack{ID: "cc1", Net: "CC1", Layer: 1, X1: 0, Y1: 117, X2: 200, Y2: 117, Width: 8}
+	if out, limits := findHoleToTrackViolations([]pcbTrack{track}, []pcbPadP{smd}, 6.93); len(out) != 0 || len(limits) != 0 {
+		t.Fatalf("no drill, no hole-to-track finding: %+v %v", out, limits)
+	}
+}

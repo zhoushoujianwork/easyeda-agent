@@ -54,7 +54,13 @@ func pcbHoleRotationDeg(r float64) (float64, bool) {
 
 // pcbPadHoleGeometry derives the drill shape of p, or nil when the pad has no
 // hole. Any missing or unverifiable input yields Status "unknown" with a reason.
+// Only MULTI-layer (through-hole) pads are drilled: the host keeps a default
+// hole tuple on single-layer SMD pads (#406: 16P USB-C A1B12 on TOP reports
+// ROUND 14.17 mil) that never reaches the Excellon file, so it is not a drill.
 func pcbPadHoleGeometry(p boardPad) *pcbHoleGeometry {
+	if netPathCopperLayer(p.Layer) {
+		return nil
+	}
 	if p.Hole == nil {
 		if state, declared := p.Availability["hole"]; declared && state != "available" || p.CaptureErrors["hole"] != nil {
 			return &pcbHoleGeometry{Status: "unknown", Units: "mil", Reason: "hole capture failed"}
