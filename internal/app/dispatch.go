@@ -664,8 +664,11 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 
 	var parsed struct {
 		OK        bool           `json:"ok"`
+		WindowID  string         `json:"windowId,omitempty"`
+		CreatedAt time.Time      `json:"createdAt,omitempty"`
 		Result    map[string]any `json:"result"`
 		Artifacts []artifactRef  `json:"artifacts"`
+		Context   *actionContext `json:"context"`
 		Error     *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -684,7 +687,7 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 		}
 		return nil, libraryWriteFailureError(action, respBody, errActionFailed)
 	}
-	res := &actionResult{OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts}
+	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context}
 	if err := libraryWriteResultError(action, res.Result, respBody); err != nil {
 		return res, err
 	}
