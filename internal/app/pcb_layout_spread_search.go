@@ -767,20 +767,26 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 // moving every chip and clearing its routing (a sample board: 16 parts moved for
 // 1.6% of airwire, nothing else).
 func (s *spreadSearch) gainEnough(baseScore, score float64, got spreadCounts) bool {
+	return spreadMeaningful(baseScore, score, s.base, got, s.repair)
+}
+
+// spreadMeaningful is the gainEnough rule on plain numbers, so the final result
+// of a spread can be held to it as well as the search's own evaluation.
+func spreadMeaningful(baseScore, score float64, base, got spreadCounts, repair bool) bool {
 	if score > baseScore-1e-6 {
 		return false
 	}
-	if s.repair {
+	if repair {
 		return true
 	}
 	// A serious problem gone (P1, an unplaced part) always counts. Crossings and P2
 	// count when they fall by spreadMinGain of what the board had (at least one):
 	// on a dense board a handful fewer is noise next to the parts it moves
 	// (C3: 138 parts for 5 of 2024 crossings; RK3568-2: 33 parts for 2 of 8266).
-	if got.p1 < s.base.p1 || got.unplaced < s.base.unplaced {
+	if got.p1 < base.p1 || got.unplaced < base.unplaced {
 		return true
 	}
-	if spreadFellEnough(s.base.crossings, got.crossings) || spreadFellEnough(s.base.p2, got.p2) {
+	if spreadFellEnough(base.crossings, got.crossings) || spreadFellEnough(base.p2, got.p2) {
 		return true
 	}
 	return score <= baseScore*(1-spreadMinGain)
