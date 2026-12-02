@@ -45,7 +45,8 @@ func newPcbDumpCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *co
 			"`unsupported` with the reason.\n\n" +
 			"Units are mil, y-UP. POLYGON pad shapes are absolute board coordinates; a\n" +
 			"measurable POLYGON pad gets shapeBBox plus a centered width/height envelope\n" +
-			"(extentSource). Pads with drills carry holeGeometry (mil, status/reason).\n" +
+			"(extentSource). Multi-layer (layer 12) pads with drills carry holeGeometry (mil,\n" +
+			"status/reason); the raw hole value on a single-layer SMD pad is a host default, not a drill.\n" +
 			"rules.spacingMil lists every native Safe Spacing cell (Row↔Column) with\n" +
 			"rules.spacingSource; copperToEdgeMil is the Track/Via↔Board Outline cell and\n" +
 			"zoneToEdgeMil the Copper/Plane Zone one.\n\n" +
