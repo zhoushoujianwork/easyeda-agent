@@ -168,3 +168,39 @@ func TestReadZoneArrangePlanRefusesNonPassingOrForeignPlans(t *testing.T) {
 		t.Fatal("blocked plan must be refused")
 	}
 }
+
+// A previewing host draws each zone from contentOrigin and current alone:
+// the content placed at rect.Min + contentOrigin must end pad + title band
+// below the frame top, and current must have the raw frame's size.
+func TestZoneArrangeOutputCarriesPreviewGeometry(t *testing.T) {
+	comps, wires, _ := zfPinsScene(true)
+	claims := zfMCUIOZoneClaims()
+	opts := defaultPartitionOpts()
+	notes := map[string]zoneNoteSize{}
+	for name := range claims {
+		notes[name] = zoneNoteSize{W: 200, H: 80} // a registered note widens this zone's band
+		break
+	}
+	out, err := planZoneArrangeScene(claims, comps, wires, notes, opts)
+	if err != nil || out.Verdict != "pass" {
+		t.Fatalf("plan: %v %+v", err, out)
+	}
+	rectOf := map[string]layoutBBox{}
+	for _, p := range out.Arrange.Placed {
+		rectOf[p.Name] = p.Rect
+	}
+	near := func(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+	for _, z := range out.Zones {
+		rect := rectOf[z.Name]
+		cw, ch := z.Content.MaxX-z.Content.MinX, z.Content.MaxY-z.Content.MinY
+		if !near(z.ContentOrigin[0], partitionContentPad) || !near(rect.MinX+z.ContentOrigin[0]+cw+partitionContentPad, rect.MaxX) {
+			t.Fatalf("%s: x origin %v does not frame content in %+v", z.Name, z.ContentOrigin, rect)
+		}
+		if !near(rect.MinY+z.ContentOrigin[1]+ch+partitionContentPad+opts.TitleBand, rect.MaxY) {
+			t.Fatalf("%s: y origin %v does not frame content in %+v", z.Name, z.ContentOrigin, rect)
+		}
+		if !near(z.Current.MaxX-z.Current.MinX, z.RawW) || !near(z.Current.MaxY-z.Current.MinY, z.RawH) {
+			t.Fatalf("%s: current %+v is not the raw frame %vx%v", z.Name, z.Current, z.RawW, z.RawH)
+		}
+	}
+}
