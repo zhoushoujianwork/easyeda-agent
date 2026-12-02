@@ -294,6 +294,10 @@ type apOptions struct {
 	// one-way packer pushed C1/C3 up into the ESP32 antenna keep-out.
 	keepouts []layoutBBox
 	board    *layoutBBox
+	// compKeepouts are the regions that forbid components (rule no-components),
+	// with the side they forbid (1 top, 2 bottom, 0 both). Only the spread uses
+	// them for main chips: a no-pours region does not keep a chip out.
+	compKeepouts []spreadBlock
 	// fixed are virtual PCB group members (#173, upper-cased designators): never
 	// moved. A fixed satellite stays put and becomes a keep-out for the others;
 	// a fixed main stays an anchor and vetoes multi-chip spacing.
@@ -448,13 +452,23 @@ type apPlanInfo struct {
 	// Stayed holds the satellites (and chain members) left in place because of
 	// opt.stay; they are neither moved nor unplaced.
 	Stayed map[int]bool
+	// Target maps a satellite with a distance limit (decoupling part, crystal) to
+	// the owner pad the limit is measured to, so a caller can check the limit on
+	// any final layout, moved or kept parts alike.
+	Target map[int]apTarget
+}
+
+// apTarget is the owner pad a satellite's distance limit is measured to.
+type apTarget struct {
+	num, net string
+	limit    float64
 }
 
 // planAutoPlaceDetailed is planAutoPlace plus the classification of the parts.
 func planAutoPlaceDetailed(comps []apComp, opt apOptions) ([]apMove, []apDiag, apPlanInfo) {
 	var mains, sats, ants []int
 	var diags []apDiag
-	info := apPlanInfo{AntChip: map[int]int{}, Owner: map[int]int{}, ChainAnt: map[int]int{}, AntPads: map[int][2]string{}, Stayed: map[int]bool{}}
+	info := apPlanInfo{AntChip: map[int]int{}, Owner: map[int]int{}, ChainAnt: map[int]int{}, AntPads: map[int][2]string{}, Stayed: map[int]bool{}, Target: map[int]apTarget{}}
 	for i, c := range comps {
 		if !c.hasBBox {
 			continue
@@ -755,6 +769,9 @@ func planAutoPlaceDetailed(comps []apComp, opt apOptions) ([]apMove, []apDiag, a
 			if opt.stay[s] {
 				info.Stayed[s] = true
 			}
+			if lim := apDistLimit(a.via, apCrystalRe.MatchString(strings.TrimSpace(comps[s].designator))); lim > 0 && a.hasPad {
+				info.Target[s] = apTarget{num: a.pad.num, net: a.pad.net, limit: lim}
+			}
 		}
 	}
 
@@ -763,7 +780,7 @@ func planAutoPlaceDetailed(comps []apComp, opt apOptions) ([]apMove, []apDiag, a
 	// excluded high-pin parts, stay satellites (opt.stay) and satellites with no
 	// net path (they are not moved either). Moving satellites are NOT obstacles:
 	// they vacate their spot.
-	pk := &apPacker{opt: opt}
+	pk := &apPacker{opt: opt, rfBodies: apRfBodies(comps, mains), rfChain: info.ChainAnt}
 	for i, c := range comps {
 		if !c.hasBBox || (assigned[i] != nil && !info.Stayed[i]) || chainMoving[i] {
 			continue
@@ -1060,6 +1077,8 @@ type apPacker struct {
 	opt       apOptions
 	obstacles []apOccupant // parts that do not move (apObstacleClearMil clearance)
 	placed    []apOccupant // satellites already placed (pitch clearance)
+	rfBodies  []layoutBBox // antennas and RF modules, on any board side (see apRfBodies)
+	rfChain   map[int]int  // RF chain members (comps index → antenna); the RF check exempts them
 }
 
 // apSatPrep is one satellite of a group with its post-rotation geometry.
@@ -1073,6 +1092,7 @@ type apSatPrep struct {
 	capKey            float64 // capacitance in femtofarads (rounded), valid when capOK
 	capOK             bool
 	crystal, inductor bool
+	rfInductor        bool // a non-chain inductor for the RF check (keeps rfInductorAntMil from antennas / RF modules)
 }
 
 // apSlot is one candidate position: ring and signed offset along the edge.
@@ -1252,6 +1272,22 @@ func (pk *apPacker) freeSkip(b layoutBBox, side int, skipKO func(layoutBBox) boo
 	return true
 }
 
+// apRfIndMarginMil is added to rfInductorAntMil when choosing a slot, so the
+// 0.01 mil rounding of the anchor in the emitted move cannot turn a slot exactly
+// on the limit into a reported violation.
+const apRfIndMarginMil = 0.05
+
+// rfAwayOK reports whether b keeps the RF check's inductor distance from every
+// antenna and RF module body (any board side: the RF rule is not side-aware).
+func (pk *apPacker) rfAwayOK(b layoutBBox) bool {
+	for _, r := range pk.rfBodies {
+		if rfGap(b, r) < rfInductorAntMil+apRfIndMarginMil {
+			return false
+		}
+	}
+	return true
+}
+
 // avoidPenalty keeps inductors away from keep-outs and crystals (noise): 0.5 per
 // mil closer than apAvoidRadiusMil to each of them.
 func (pk *apPacker) avoidPenalty(b layoutBBox, inductor bool) float64 {
@@ -1371,6 +1407,8 @@ func (pk *apPacker) packGroup(comps []apComp, chip apComp, edge apEdge, group []
 		des := strings.TrimSpace(sat.designator)
 		p.crystal = apCrystalRe.MatchString(des)
 		p.inductor = apInductorRe.MatchString(des)
+		_, inChain := pk.rfChain[a.sat]
+		p.rfInductor = rfInductorRe.MatchString(des) && !inChain
 		if f, ok := parseCapacitanceFarads(sat.name); ok {
 			p.capKey, p.capOK = math.Round(f*1e15), true
 		}
@@ -1448,19 +1486,33 @@ func (pk *apPacker) packGroup(comps []apComp, chip apComp, edge apEdge, group []
 		var bestBody layoutBBox
 		var bestCenter, bestCost float64
 		found := false
-		for _, sl := range slots {
-			if found && sl.lb > bestCost {
-				break
+		// search takes the cheapest free slot. With rfAway only the slots at least
+		// rfInductorAntMil from every antenna / RF module count, the distance the RF
+		// check later demands of a (non-chain) inductor.
+		search := func(rfAway bool) {
+			for _, sl := range slots {
+				if found && sl.lb > bestCost {
+					break
+				}
+				center := a.along + float64(sl.sign)*sl.d
+				b := body(p, sl.ring, center)
+				if !pk.free(b, sat.side()) {
+					continue
+				}
+				if rfAway && !pk.rfAwayOK(b) {
+					continue
+				}
+				cost := sl.lb + apEscapePenalty(b, strips) + pk.avoidPenalty(b, p.inductor)
+				if !found || cost < bestCost {
+					bestBody, bestCenter, bestCost, found = b, center, cost, true
+				}
 			}
-			center := a.along + float64(sl.sign)*sl.d
-			b := body(p, sl.ring, center)
-			if !pk.free(b, sat.side()) {
-				continue
-			}
-			cost := sl.lb + apEscapePenalty(b, strips) + pk.avoidPenalty(b, p.inductor)
-			if !found || cost < bestCost {
-				bestBody, bestCenter, bestCost, found = b, center, cost, true
-			}
+		}
+		if p.rfInductor && len(pk.rfBodies) > 0 {
+			search(true)
+		}
+		if !found {
+			search(false) // no slot keeps the distance: place it anyway, the RF check reports it
 		}
 
 		scan := limit
@@ -1544,6 +1596,34 @@ func isAntennaComp(c apComp) bool {
 		return true
 	}
 	return strings.Contains(strings.ToLower(c.name), "antenna") && c.distinctPins() <= apAntennaMaxPins
+}
+
+// apRfBodies returns the bodies the RF check measures a non-chain inductor
+// against (rfCtx.issues, rfInductorAntMil): every antenna (isAntennaComp) and every
+// main named like an RF module (rfModuleRe on device / name) that has a pad-free
+// antenna end (rfModuleZone). It is computed once per planner call from the poses
+// the packer sees.
+func apRfBodies(comps []apComp, mains []int) []layoutBBox {
+	var out []layoutBBox
+	isMain := make(map[int]bool, len(mains))
+	for _, m := range mains {
+		isMain[m] = true
+	}
+	for i, c := range comps {
+		if !c.hasBBox {
+			continue
+		}
+		b := layoutBBox{MinX: c.minX, MinY: c.minY, MaxX: c.maxX, MaxY: c.maxY}
+		switch {
+		case isAntennaComp(c):
+			out = append(out, b)
+		case isMain[i] && (rfModuleRe.MatchString(c.device) || rfModuleRe.MatchString(c.name)):
+			if _, _, _, ok := rfModuleZone(b, apPadsRect(c)); ok {
+				out = append(out, b)
+			}
+		}
+	}
+	return out
 }
 
 type rfShunt struct {

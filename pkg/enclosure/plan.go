@@ -57,6 +57,9 @@ type PlanInput struct {
 	Board      []Point
 	Components []PlanComponent
 	Source     *Source
+	// OutlineApprox is why Board is the outline's bounding rectangle instead of
+	// the real board edge (empty when Board is the exact outline).
+	OutlineApprox string
 }
 
 type PlanOptions struct {
@@ -190,6 +193,9 @@ func Plan(in PlanInput, o PlanOptions) (*Spec, error) {
 		for _, p := range c.Pads {
 			haveDrills = haveDrills || p.HoleKnown
 		}
+	}
+	if in.OutlineApprox != "" && o.Mode != "rect" {
+		s.Warnings = append(s.Warnings, fmt.Sprintf("board outline was not read as an exact polygon (%s): this enclosure follows its bounding rectangle, not the real board edge (rounded corners, notches and cutouts are ignored)", in.OutlineApprox))
 	}
 	if !haveDrills {
 		s.Warnings = append(s.Warnings, "board readback has no drill data (dump with a connector that reports pad holes); mounting holes guessed from HOLE/MOUNT footprint names only")

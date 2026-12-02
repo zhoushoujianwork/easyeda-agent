@@ -23,6 +23,7 @@ import { silkSlotFacts, validSilkRect, type SilkLabel } from './pcb-silk-placeme
 import { type BeautifyOptions, runBeautify } from './beautify';
 import { armDeadline, sleep } from './deadlines';
 import { exactJSON, preservedInstance } from './preserve-instance';
+import { type PinUnit, routePinsToUnits } from './multi-unit-pins';
 import { barePcbRuleConfiguration, pcbRulesEqual, planPcbConfig } from './pcb-config';
 import { pcbNetColorSet } from './pcb-net-color';
 import { documentTypeLabel, mutationContextError, pageVisibility, readResponseContext } from './eda-context';
@@ -1811,6 +1812,7 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	const addIntoBom = optionalBoolean(payload, 'addIntoBom');
 	const addIntoPcb = optionalBoolean(payload, 'addIntoPcb');
 	const designator = optionalString(payload, 'designator');
+	const uniqueId = optionalString(payload, 'uniqueId');
 
 	// Read-only V4 model guard must run before sch_PrimitiveComponent.create.
 	await preflightV4DeviceVariant(libraryUuid, uuid);
@@ -1840,19 +1842,24 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	// placed component keeps a placeholder designator (e.g. U?/C?); the modify
 	// return is the authoritative post-assignment state, so overwrite the local
 	// reference with it before serializing.
-	if (designator) {
+	//
+	// uniqueId rides the same call: create leaves it empty, and the units of one
+	// multi-unit part are tied together by sharing one non-empty value (#389).
+	const identity = { ...(designator ? { designator } : {}), ...(uniqueId ? { uniqueId } : {}) };
+	if (Object.keys(identity).length) {
 		const primitiveId = component.getState_PrimitiveId();
+		const what = JSON.stringify(identity);
 		let modified;
 		try {
-			modified = await eda.sch_PrimitiveComponent.modify(primitiveId, { designator });
+			modified = await eda.sch_PrimitiveComponent.modify(primitiveId, identity);
 		}
 		catch (err) {
-			throw edaError(err, `Placed component "${primitiveId}" but failed to assign designator "${designator}".`);
+			throw edaError(err, `Placed component "${primitiveId}" but failed to assign ${what}.`);
 		}
 		if (!modified) {
 			throw new ActionError(
 				ErrorCodes.EDA_CALL_FAILED,
-				`Placed component "${primitiveId}" but designator assignment "${designator}" returned no primitive.`,
+				`Placed component "${primitiveId}" but assigning ${what} returned no primitive.`,
 			);
 		}
 		component = modified;
@@ -1867,6 +1874,15 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	// designator assignment above so the re-assert writes the real designator.
 	const attrs = await backfillOtherProperty(component, { libraryUuid, uuid });
 	component = attrs.component;
+
+	// The backfills above rewrite the instance; the requested identity must survive them.
+	if (uniqueId && component.getState_UniqueId() !== uniqueId) {
+		throw new ActionError(
+			ErrorCodes.EDA_CALL_FAILED,
+			`Placed component "${component.getState_PrimitiveId()}" but uniqueId "${uniqueId}" did not persist `
+			+ `(read back "${component.getState_UniqueId() ?? ''}").`,
+		);
+	}
 
 	const warnings = [backfill.warning, attrs.warning].filter((w): w is string => Boolean(w));
 	return {
@@ -3948,11 +3964,16 @@ const schematicNetflagCreate: Handler = async (payload) => {
 // `pin.setState_NoConnected(true)` stages the X marker and tells DRC the pin is
 // intentionally unconnected (so it stops reporting the "un-connected pin"
 // error). The staged pin state MUST be committed with `await pin.done()`.
-// Resolve the component by designator, re-fetch its live instance, then obtain
-// its pins through the live-verified `component.getAllPins()` path. Pass
-// noConnected=false to clear.
+// Resolve the component by designator (or an explicit primitiveId), re-fetch its
+// live instance, then obtain its pins through the live-verified
+// `component.getAllPins()` path. Pass noConnected=false to clear.
+//
+// Several units of ONE multi-unit part may share the designator on a page
+// (#389). They are routed pin-by-pin through routePinsToUnits, which refuses
+// anything that is not provably one part.
 export const schematicPinSetNoConnect: Handler = async (payload) => {
-	const designator = requireString(payload, 'designator');
+	const wantId = optionalString(payload, 'primitiveId');
+	const designator = wantId ? (optionalString(payload, 'designator') ?? '') : requireString(payload, 'designator');
 	const rawPins = payload.pins;
 	if (
 		!Array.isArray(rawPins)
@@ -3973,100 +3994,107 @@ export const schematicPinSetNoConnect: Handler = async (payload) => {
 	if (!Array.isArray(ids) || !Array.isArray(attributes)) {
 		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, 'Current-page component inventory is unavailable.');
 	}
-	const targets = new Set(attributes.filter(a => a.getState_Key() === 'Designator'
-		&& a.getState_Value() === designator && ids.includes(a.getState_ParentPrimitiveId()))
-		.map(a => a.getState_ParentPrimitiveId()));
-	if (targets.size !== 1) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Expected one current-page component with designator "${designator}"; found ${targets.size}.`,
-		);
+	const designatorOf = new Map(attributes.filter(a => a.getState_Key() === 'Designator'
+		&& ids.includes(a.getState_ParentPrimitiveId()))
+		.map(a => [a.getState_ParentPrimitiveId(), a.getState_Value()]));
+	let targetIds: string[];
+	if (wantId) {
+		if (!ids.includes(wantId)) {
+			throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `No current-page component with primitiveId "${wantId}".`);
+		}
+		if (designator && designatorOf.get(wantId) !== designator) {
+			throw new ActionError(
+				ErrorCodes.EDA_CALL_FAILED,
+				`Component "${wantId}" has designator "${designatorOf.get(wantId) ?? ''}", not "${designator}".`,
+			);
+		}
+		targetIds = [wantId];
 	}
-	const cid = [...targets][0];
+	else {
+		targetIds = [...designatorOf].filter(([, d]) => d === designator).map(([id]) => id);
+	}
+	const who = designator || String(designatorOf.get(wantId ?? '') ?? wantId);
 
-	let component: SchComponent | undefined;
-	try {
-		component = await eda.sch_PrimitiveComponent.get(cid);
-	}
-	catch (err) {
-		throw edaError(err, `Failed to read component instance "${designator}".`);
-	}
-	if (!component) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Component instance "${designator}" (${cid}) is no longer available.`,
-		);
-	}
-
-	let pins;
-	try {
-		pins = await component.getAllPins();
-	}
-	catch (err) {
-		throw edaError(err, `Failed to read pins of "${designator}".`);
-	}
-	const byNumber = new Map((pins ?? []).map(p => [p.getState_PinNumber(), p]));
-
-	const missing = wantPins.filter(n => !byNumber.has(n));
-	if (missing.length) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`"${designator}" has no pin(s): ${missing.join(', ')}. Available: ${[...byNumber.keys()].join(', ')}.`,
-		);
-	}
-
-	for (const n of wantPins) {
+	const readPins = async (cid: string, verb: string) => {
+		let component: SchComponent | undefined;
 		try {
-			const pin = byNumber.get(n)!;
-			pin.setState_NoConnected(value);
-			await pin.done();
+			component = await eda.sch_PrimitiveComponent.get(cid);
 		}
 		catch (err) {
-			throw edaError(err, `Failed to apply no-connect on ${designator} pin ${n}.`);
+			throw edaError(err, `Failed to ${verb} component instance "${who}".`);
+		}
+		if (!component) {
+			throw new ActionError(
+				ErrorCodes.EDA_CALL_FAILED,
+				`Component instance "${who}" (${cid}) is no longer available.`,
+			);
+		}
+		let pins;
+		try {
+			pins = await component.getAllPins();
+		}
+		catch (err) {
+			throw edaError(err, `Failed to ${verb} pins of "${who}".`);
+		}
+		return { component, byNumber: new Map((pins ?? []).map(p => [p.getState_PinNumber(), p])) };
+	};
+
+	const live = new Map<string, Awaited<ReturnType<typeof readPins>>>();
+	for (const cid of targetIds) live.set(cid, await readPins(cid, 'read'));
+	let routed: Map<string, string[]>;
+	try {
+		routed = routePinsToUnits(who, targetIds.map((cid) => {
+			const { component, byNumber } = live.get(cid)!;
+			return {
+				primitiveId: cid,
+				uniqueId: String(component.getState_UniqueId?.() ?? ''),
+				subPartName: String(component.getState_SubPartName?.() ?? ''),
+				pinNumbers: [...byNumber.keys()],
+			};
+		}), wantPins);
+	}
+	catch (err) {
+		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, describeThrown(err));
+	}
+
+	for (const [cid, pins] of routed) {
+		for (const n of pins) {
+			try {
+				const pin = live.get(cid)!.byNumber.get(n)!;
+				pin.setState_NoConnected(value);
+				await pin.done();
+			}
+			catch (err) {
+				throw edaError(err, `Failed to apply no-connect on ${who} pin ${n}.`);
+			}
 		}
 	}
 
-	// Re-fetch the live component and its pins to confirm the STORED state. The
+	// Re-fetch each live component and its pins to confirm the STORED state. The
 	// just-mutated pin handle only proves the staged value, not that done() stuck.
-	let freshComponent: SchComponent | undefined;
-	try {
-		freshComponent = await eda.sch_PrimitiveComponent.get(cid);
+	const stored = new Map<string, boolean | null>();
+	for (const [cid, pins] of routed) {
+		const fresh = await readPins(cid, 'verify');
+		for (const n of pins) stored.set(n, fresh.byNumber.get(n)?.getState_NoConnected() ?? null);
 	}
-	catch (err) {
-		throw edaError(err, `Failed to verify component instance "${designator}".`);
-	}
-	if (!freshComponent) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Could not re-fetch component instance "${designator}" (${cid}) for verification.`,
-		);
-	}
-	let freshPins;
-	try {
-		freshPins = await freshComponent.getAllPins();
-	}
-	catch (err) {
-		throw edaError(err, `Failed to verify pins of "${designator}".`);
-	}
-	const freshByNumber = new Map((freshPins ?? []).map(p => [p.getState_PinNumber(), p]));
-	const confirmed = wantPins.map(n => ({
-		pin: n,
-		noConnected: freshByNumber.get(n)?.getState_NoConnected() ?? null,
-	}));
+	const confirmed = wantPins.map(n => ({ pin: n, noConnected: stored.get(n) ?? null }));
 
 	const notApplied = confirmed.filter(c => c.noConnected !== value);
 	if (notApplied.length === wantPins.length) {
 		throw new ActionError(
 			ErrorCodes.EDA_CALL_FAILED,
-			`EasyEDA did not persist no-connect on ${designator} pin(s) ${wantPins.join(', ')} `
+			`EasyEDA did not persist no-connect on ${who} pin(s) ${wantPins.join(', ')} `
 			+ 'after pin.done() (verified by fresh component readback).',
 		);
 	}
 
+	const touched = [...routed.keys()];
 	return {
 		result: {
-			designator,
-			primitiveId: cid,
+			designator: who,
+			// One id when a single instance was written; `units` always lists them all.
+			...(touched.length === 1 ? { primitiveId: touched[0] } : {}),
+			units: touched.map(cid => ({ primitiveId: cid, pins: routed.get(cid) })),
 			noConnected: value,
 			pins: confirmed,
 			// Per-pin pass/fail so partial application (should a future build allow
@@ -9167,24 +9195,40 @@ export const schematicPinDisconnect: Handler = async (payload) => {
 	let pinX: number | undefined = payloadPinX;
 	let pinY: number | undefined = payloadPinY;
 	if (!hasCoord && designator && pinNumber) {
+		// Units of one multi-unit part share the designator (#389); the pin is
+		// routed to the single unit that owns it, anything else is refused.
+		const units: PinUnit[] = [];
+		const at = new Map<string, { x: number; y: number }>();
 		for (const c of components ?? []) {
 			if ((c.getState_Designator?.() ?? '') !== designator) continue;
+			const cid = c.getState_PrimitiveId();
 			let pins;
-			try { pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()); }
-			catch { continue; }
+			try { pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(cid); }
+			catch (err) { throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `disconnect: pins of "${designator}" (${cid}) unreadable; no mutation: ${describeThrown(err)}`); }
+			const numbers: string[] = [];
 			for (const p of pins ?? []) {
-				if (String(p.getState_PinNumber?.() ?? '') === pinNumber) {
-					pinX = p.getState_X();
-					pinY = p.getState_Y();
-				}
+				const n = String(p.getState_PinNumber?.() ?? '');
+				numbers.push(n);
+				if (n === pinNumber) at.set(cid, { x: p.getState_X(), y: p.getState_Y() });
 			}
+			units.push({
+				primitiveId: cid,
+				uniqueId: String(c.getState_UniqueId?.() ?? ''),
+				subPartName: String(c.getState_SubPartName?.() ?? ''),
+				pinNumbers: numbers,
+			});
 		}
-		if (pinX === undefined || pinY === undefined) {
+		if (units.length === 0) {
 			throw new ActionError(
 				ErrorCodes.EDA_CALL_FAILED,
 				`Pin ${designator}:${pinNumber} not found on the current schematic.`,
 			);
 		}
+		let owner: string;
+		try { owner = [...routePinsToUnits(designator, units, [pinNumber]).keys()][0]; }
+		catch (err) { throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `disconnect: ${describeThrown(err)}`); }
+		pinX = at.get(owner)!.x;
+		pinY = at.get(owner)!.y;
 	}
 
 	// Match the physical contact classifier; nearby but separate wires are not stubs.
@@ -16161,7 +16205,8 @@ const pcbOutlineSet: Handler = async (payload) => {
 
 /** Read the current board outline: the polyline (类型=板框) + its bounding box,
  * plus any legacy line/arc segments for backward compatibility. */
-const pcbOutlineGet: Handler = async () => {
+const pcbOutlineGet: Handler = async (payload) => {
+	const includeSources = (payload as { includeSources?: unknown } | undefined)?.includeSources === true;
 	let polylines, lines;
 	try {
 		polylines = await eda.pcb_PrimitivePolyline.getAll(undefined, BOARD_OUTLINE_LAYER);
@@ -16211,22 +16256,37 @@ const pcbOutlineGet: Handler = async () => {
 	let locked: boolean | null = null;
 	let sourceSegments: number | null = null;
 	let sourceArcs: number | null = null;
+	// Diagnostics only (includeSources): the raw polygon source of every outline polyline, so a
+	// layout the parser does not decode yet can be read from a real board before it is supported.
+	let rawSources: unknown[] | null = null;
 	if (polylines.length > 0) {
 		try {
 			const sources = polylines.map(p => p.getState_Polygon()?.getSource());
+			if (includeSources) rawSources = sources.map(src => Array.isArray(src) ? src.slice(0, 4000) : src ?? null);
 			const selected = selectBoardOutlineSource(sources);
 			points = selected.points;
 			outlineFormat = selected.format;
-			if (points && selected.index >= 0) {
+			if (points) {
 				centerlineBBox = centerlineBounds(points);
 				width = centerlineBBox.maxX - centerlineBBox.minX;
 				height = centerlineBBox.maxY - centerlineBBox.minY;
-				radius = roundedRectRadius(sources[selected.index]);
+			}
+			if (points && selected.index >= 0) {
+				const source = sources[selected.index] as Array<string | number>;
+				if (source[0] === 'R') {
+					const r = Number(source[6]);
+					radius = Number.isFinite(r) && r > 0 ? Math.min(r, width! / 2, height! / 2) : null;
+					sourceSegments = 4;
+					sourceArcs = radius ? 4 : 0;
+				}
+				else {
+					radius = roundedRectRadius(source);
+					const sourceCounts = outlineSourceCounts(source);
+					sourceSegments = sourceCounts.segments;
+					sourceArcs = sourceCounts.arcs;
+				}
 				lineWidth = polylines[selected.index].getState_LineWidth();
 				locked = polylines[selected.index].getState_PrimitiveLock();
-				const sourceCounts = outlineSourceCounts(sources[selected.index] as Array<string | number>);
-				sourceSegments = sourceCounts.segments;
-				sourceArcs = sourceCounts.arcs;
 			}
 		}
 		catch { /* best-effort: callers fall back to the bbox */ }
@@ -16238,6 +16298,7 @@ const pcbOutlineGet: Handler = async () => {
 		outline: polylines.length, segments: lines.length, arcs: arcCount, legacyArcs: arcCount,
 		sourceSegments, sourceArcs, nativeArcs: sourceArcs, bbox,
 		points, outlineFormat, centerlineBBox, width, height, radius, lineWidth, locked,
+		...(includeSources ? { sources: rawSources } : {}),
 	} };
 };
 
@@ -16258,7 +16319,58 @@ const pcbOutlineGet: Handler = async () => {
  * edge remains a native curved path.
  */
 export function polygonSourceToPoints(src: unknown): { points: Array<[number, number]> | null; format: string | null } {
+	if (Array.isArray(src) && src[0] === 'R') return roundedRectSourceToPoints(src);
 	if (!Array.isArray(src) || src.length < 6) return { points: null, format: 'empty' };
+	const path = polygonSourceToPath(src);
+	if (!path.points) return path;
+	const pts = path.points;
+	// A closed ring repeats its first point last; drop the duplicate so consumers
+	// can treat the list as a plain ring without special-casing it.
+	if (pts.length > 2) {
+		const [fx, fy] = pts[0];
+		const [lx, ly] = pts[pts.length - 1];
+		if (Math.abs(fx - lx) < 1e-6 && Math.abs(fy - ly) < 1e-6) pts.pop();
+	}
+	if (pts.length < 3) return { points: null, format: 'degenerate' };
+	return { points: pts, format: path.format };
+}
+
+/**
+ * `R` is EasyEDA's rectangle source: `['R', left, top, width, height, rotation, cornerRadius]`
+ * (verified on a live board, 5341704A: `['R', 0, 2165.3543, 3346.4567, 2165.3543, 0, 118.1102]`
+ * against its rendered bbox, which is the same rectangle grown by half the 10 mil line width).
+ * Corners are sampled like ARC (<=2 degrees). A rotated rectangle stays fail-closed until a
+ * real sample shows the rotation centre.
+ */
+function roundedRectSourceToPoints(src: unknown[]): { points: Array<[number, number]> | null; format: string | null } {
+	const [, left, top, w, h, rotation, radius] = src;
+	const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+	if (src.length < 5 || !finite(left) || !finite(top) || !finite(w) || !finite(h) || w <= 0 || h <= 0) return { points: null, format: 'malformed-R' };
+	if (rotation !== undefined && (!finite(rotation) || Math.abs(rotation % 360) > 1e-9)) return { points: null, format: 'unsupported-command:R-rotated' };
+	const r = Math.min(finite(radius) && radius > 0 ? radius : 0, w / 2, h / 2);
+	const right = left + w, bottom = top - h;
+	if (r <= 1e-9) return { points: [[left, top], [right, top], [right, bottom], [left, bottom]], format: 'rect' };
+	const pts: Array<[number, number]> = [];
+	const corner = (cx: number, cy: number, from: number) => {
+		for (let step = 0; step <= 45; step++) {
+			const a = (from + 90 * step / 45) * Math.PI / 180;
+			pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+		}
+	};
+	corner(right - r, top - r, 0);
+	corner(left + r, top - r, 90);
+	corner(left + r, bottom + r, 180);
+	corner(right - r, bottom + r, 270);
+	return { points: pts, format: 'rounded-rect' };
+}
+
+/**
+ * The points of one source read as an open path (start point, then L runs and ARC/CARC arcs),
+ * without closing it: the building block for one closed ring or for a ring chained from
+ * several outline primitives.
+ */
+function polygonSourceToPath(src: unknown): { points: Array<[number, number]> | null; format: string | null } {
+	if (!Array.isArray(src) || src.length < 5) return { points: null, format: 'empty' };
 	const pts: Array<[number, number]> = [];
 	let i = 0;
 	if (typeof src[0] !== 'number' || !Number.isFinite(src[0]) || typeof src[1] !== 'number' || !Number.isFinite(src[1])) {
@@ -16285,7 +16397,9 @@ export function polygonSourceToPoints(src: unknown): { points: Array<[number, nu
 			if (consumed === 0) return { points: null, format: 'malformed-L' };
 			continue;
 		}
-		if (tok !== 'ARC') return { points: null, format: `unsupported-command:${tok}` };
+		// CARC carries the same [signedSweep, endX, endY] as ARC (verified on 11 live arcs of a
+		// C3 board outline: every one matches one centre within the sweep tolerance below).
+		if (tok !== 'ARC' && tok !== 'CARC') return { points: null, format: `unsupported-command:${tok}` };
 		if (i + 3 >= src.length || typeof src[i + 1] !== 'number' || !Number.isFinite(src[i + 1])
 			|| typeof src[i + 2] !== 'number' || !Number.isFinite(src[i + 2])
 			|| typeof src[i + 3] !== 'number' || !Number.isFinite(src[i + 3])) {
@@ -16333,15 +16447,55 @@ export function polygonSourceToPoints(src: unknown): { points: Array<[number, nu
 		hasArc = true;
 		i += 4;
 	}
-	// A closed ring repeats its first point last; drop the duplicate so consumers
-	// can treat the list as a plain ring without special-casing it.
-	if (pts.length > 2) {
-		const [fx, fy] = pts[0];
-		const [lx, ly] = pts[pts.length - 1];
-		if (Math.abs(fx - lx) < 1e-6 && Math.abs(fy - ly) < 1e-6) pts.pop();
-	}
-	if (pts.length < 3) return { points: null, format: 'degenerate' };
+	if (pts.length < 2) return { points: null, format: 'degenerate' };
 	return { points: pts, format: hasArc ? 'arc-polyline' : 'polyline' };
+}
+
+const CHAIN_TOLERANCE = 0.05; // mil: ends of separately drawn outline primitives that meet
+
+/**
+ * Chain open outline primitives (a board drawn as separate lines and arcs) into closed rings.
+ * Only a clean result counts: every end must meet exactly one other end, so each connected
+ * piece is one loop. A dangling end, a T or a crossing (marks, V-cut strips, panels) gives null.
+ */
+export function chainOutlinePaths(sources: unknown[]): Array<Array<[number, number]>> | null {
+	const paths: Array<Array<[number, number]>> = [];
+	for (const src of sources) {
+		const path = polygonSourceToPath(src);
+		if (!path.points) return null;
+		paths.push(path.points);
+	}
+	const nodes: Array<[number, number]> = [];
+	const node = (p: [number, number]) => {
+		const k = nodes.findIndex(q => Math.hypot(p[0] - q[0], p[1] - q[1]) <= CHAIN_TOLERANCE);
+		if (k >= 0) return k;
+		nodes.push(p);
+		return nodes.length - 1;
+	};
+	const ends = paths.map(p => [node(p[0]), node(p[p.length - 1])] as const);
+	const touching = new Map<number, number[]>();
+	ends.forEach(([a, b], k) => { touching.set(a, [...touching.get(a) ?? [], k]); touching.set(b, [...touching.get(b) ?? [], k]); });
+	if ([...touching.values()].some(list => list.length !== 2)) return null;
+	const used = new Set<number>();
+	const rings: Array<Array<[number, number]>> = [];
+	for (let first = 0; first < paths.length; first++) {
+		if (used.has(first)) continue;
+		const ring: Array<[number, number]> = [];
+		let k = first, at = ends[first][0];
+		while (!used.has(k)) {
+			used.add(k);
+			const forward = ends[k][0] === at;
+			const pts = forward ? paths[k] : [...paths[k]].reverse();
+			ring.push(...(ring.length ? pts.slice(1) : pts));
+			at = forward ? ends[k][1] : ends[k][0];
+			k = touching.get(at)!.find(j => j !== k) ?? k;
+		}
+		if (at !== ends[first][0]) return null;
+		ring.pop(); // the closing point repeats the first
+		if (ring.length < 3) return null;
+		rings.push(ring);
+	}
+	return rings;
 }
 
 function polygonArea(points: Array<[number, number]>): number {
@@ -16398,10 +16552,16 @@ type SelectedBoardOutlineSource = {
 /** Select a proven outer ring and preserve its source index for primitive metadata. */
 function selectBoardOutlineSource(sources: unknown[]): SelectedBoardOutlineSource {
 	if (!Array.isArray(sources) || sources.length === 0) return { points: null, format: 'empty', index: -1 };
-	const parsed = sources.map(polygonSourceToPoints);
+	let parsed = sources.map(polygonSourceToPoints);
 	const failed = parsed.find(result => !result.points);
 	if (failed) {
-		return { points: null, format: sources.length === 1 ? failed.format : `ambiguous:${sources.length}-polylines:${failed.format}`, index: -1 };
+		// A board drawn as separate lines/arcs: accept it only when they close into clean rings.
+		const chained = sources.length > 1 ? chainOutlinePaths(sources) : null;
+		if (!chained) return { points: null, format: sources.length === 1 ? failed.format : `ambiguous:${sources.length}-polylines:${failed.format}`, index: -1 };
+		const hasArc = sources.some(src => Array.isArray(src) && src.some(t => t === 'ARC' || t === 'CARC'));
+		const format = `${hasArc ? 'arc-polyline' : 'polyline'};chained-from:${sources.length}`;
+		if (chained.length === 1) return { points: chained[0], format, index: -1 };
+		parsed = chained.map(points => ({ points, format }));
 	}
 	if (parsed.length === 1) return { ...parsed[0], index: 0 };
 
@@ -16417,7 +16577,7 @@ function selectBoardOutlineSource(sources: unknown[]): SelectedBoardOutlineSourc
 	// the outer boundary before claiming a proven containing ring.
 	const containsEveryOtherRing = ranked.slice(1).every(candidate => ringStrictlyInside(candidate.points!, outer));
 	if (!containsEveryOtherRing) return { points: null, format: `ambiguous:${sources.length}-polylines`, index: -1 };
-	return { points: outer, format: `${ranked[0].format};outer-of:${sources.length}`, index: ranked[0].index };
+	return { points: outer, format: `${ranked[0].format};outer-of:${parsed.length}`, index: parsed.length === sources.length ? ranked[0].index : -1 };
 }
 
 /** Select a proven outer ring from one or more outline-layer polygon sources. */

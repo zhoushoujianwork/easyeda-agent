@@ -102,12 +102,12 @@ connector 在 handler 前后核对 project/doc/type 和可选 tab；漂移、缺
 | `web reload`，`system.page_reload` | 仅在用户明确要求刷新整个 Web 编辑器时使用。传精确 `--project <UUID> --doc <UUID>`；CLI 先保存并记录目标页组件 ID 基线，连接器在回执后刷新顶层页面。新 windowId 必须属于同工程；若宿主恢复另一文档，CLI 最多一次 typed `document.open` 恢复原文档。成功要求连续同 context 的 fresh 组件清单与基线 ID 一致、对象状态稳定、末次 `document.current` 核对；空基线需额外稳定采样，仅证明空页路由可读。超时、再次漂移或读失败均不能称重载完成。其他打开的文档须事先保存；不能用它自动兜底对象读取故障 |
 | `sch list`，`schematic.components.list` | `includeDeviceIdentity` 为重放解析真正库 UUID；`includePins/BBox/Wires` 取得几何基线。V4 `pins[].otherProperty` 保留引脚文本属性；字段缺失不能当空对象。非激活页可能是浅数据 |
 | `sch attribute-inspect --id <primitiveId>`，`schematic.attribute.inspect` | 只读诊断当前页指定属性的 `KeyVisible`/`ValueVisible`：分别记录全量枚举、按 ID 读取、按 ID 读取后 `toAsync().reset()` 的原值与类型，并核对前后文档身份及图元 ID。`undefined` 为不可读；诊断结果不补默认值，不放宽整页快照或清页守卫。仅调用官方读取接口，不调用 `done`/`modify`。|
-| `sch place`，`schematic.component.place` | 使用库 UUID；自动回填可确定的 C 号与空属性是 best-effort，须检查警告。没有 place 自定义属性输入契约；V4 复数 symbol/device/footprint association 在 canonical selector 完成前写前拒绝，不能取第一项 |
+| `sch place`，`schematic.component.place` | 使用库 UUID；自动回填可确定的 C 号与空属性是 best-effort，须检查警告。多单元器件逐个子件放置：`--sub-part <子件名>` 选子件（缺省放第一个），同一颗器件的所有子件给相同的 `--designator` 和相同的非空 `--unique-id`（放置后 `uniqueId` 默认为空，不给就不算同一颗）；`uniqueId` 回读不一致时命令失败。没有 place 自定义属性输入契约；V4 复数 symbol/device/footprint association 在 canonical selector 完成前写前拒绝，不能取第一项 |
 | `sch modify`，`schematic.component.modify` | `otherProperty`/`customAttributes` 二选一，合并保留原属性。`verified:false` 需要再回读，不能当已验证 |
 | `sch prim-delete/clear` | 删除后按 ID 或完整图元清单验证；默认保护 sheet。未知枚举或幸存图元不能报告清空 |
 | `sch connect/autoconnect`，`schematic.power.connect_pin` | 必须生成非零短线，flag 不能与 pin 重叠；connect 非幂等，autoconnect 可跳过已连接目标网 |
 | `sch disconnect`，`schematic.pin.disconnect` | 检查共享树的 `alsoDisconnectedPins` 和删除残留；逐个恢复受影响引脚 |
-| `sch no-connect` | 显式设置/清除 NC，不创建零长线，不推断缺失数据为 NC |
+| `sch no-connect` | 显式设置/清除 NC，不创建零长线，不推断缺失数据为 NC。同页放了同一器件的多个子件（同位号、同一非空 `uniqueId`）时仍可按 `--designator` 写，逐脚分派到所属子件；`uniqueId` 为空或不同、或同一脚号出现在两个子件时拒写，改用 `--id <primitiveId>` 指定实例。`sch connect --pin` / `sch disconnect --pin` 同此判据 |
 | `sch replace/rebind-symbol/rebind-footprint` | rebind 先回读 Device association，再创建并回读候选，之后才删除原件；恢复后逐字段核对设备/符号或封装绑定、`uniqueId`、位姿和属性。失败回执含 phase、原件/候选存在性和 rollback 事实。超时后禁止盲重试及 `pcb import-changes`，先新鲜回读。换器件另查看 pinDiff，按引脚差异重连和验收 |
 | `sch export-image` | 文档渲染 SVG/PNG/PDF；`--ids` 导局部，不依赖视口截图 |
 | `sch image create/list/modify`，`schematic.image.create/list/modify` | 非电气 PNG/JPEG/SVG；raw 单位、y-UP、源左上角 anchor；list 只读几何，modify 不替换内容，删除走 `schematic.primitives.delete`。历史现场验证仅参考图片，见 [原理图](schematic.md) |

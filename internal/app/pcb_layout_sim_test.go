@@ -1205,3 +1205,60 @@ func TestLayoutSimulate_ReflowNeighbourOfMovedChip(t *testing.T) {
 	}
 	simNoOverlaps(t, away)
 }
+
+// Rigid (the spread's second pass): moving U2 away carries its satellites with
+// it, shifted or turned like U2, and leaves U1's satellites where they are.
+func TestLayoutSimulate_RigidCarriesSatellites(t *testing.T) {
+	tidy := simTidy(t, simLdoSnap(t))
+	base := tidy2r(t, simTidy(t, simLdoSnap(t)))
+	so := lsSimOptions{KeepUnmoved: true, Rigid: true}
+	u2 := simComp(t, base, "U2")
+	for _, rot := range []float64{0, 90} {
+		x, y := u2.X+3000, u2.Y-1500
+		r, err := simulatePcbLayoutOpts(tidy, simPoses(tidy.SemanticSHA256, lsPose{PrimitiveID: "p-u2", X: fp(x), Y: fp(y), Rotation: fp(u2.Rotation + rot)}), true, so)
+		if err != nil {
+			t.Fatal(err)
+		}
+		carried := 0
+		for _, c := range r.Components {
+			if c.Role != "satellite" {
+				continue
+			}
+			b := simComp(t, base, c.Designator)
+			switch c.Owner {
+			case "U1":
+				if c.Moved {
+					t.Errorf("rot %v: %s (U1's satellite) was re-planned although nothing overlaps it", rot, c.Designator)
+				}
+			case "U2":
+				carried++
+				if m, ok := simMoveOf(r, c.Designator); !ok || m.Via != "carried" {
+					t.Errorf("rot %v: %s should be reported as a carried move (not a pose), got %+v", rot, c.Designator, m)
+				}
+				wx, wy := simRotate(b.X-u2.X, b.Y-u2.Y, rot)
+				if math.Abs(c.X-(x+wx)) > 0.01 || math.Abs(c.Y-(y+wy)) > 0.01 || simAngleDiff(c.Rotation, b.Rotation+rot) > simAngEps {
+					t.Errorf("rot %v: %s at (%v,%v r%v), want (%v,%v r%v)", rot, c.Designator, c.X, c.Y, c.Rotation, x+wx, y+wy, simNormDeg(b.Rotation+rot))
+				}
+			}
+		}
+		if carried == 0 {
+			t.Fatalf("rot %v: U2 has no satellites on this board", rot)
+		}
+		simNoOverlaps(t, r)
+	}
+}
+
+// --rigid only makes sense on top of --keep-unmoved; with it, a posed chip
+// carries its satellites (via "carried"), as in TestLayoutSimulate_RigidCarriesSatellites.
+func TestLayoutSimulateCommand_RigidNeedsKeepUnmoved(t *testing.T) {
+	dir := t.TempDir()
+	snap := simBoardSnap(t)
+	board, out := filepath.Join(dir, "board.json"), filepath.Join(dir, "sim.json")
+	simWriteJSON(t, board, snap)
+	if _, _, err := simRunCmd(t, "--board", board, "--rigid", "--out", out); err == nil || !strings.Contains(err.Error(), "--keep-unmoved") {
+		t.Fatalf("--rigid without --keep-unmoved: err = %v", err)
+	}
+	if _, stderr, err := simRunCmd(t, "--board", board, "--keep-unmoved", "--rigid", "--out", out); err != nil {
+		t.Fatalf("--keep-unmoved --rigid: %v\n%s", err, stderr)
+	}
+}

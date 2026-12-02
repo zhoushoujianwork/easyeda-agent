@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 3,
+  "version": "v1.23.0",
+  "result": "pass",
+  "independentReview": "pass",
+  "acceptanceScope": "cli-fixes",
+  "deferredScope": "full-design-e2e",
+  "deferredUntil": "follow-up",
+  "scopeDecision": {
+    "approvedBy": "user",
+    "version": "v1.23.0",
+    "date": "2026-12-02",
+    "summary": "用户问“可以发新版本了吗”；被告知 EdaDesk 新代码依赖未发布的 CLI（--rigid、pcb layout ripup --previous）须先发 easyeda-agent、dev 含两项未现场验证的原理图多子件改动后，回复“Yes, release both”。执行者现场回归原理图 NC 时多子件测试页被并发会话删除，随后提出定向范围：全量自动回归、密板一键布局与 --rigid 整组重跑/拖动、续算清线的应用到工程（C3）、板框解析与外壳警告、单子件 NC 回归、v1.22.0 负对照、写前拒绝、检查点与恢复、候选与运行时等价；完整设计 E2E 与多子件现场验证延期。用户回复“Yes, that scope”。"
+  },
+  "sha256": {
+    "test-report.md": "a976679b73ce440e20686f1586cec5b6e05b46c5db717182e3dacae3c47c8caa",
+    "baseline.md": "bd74ba97dfeebfb047e16624f2a3c81f6041adb4f4a8a8b808f89b132b71c60e",
+    "test-cases.md": "8febe4e2116cde57997d93913330df4f863d225439b4ed4bd02093658424b816"
+  }
+}

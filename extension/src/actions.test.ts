@@ -413,9 +413,11 @@ test('polygonSourceToPoints decodes signed ARC sweeps without taking the long wa
 });
 
 test('polygonSourceToPoints keeps unverified curve commands fail-closed', () => {
-	const result = polygonSourceToPoints([0, 0, 'CARC', 90, 10, 10]);
-	assert.equal(result.points, null);
-	assert.equal(result.format, 'unsupported-command:CARC');
+	for (const [source, format] of [[[0, 0, 'C', 1, 2, 3, 4, 10, 10], 'unsupported-command:C'], [[0, 0, 'L', 10, 0, 'CIRCLE', 5, 5, 5], 'unsupported-command:CIRCLE']] as const) {
+		const result = polygonSourceToPoints(source as unknown as Array<string | number>);
+		assert.equal(result.points, null);
+		assert.equal(result.format, format);
+	}
 });
 
 test('polygonSourceToPoints reconstructs a 129-ARC large circle within 0.01mm', () => {
@@ -478,6 +480,30 @@ test('pcb.outline.get returns the sampled containing ring instead of degrading e
 		assert.equal(res.result.outline, 2);
 		assert.equal(res.result.outlineFormat, 'arc-polyline;outer-of:2');
 		assert.ok(res.result.points.length > 100);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.outline.get returns raw outline sources only when asked, for layouts the parser does not decode', async () => {
+	const odd = [0, 0, 'C', 1, 2, 3, 4, 100, 80];
+	const primitive = (id: string, source: unknown) => ({
+		getState_PrimitiveId: () => id,
+		getState_Polygon: () => ({ getSource: () => source }),
+		getState_LineWidth: () => 10,
+		getState_PrimitiveLock: () => false,
+	});
+	(globalThis as any).eda = {
+		pcb_PrimitivePolyline: { getAll: async () => [primitive('o', odd)] },
+		pcb_PrimitiveLine: { getAll: async () => [] },
+		pcb_PrimitiveArc: { getAll: async () => [] },
+		pcb_Primitive: { getPrimitivesBBox: async () => ({ minX: -5, maxX: 105, minY: -5, maxY: 85 }) },
+	};
+	try {
+		const plain: any = await runAction('pcb.outline.get', {});
+		assert.equal(plain.result.outlineFormat, 'unsupported-command:C');
+		assert.equal('sources' in plain.result, false);
+		const diag: any = await runAction('pcb.outline.get', { includeSources: true });
+		assert.deepEqual(diag.result.sources, [odd]);
 	}
 	finally { delete (globalThis as any).eda; }
 });
@@ -2034,6 +2060,52 @@ test('place without designator: no modify call, keeps placeholder (issue #68)', 
 	delete (globalThis as any).eda;
 });
 
+/** Multi-unit placement stub (#389): records create args; `keepUniqueId=false`
+ *  models a host that drops the uniqueId write. */
+function installUnitPlaceStub(keepUniqueId = true) {
+	const calls: { create: any[][]; modify: Array<{ id: string; patch: any }> } = { create: [], modify: [] };
+	(globalThis as any).eda = {
+		sch_PrimitiveComponent: {
+			create: async (...args: any[]) => {
+				calls.create.push(args);
+				return mockComponent({ Designator: 'U?', PrimitiveId: 'p1', UniqueId: '', SubPartName: args[3] });
+			},
+			modify: async (id: string, patch: any) => {
+				calls.modify.push({ id, patch });
+				return mockComponent({
+					Designator: patch.designator, PrimitiveId: id, SubPartName: 'MCU.2',
+					UniqueId: keepUniqueId ? patch.uniqueId : '',
+				});
+			},
+		},
+	};
+	return calls;
+}
+
+test('place a unit: subPartName reaches create, designator and uniqueId go in one modify (#389)', async () => {
+	const calls = installUnitPlaceStub();
+	try {
+		const res: any = await schematicComponentPlace({
+			libraryUuid: 'LIB-A', uuid: 'DEV-A', x: 100, y: 200, subPartName: 'MCU.2', designator: 'U1', uniqueId: 'u1mcu',
+		});
+		assert.equal(calls.create[0][3], 'MCU.2');
+		assert.deepEqual(calls.modify, [{ id: 'p1', patch: { designator: 'U1', uniqueId: 'u1mcu' } }]);
+		assert.equal(res.result.component.uniqueId, 'u1mcu');
+		assert.equal(res.result.component.designator, 'U1');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place a unit: a uniqueId that does not read back fails the action (#389)', async () => {
+	installUnitPlaceStub(false);
+	try {
+		await assert.rejects(schematicComponentPlace({
+			libraryUuid: 'LIB-A', uuid: 'DEV-A', x: 100, y: 200, uniqueId: 'u1mcu',
+		}), /Placed component "p1" but uniqueId "u1mcu" did not persist/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 // ─── schematic.component.modify 自定义属性兼容与回读校验 ───────────────
 
 function installComponentModifyStub(options: {
@@ -2408,6 +2480,78 @@ test('no-connect: noConnected=false clears and persists an existing X marker', a
 	assert.deepEqual(res.result.pins, [{ pin: '10', noConnected: false }]);
 	assert.deepEqual(res.result.notApplied, []);
 	delete (globalThis as any).eda;
+});
+
+/** Two units of one part on the same page, both called U1 (#389). */
+function installMultiUnitNoConnectStub(uniqueIds: [string, string] = ['gge1', 'gge1']) {
+	const units = [
+		{ id: 'u1-2', uniqueId: uniqueIds[0], stored: new Map([['66', false], ['67', false]]) },
+		{ id: 'u1-3', uniqueId: uniqueIds[1], stored: new Map([['120', false]]) },
+	];
+	const doneCalls: Array<{ unit: string; pin: string; value: boolean }> = [];
+	const mk = (u: typeof units[number]) => ({
+		getState_UniqueId: () => u.uniqueId,
+		getState_SubPartName: () => u.id,
+		getAllPins: async () => [...u.stored.entries()].map(([number, persisted]) => {
+			let staged = persisted;
+			const pin: any = {
+				getState_PinNumber: () => number,
+				getState_NoConnected: () => staged,
+				setState_NoConnected: (value: boolean) => { staged = value; return pin; },
+				done: async () => { u.stored.set(number, staged); doneCalls.push({ unit: u.id, pin: number, value: staged }); return pin; },
+			};
+			return pin;
+		}),
+	});
+	(globalThis as any).eda = {
+		sch_PrimitiveAttribute: { getAll: async () => units.map(u => ({
+			getState_Key: () => 'Designator', getState_Value: () => 'U1', getState_ParentPrimitiveId: () => u.id,
+		})) },
+		sch_PrimitiveComponent: {
+			getAllPrimitiveId: async () => units.map(u => u.id),
+			get: async (id: string) => { const u = units.find(x => x.id === id); return u ? mk(u) : undefined; },
+		},
+	};
+	return { units, doneCalls };
+}
+
+test('no-connect: two units of one part on a page are routed by pin ownership', async () => {
+	const fx = installMultiUnitNoConnectStub();
+	try {
+		const res: any = await schematicPinSetNoConnect({ designator: 'U1', pins: ['66', '120'] });
+		assert.deepEqual(fx.doneCalls, [
+			{ unit: 'u1-2', pin: '66', value: true },
+			{ unit: 'u1-3', pin: '120', value: true },
+		]);
+		assert.equal(fx.units[0].stored.get('67'), false);
+		assert.deepEqual(res.result.units, [{ primitiveId: 'u1-2', pins: ['66'] }, { primitiveId: 'u1-3', pins: ['120'] }]);
+		assert.equal(res.result.primitiveId, undefined);
+		assert.deepEqual(res.result.notApplied, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('no-connect: unrelated parts sharing a designator are refused with nothing written', async () => {
+	const fx = installMultiUnitNoConnectStub(['gge1', 'gge2']);
+	try {
+		await assert.rejects(schematicPinSetNoConnect({ designator: 'U1', pins: ['66'] }), /found 2.*different uniqueIds/);
+		assert.deepEqual(fx.doneCalls, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('no-connect: primitiveId picks one instance even when the designator is shared', async () => {
+	const fx = installMultiUnitNoConnectStub(['', '']);
+	try {
+		const res: any = await schematicPinSetNoConnect({ primitiveId: 'u1-3', pins: ['120'] });
+		assert.deepEqual(fx.doneCalls, [{ unit: 'u1-3', pin: '120', value: true }]);
+		assert.equal(res.result.primitiveId, 'u1-3');
+		assert.equal(res.result.designator, 'U1');
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'u1-3', pins: ['66'] }), /no pin\(s\): 66/);
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'u1-3', designator: 'U9', pins: ['120'] }), /not "U9"/);
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'nope', pins: ['120'] }), /No current-page component/);
+	}
+	finally { delete (globalThis as any).eda; }
 });
 
 // ─── pcb.page.clear scope parsing (pure, no eda runtime) ─────────────────
@@ -3657,6 +3801,35 @@ test('disconnect: collects EVERY stub on the pin (no first-wire break) and verif
 		const wireDeletes = fx.deleteCalls.filter(c => c.kind === 'wires');
 		assert.equal(wireDeletes.length, 1);
 		assert.deepEqual([...wireDeletes[0].ids].sort(), ['w1', 'w2']);
+	}
+	finally {
+		delete (globalThis as any).eda;
+	}
+});
+
+test('disconnect: a designator shared by two units resolves the pin through its owning unit', async () => {
+	const fx = installDisconnectStub();
+	const api = (globalThis as any).eda.sch_PrimitiveComponent;
+	const base = api.getAll;
+	const twin = (uniqueId: string): any => ({
+		getState_PrimitiveId: () => 'r5b', getState_ComponentType: () => 'part', getState_Designator: () => 'R5',
+		getState_UniqueId: () => uniqueId, getState_X: () => 500, getState_Y: () => 500,
+	});
+	const basePins = api.getAllPinsByPrimitiveId;
+	api.getAllPinsByPrimitiveId = async (id: string) => (id === 'r5b'
+		? [{ getState_PinNumber: () => '9', getState_X: () => 500, getState_Y: () => 500 }]
+		: basePins(id));
+	try {
+		// The original part reports no uniqueId → not provably one part → refused.
+		api.getAll = async () => [...await base(), twin('gge1')];
+		await assert.rejects(schematicPinDisconnect({ designator: 'R5', pin: '1' }), /found 2.*empty uniqueId/);
+		assert.deepEqual(fx.deleteCalls, []);
+		// Same non-empty uniqueId on both → pin 1 belongs to exactly one unit.
+		api.getAll = async () => [...(await base()).map((c: any) => (c.getState_PrimitiveId() === 'r5'
+			? { ...c, getState_UniqueId: () => 'gge1' } : c)), twin('gge1')];
+		const res: any = await schematicPinDisconnect({ designator: 'R5', pin: '1' });
+		assert.equal(res.result.disconnected, true);
+		assert.deepEqual([...res.result.deletedWires].sort(), ['w1', 'w2']);
 	}
 	finally {
 		delete (globalThis as any).eda;
@@ -5684,4 +5857,64 @@ test('pcbRouteRipUp: an empty or malformed net filter is refused, never widened 
 	}
 	assert.equal(read, 0);
 	delete (globalThis as any).eda;
+});
+
+import { readFileSync as readOutlineFixture } from 'node:fs';
+import { join as joinOutlineFixture } from 'node:path';
+import { chainOutlinePaths } from './actions';
+
+const liveOutlines = JSON.parse(readOutlineFixture(joinOutlineFixture(__dirname, 'testdata', 'outline-sources.json'), 'utf8'));
+const ringBounds = (pts: Array<[number, number]>) => ({
+	minX: Math.min(...pts.map(p => p[0])), maxX: Math.max(...pts.map(p => p[0])),
+	minY: Math.min(...pts.map(p => p[1])), maxY: Math.max(...pts.map(p => p[1])),
+});
+
+test('an R source (live 5341704A) is its rounded rectangle, matching the rendered bbox less half the line width', () => {
+	const res = polygonSourceToPoints(liveOutlines.r5341704A);
+	assert.equal(res.format, 'rounded-rect');
+	const b = ringBounds(res.points!);
+	// Rendered bbox on the board: -5..3351.4567 x -5..2170.3543 with a 10 mil outline.
+	assert.ok(Math.abs(b.minX - 0) < 1e-6 && Math.abs(b.maxX - 3346.4567) < 1e-6 && Math.abs(b.minY - 0) < 1e-6 && Math.abs(b.maxY - 2165.3543) < 1e-6, JSON.stringify(b));
+	// The corner is rounded: the bbox corner itself is not on the ring.
+	assert.ok(!res.points!.some(([x, y]) => Math.hypot(x, y) < 1));
+	assert.equal(polygonSourceToPoints(['R', 0, 10, 20, 10, 0, 0]).format, 'rect');
+	assert.equal(polygonSourceToPoints(['R', 0, 10, 20, 10, 45, 2]).format, 'unsupported-command:R-rotated');
+	assert.equal(polygonSourceToPoints(['R', 0, 10, -20, 10]).format, 'malformed-R');
+});
+
+test('CARC reads like ARC (live C3 corner arcs) and separately drawn lines and arcs chain into one ring', () => {
+	const corner = liveOutlines.c3Panel.find((s: unknown[]) => s[0] === 2007.8739);
+	assert.deepEqual(corner.slice(2, 3), ['CARC']);
+	// A 100 x 80 board drawn as four lines with one CARC corner, in shuffled order and directions.
+	const pieces = [
+		[0, 0, 'L', 100, 0],
+		[100, 70, 'L', 100, 0],
+		[100, 70, 'CARC', 90, 90, 80],
+		[0, 80, 'L', 90, 80],
+		[0, 80, 'L', 0, 0],
+	];
+	const chained = chainOutlinePaths(pieces)!;
+	assert.equal(chained.length, 1);
+	const b = ringBounds(chained[0]);
+	assert.deepEqual([b.minX, b.maxX, b.minY, Math.round(b.maxY)], [0, 100, 0, 80]);
+	const sel = selectBoardOutlineSources(pieces);
+	assert.equal(sel.format, 'arc-polyline;chained-from:5');
+	assert.ok(sel.points!.length > 10, 'the arc corner is sampled');
+	// A dangling mark makes it unprovable again.
+	assert.equal(selectBoardOutlineSources([...pieces, [10, 10, 'L', 20, 10]]).points, null);
+});
+
+test('a panel outline with V-cut strips and marks (live C3) stays an admitted bbox', () => {
+	assert.equal(chainOutlinePaths(liveOutlines.c3Panel), null);
+	const sel = selectBoardOutlineSources(liveOutlines.c3Panel);
+	assert.equal(sel.points, null);
+	assert.match(String(sel.format), /^ambiguous:60-polylines/);
+});
+
+test('a board drawn as an outer ring of separate lines plus a separately drawn cutout keeps the outer ring', () => {
+	const outer = [[0, 0, 'L', 100, 0], [100, 0, 'L', 100, 50], [100, 50, 'L', 0, 50], [0, 50, 'L', 0, 0]];
+	const hole = [[40, 20, 'L', 60, 20], [60, 20, 'L', 60, 30], [60, 30, 'L', 40, 30], [40, 30, 'L', 40, 20]];
+	const sel = selectBoardOutlineSources([...hole, ...outer]);
+	assert.equal(sel.format, 'polyline;chained-from:8;outer-of:2');
+	assert.deepEqual(ringBounds(sel.points!), { minX: 0, maxX: 100, minY: 0, maxY: 50 });
 });
