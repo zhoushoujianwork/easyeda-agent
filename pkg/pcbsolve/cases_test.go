@@ -9,18 +9,11 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
-	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbsolve"
+	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbsolve/solvecase"
 )
 
-type caseExpectation struct {
-	Status                  string `json:"status"`
-	MinCandidates           int    `json:"minCandidates"`
-	MovedGroups             int    `json:"movedGroups"`
-	NewVias                 int    `json:"newVias"`
-	RequireIndependentCheck bool   `json:"requireIndependentCheck"`
-}
-
+// readCaseJSON strictly decodes one fixture file for scenario tests that need
+// more than the shared case contract.
 func readCaseJSON(t *testing.T, path string, dst any) {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -34,49 +27,29 @@ func readCaseJSON(t *testing.T, path string, dst any) {
 	}
 }
 
+// TestFileCases judges every frozen case with the same solvecase code that
+// `easyeda pcb layout eval` uses, including the independent witness verdict.
 func TestFileCases(t *testing.T) {
-	dirs, err := filepath.Glob("testdata/*")
+	entries, err := os.ReadDir("testdata")
 	if err != nil {
 		t.Fatal(err)
+	}
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, e.Name())
+		}
 	}
 	sort.Strings(dirs)
 	if len(dirs) < 3 {
 		t.Fatalf("expected at least three solver cases, got %d", len(dirs))
 	}
-	for _, dir := range dirs {
-		info, err := os.Stat(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !info.IsDir() {
-			continue
-		}
-		dir := dir
-		t.Run(filepath.Base(dir), func(t *testing.T) {
-			var board pcbmodel.Board
-			var request pcbsolve.Request
-			var expect caseExpectation
-			readCaseJSON(t, filepath.Join(dir, "board.json"), &board)
-			readCaseJSON(t, filepath.Join(dir, "request.json"), &request)
-			readCaseJSON(t, filepath.Join(dir, "expect.json"), &expect)
-			report, solveErr := pcbsolve.Solve(context.Background(), board, request)
-			if solveErr != nil {
-				t.Fatalf("solve: %v", solveErr)
-			}
-			if report.Status != expect.Status || len(report.Candidates) < expect.MinCandidates {
-				t.Fatalf("status/candidates: got %s/%d want %s/>=%d; reason=%s", report.Status, len(report.Candidates), expect.Status, expect.MinCandidates, report.Reason)
-			}
-			if len(report.Candidates) == 0 {
-				return
-			}
-			candidate := report.Candidates[0]
-			if candidate.Metrics.MovedGroups != expect.MovedGroups || candidate.Metrics.NewVias != expect.NewVias {
-				t.Fatalf("metrics: %+v", candidate.Metrics)
-			}
-			if expect.RequireIndependentCheck {
-				if err := pcbsolve.Check(context.Background(), board, request, candidate); err != nil {
-					t.Fatalf("independent check: %v", err)
-				}
+	for _, id := range dirs {
+		id := id
+		t.Run(id, func(t *testing.T) {
+			result := solvecase.Run(context.Background(), filepath.Join("testdata", id), id)
+			if result.Status != solvecase.Pass {
+				t.Fatalf("%s: %s", result.Status, result.Reason)
 			}
 		})
 	}

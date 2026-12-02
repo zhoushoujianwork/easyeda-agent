@@ -4,7 +4,8 @@
 // pcbrouting.CheckJoint: a witness must be able to challenge the production
 // solver without being certified by the same code path that produced the
 // candidate. The checker is intentionally narrow. It covers single-layer,
-// zero-via witnesses with straight/45-degree segments, measured pad endpoints,
+// zero-via witnesses whose segments run at 0/45/90 degrees and turn by at most
+// 45 degrees (the same limit as pcbrouting), measured pad endpoints,
 // route-to-route and route-to-existing-copper clearance against other nets on
 // the same layer (pads as circumscribed circles) and route-to-outline clearance.
 // Multi-layer or via-bearing witnesses, plane/zone connectivity, differential

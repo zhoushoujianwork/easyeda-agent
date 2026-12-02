@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting"
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbsolve/evalcheck"
+	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbsolve/solvecase"
 )
 
 const evalCaseSource = "../../pkg/pcbsolve/testdata"
@@ -36,7 +38,7 @@ func TestPCBLayoutEvalCases(t *testing.T) {
 	if report.Summary.Cases < 6 || report.Summary.Failed != 0 || report.Status != "pass" {
 		t.Fatalf("unexpected eval summary: %+v", report.Summary)
 	}
-	var fixed *pcbLayoutEvalCase
+	var fixed *solvecase.Result
 	for i := range report.Cases {
 		if report.Cases[i].ID == "fixed-route-order" {
 			fixed = &report.Cases[i]
@@ -108,5 +110,29 @@ func TestPCBLayoutEvalCLI(t *testing.T) {
 	}
 	if report.Status != "pass" || report.Summary.Cases != 1 || report.Cases[0].Witness == nil {
 		t.Fatalf("unexpected CLI report: %+v", report)
+	}
+}
+
+// A broken case is that case's failure; the other cases still run and the
+// report is still produced.
+func TestPCBLayoutEvalBrokenCaseDoesNotAbortRun(t *testing.T) {
+	src := filepath.Join(evalCaseSource, "fixed-route-order")
+	root := t.TempDir()
+	for _, name := range []string{"board.json", "request.json", "expect.json", "witness.json"} {
+		copyEvalCase(t, src, filepath.Join(root, "good"), name)
+	}
+	for _, name := range []string{"board.json", "expect.json"} {
+		copyEvalCase(t, src, filepath.Join(root, "no-request"), name)
+	}
+	report, err := runPCBLayoutEval(root, "")
+	if err != nil {
+		t.Fatalf("a broken case must not abort the run: %v", err)
+	}
+	if report.Status != solvecase.Fail || report.Summary.Cases != 2 || report.Summary.Passed != 1 || report.Summary.Failed != 1 {
+		t.Fatalf("unexpected summary: %+v", report.Summary)
+	}
+	broken := report.Cases[1]
+	if broken.ID != "no-request" || !strings.Contains(broken.Reason, "request.json is missing") {
+		t.Fatalf("missing input must be named, got %+v", broken)
 	}
 }
