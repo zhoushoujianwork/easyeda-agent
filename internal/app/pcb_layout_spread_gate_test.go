@@ -286,14 +286,38 @@ func TestLayoutSpread_MinimumGain(t *testing.T) {
 		{"1.6% only", false, base * 0.984, was, false},
 		{"just under the minimum", false, base * (1 - spreadMinGain/2), was, false},
 		{"the minimum", false, base * (1 - spreadMinGain), was, true},
-		{"one crossing fewer", false, base * 0.995, spreadCounts{p2: 4, crossings: 10}, true},
-		{"one problem fewer", false, base * 0.995, spreadCounts{p2: 3, crossings: 11}, true},
+		{"one crossing fewer of 11", false, base * 0.995, spreadCounts{p2: 4, crossings: 10}, true},
+		{"one P2 fewer of 4", false, base * 0.995, spreadCounts{p2: 3, crossings: 11}, true},
 		{"fewer crossings but no score gain", false, base, spreadCounts{p2: 4, crossings: 10}, false},
 		{"repair", true, base - 1, was, true},
 		{"repair without gain", true, base, was, false},
 	} {
 		s := &spreadSearch{repair: c.repair, base: was}
 		if got := s.gainEnough(base, c.score, c.got); got != c.want {
+			t.Errorf("%s: gainEnough=%v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// On a dense board a few fewer crossings or one fewer P2 is noise: C3 moved 138
+// parts for 5 of 2024 crossings and 1 of 34 P2, RK3568-2 33 parts for 2 of 8266.
+func TestLayoutSpread_RelativeCountGain(t *testing.T) {
+	const base = 1000000.0
+	for _, c := range []struct {
+		name     string
+		was, got spreadCounts
+		want     bool
+	}{
+		{"C3", spreadCounts{p1: 2, p2: 34, crossings: 2024}, spreadCounts{p1: 2, p2: 33, crossings: 2019}, false},
+		{"RK3568-2", spreadCounts{p2: 118, crossings: 8266}, spreadCounts{p2: 118, crossings: 8264}, false},
+		{"S3R8N8", spreadCounts{p2: 9, crossings: 239}, spreadCounts{p2: 9, crossings: 232}, false},
+		{"5341704A", spreadCounts{p2: 14, crossings: 154}, spreadCounts{p2: 8, crossings: 150}, true},
+		{"MIPI", spreadCounts{p1: 3, p2: 6, crossings: 126}, spreadCounts{p1: 3, p2: 0, crossings: 89}, true},
+		{"an unplaced part placed", spreadCounts{unplaced: 1, crossings: 2024}, spreadCounts{crossings: 2024}, true},
+		{"a P1 gone", spreadCounts{p1: 1, crossings: 2024}, spreadCounts{crossings: 2024}, true},
+	} {
+		s := &spreadSearch{base: c.was}
+		if got := s.gainEnough(base, base*0.995, c.got); got != c.want {
 			t.Errorf("%s: gainEnough=%v, want %v", c.name, got, c.want)
 		}
 	}
