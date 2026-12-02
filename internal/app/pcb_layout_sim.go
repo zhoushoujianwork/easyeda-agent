@@ -618,6 +618,7 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 	spreadVia := map[int]bool{}
 	rfc := newRfCtx(ap, pre)
 	var spreadSum *lsSpreadSummary
+	var spreadBase *lsResult // the current board, re-simulated without --spread
 	if so.Spread {
 		var poly [][2]float64
 		if o := snap.Outline; o != nil && opt.board != nil {
@@ -629,6 +630,7 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 		if err != nil {
 			return nil, err
 		}
+		spreadBase = base
 		// A candidate is the user's poses with the spreadable mains replaced.
 		eval := func(m map[int]spreadPose) (*lsResult, error) {
 			file := lsPoseFile{BoardSemanticSHA256: snap.SemanticSHA256}
@@ -868,7 +870,42 @@ func simulatePcbLayoutOpts(snap *boardSnapshot, pf *lsPoseFile, havePoses bool, 
 		return x.Message < y.Message
 	})
 	res.Issues = append([]lsIssue{}, issues...)
+	if kept := spreadFinalGate(res, spreadBase, rfc); kept != nil {
+		return kept, nil
+	}
 	return res, nil
+}
+
+// spreadFinalGate holds the board a spread actually produced to the rules the
+// search applied to its own evaluations. The search scores candidates on its own
+// re-simulation; the final pipeline (rigid groups, satellites re-planned around
+// the posed chips) can come out different, worse or no longer worth the parts it
+// moves (C3: P2 32 -> 35 for 7 of 2024 crossings). Then the current board is
+// returned unchanged as no-better, with the spread's result reported as best when
+// it was shorter. nil when the spread stands (or there was none).
+func spreadFinalGate(res, base *lsResult, rf rfCtx) *lsResult {
+	if res == nil || base == nil || res.Spread == nil || !res.Spread.Improved {
+		return nil
+	}
+	baseScore, _ := spreadScore(base, rf)
+	score, got := spreadScore(res, rf)
+	was, now := spreadCountsOf(base), spreadCountsOf(res)
+	// No repair exemption here: overlapping chips the spread actually separated
+	// count as P1 gone (spreadCountsOf folds overlaps into P1); a board that keeps
+	// its overlaps (RK3568-2: 33 parts for 2 of 8266 crossings) needs a real gain.
+	if !now.worseThan(was) && spreadMeaningful(baseScore, score, was, now, false) {
+		return nil
+	}
+	sum := *res.Spread
+	sum.Improved, sum.Outcome, sum.After, sum.Best = false, spreadOutcomeNoBetter, sum.Before, nil
+	if got.RatsnestMil < sum.Before.RatsnestMil && !now.worseThan(was) {
+		sum.Best = &got
+	}
+	kept := *base
+	kept.Spread = &sum
+	kept.Issues = append(append([]lsIssue{}, base.Issues...), lsIssue{Severity: "P3", Message: spreadNoBetterMessage,
+		Fix: "the spread's own result was worse or not clearly better than the board as it is; move chips by hand if needed"})
+	return &kept
 }
 
 // ── routing facts ────────────────────────────────────────────────────────────
