@@ -585,6 +585,9 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 		return fmt.Errorf("规划 verdict=%s,拒绝落地(先解决 blocked)", out.Verdict)
 	}
 	progress.stage("gate-set")
+	if err := zaUnzonedRefusal(zaUnzonedParts(out.Zones, scene.comps)); err != nil {
+		return err
+	}
 	execs, sweepSet, err := zaaBuildExec(out, scene, opts)
 	if err != nil {
 		return err
