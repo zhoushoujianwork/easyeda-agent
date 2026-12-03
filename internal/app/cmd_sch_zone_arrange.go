@@ -36,7 +36,11 @@ import (
 // zoneArrangeZoneOut 是一个区的规划输出。
 type zoneArrangeZoneOut struct {
 	Name string `json:"name"`
-	Mode string `json:"mode"`
+	// Origin = "auto":--auto-group 分出来的组,尚未登记;已登记的区不带此字段。
+	// Core 是自动组的核心器件位号(散件组为空)。
+	Origin string `json:"origin,omitempty"`
+	Core   string `json:"core,omitempty"`
+	Mode   string `json:"mode"`
 	// RawW/H 是现状口径框(L1 全图元并集 + pad + 带),对照收敛效果。
 	RawW   float64         `json:"rawW"`
 	RawH   float64         `json:"rawH"`
@@ -308,12 +312,15 @@ type zaScene struct {
 }
 
 // computeZoneArrange 取真机数据 → 两段规划。纯读,零改动。
-func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOpts, pinReq *zoneArrangePins) (*zoneArrangeOut, *zaScene, error) {
+func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOpts, pinReq *zoneArrangePins, auto zaAutoReq) (*zoneArrangeOut, *zaScene, error) {
 	zones, project, err := loadSchZoneModules(cfg, window, docUUID)
-	if err != nil {
+	if err != nil && !auto.On {
 		return nil, nil, err
 	}
-	if len(zones) == 0 {
+	if err != nil {
+		zones = nil // 自动分组不依赖认领表:读不到就当本页没有登记的区
+	}
+	if len(zones) == 0 && !auto.On {
 		return nil, nil, fmt.Errorf("%q 这一页既没有虚拟组也没有 zone 认领 —— 用 `sch block-apply` 落块,或手工 `sch group create` / `sch zones set`", project)
 	}
 	if err := ensureActiveDoc(cfg, window); err != nil {
@@ -338,7 +345,21 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	// 的实际渲染高度**算 —— 两套带账。按常量带收紧出来的框,画完再放 note 就装不下,
 	// 说明探出框外(9ee3e13 自己挂的那笔账)。尺寸只由内容+字号推导,与落点无关。
 	noteSizes := zoneNoteSizes(zones, fetchZoneNoteTexts(cfg, window, docUUID, zones))
+	// 页面版本只看页面读数与**已登记**的认领;自动分组是规划的产物,不进哈希。
 	hash := zoneArrangeSceneHash(zones, comps, wires, noteSizes)
+	var autoMeta map[string]zaGroupMeta
+	if auto.On {
+		if auto.Groups != nil && auto.Groups.PageSemanticSha256 != hash {
+			return nil, nil, fmt.Errorf("页面在修改分组之后被改动过(pageSemanticSha256 %s ≠ 当前 %s)—— 重新规划后再改分组",
+				shortHash(auto.Groups.PageSemanticSha256), shortHash(hash))
+		}
+		if zones, autoMeta, err = zaAutoGroup(zones, comps, wires, auto.Groups); err != nil {
+			return nil, nil, err
+		}
+		if len(zones) == 0 {
+			return nil, nil, fmt.Errorf("%q 这一页没有器件可分组", project)
+		}
+	}
 	pins, err := checkZoneArrangePins(pinReq, hash, zones)
 	if err != nil {
 		return nil, nil, err
@@ -346,6 +367,14 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	out, perr := planZoneArrangeScenePinned(zones, comps, wires, noteSizes, opts, pins)
 	if perr != nil {
 		return nil, nil, perr
+	}
+	if auto.On {
+		out.PageSemanticSha256 = hash
+		for i := range out.Zones {
+			if m, ok := autoMeta[out.Zones[i].Name]; ok {
+				out.Zones[i].Origin, out.Zones[i].Core = zaOriginAuto, m.Core
+			}
+		}
 	}
 	out.WireRead = wireRead
 	return out, &zaScene{comps: comps, wires: wires}, nil
@@ -537,7 +566,8 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 // newSchZoneArrangeCmd 注册 `sch zone-arrange`。
 func newSchZoneArrangeCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
 	var asJSON, apply, progressJSON bool
-	var pinsPath, planPath string
+	var pinsPath, planPath, groupsPath string
+	var autoGroup bool
 	var margin, gutter, titleBand float64
 	c := &cobra.Command{
 		Use:   "zone-arrange",
@@ -565,6 +595,12 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			if planPath != "" && !apply {
 				return fmt.Errorf("--plan 只用于 --apply(按预览过的方案落地)")
 			}
+			if groupsPath != "" && !autoGroup {
+				return fmt.Errorf("--groups 只与 --auto-group 同用")
+			}
+			if autoGroup && apply {
+				return fmt.Errorf("自动分组的方案还不能直接落地(分组尚未登记为功能区)—— 未改动画布")
+			}
 			if planPath != "" && pinsPath != "" {
 				return fmt.Errorf("--plan 自带固定区,不能再给 --pins")
 			}
@@ -580,13 +616,24 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 					return err
 				}
 			}
+			auto := zaAutoReq{On: autoGroup}
+			if groupsPath != "" {
+				if auto.Groups, err = readZoneArrangeGroups(groupsPath); err != nil {
+					return err
+				}
+			}
 			if planPath != "" {
 				if previewed, err = readZoneArrangePlan(planPath); err != nil {
 					return err
 				}
+				for _, z := range previewed.Zones {
+					if z.Origin == zaOriginAuto {
+						return fmt.Errorf("--plan 含自动分组 %q,它还没有登记为功能区,不能落地 —— 未改动画布", z.Name)
+					}
+				}
 				pinReq = pinsOfPlan(previewed)
 			}
-			out, scene, err := computeZoneArrange(pinnedCfg, win, docUUID, opts, pinReq)
+			out, scene, err := computeZoneArrange(pinnedCfg, win, docUUID, opts, pinReq, auto)
 			if err != nil {
 				// phase A 失败也要给得出诊断:`--json` 承诺机器可读,失败路径
 				// 尤其需要(成功时人还能看输出,失败时人只有这一份)。
@@ -634,6 +681,8 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 	}
 	c.Flags().BoolVar(&asJSON, "json", false, "emit the full two-phase plan + validation as JSON")
 	c.Flags().StringVar(&pinsPath, "pins", "", "固定区位置文件 {pageSemanticSha256, zones:{区名:{x,y}}}(区框左下角);页面版本不符即拒绝")
+	c.Flags().BoolVar(&autoGroup, "auto-group", false, "给还没入区的器件按核心器件自动分组(只读;结果标 origin=auto,不登记)")
+	c.Flags().StringVar(&groupsPath, "groups", "", "与 --auto-group 同用:人工归属文件 {pageSemanticSha256, groups:{外围位号:核心位号|null}, cores:[位号]};页面版本不符即拒绝")
 	c.Flags().StringVar(&planPath, "plan", "", "与 --apply 同用:按先前 --json 输出的方案落地;页面版本或重算方案不一致即拒绝,不改画布")
 	c.Flags().BoolVar(&progressJSON, "progress-json", false, "--apply 时每个阶段/每件落位向 stderr 写一行 JSON 进度事件")
 	c.Flags().BoolVar(&apply, "apply", false, "落地执行:断言①(删除集=重建集) → 页级深度清扫 → 逐件落位重连 → 断言②(曾连接 pin 仍连接) → layout-lint+bridge-check → save;任一红逐步回滚")
