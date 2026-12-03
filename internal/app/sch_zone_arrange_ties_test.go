@@ -37,7 +37,7 @@ func TestZoneShortTieKeepsBothSides(t *testing.T) {
 		{X: 690, Y: 715, Net: "U2_2", Kind: "net_port_bi", Dir: "right", Swept: true},
 		{X: 670, Y: 715, Net: "U2_3", Kind: "net_port_bi", Dir: "left", Swept: true},
 	}
-	if ties[0].Pins != want {
+	if !reflect.DeepEqual(ties[0].Pins, want) {
 		t.Fatalf("短接符两端:%+v", ties[0].Pins)
 	}
 	if got := zaTieAliases(ties); !reflect.DeepEqual(got, map[string]string{"U2_3": "U2_2"}) {
@@ -76,6 +76,102 @@ func TestZoneShortTieOnPortStubsIsLeftAlone(t *testing.T) {
 	if err != nil || len(ties) != 1 || ties[0].Pins[0].Swept || ties[0].Pins[1].Swept ||
 		ties[0].Pins[0].Net != "TA" || ties[0].Pins[1].Net != "TB" {
 		t.Fatalf("端口短桩上的短接符:%v %+v", err, ties)
+	}
+}
+
+// 短接符随与它相连的区一起摆:规划里是区的一个成员,两端各有端子;登记分组时不写进去。
+func TestZoneShortSymbolIsPlacedWithItsZone(t *testing.T) {
+	// 一颗 4 脚芯片,左侧两只脚经短接符相连(两段导线都没有名字);右侧两只脚接电源和地。
+	box := func(x0, y0, x1, y1 float64) *layoutBBox { return &layoutBBox{MinX: x0, MinY: y0, MaxX: x1, MaxY: y1} }
+	comps := []layoutComp{
+		{ID: "sheet", ComponentType: "sheet", AnchorAvailable: true, BBox: box(0, 0, 1170, 825)},
+		{ID: "u", Designator: "U2", ComponentType: "part", X: 600, Y: 580, AnchorAvailable: true, BBox: box(574.5, 564.5, 625.5, 595.5),
+			Pins: []layoutPin{{Number: "2", X: 565, Y: 585}, {Number: "3", X: 565, Y: 575}, {Number: "1", X: 635, Y: 585}, {Number: "4", X: 635, Y: 575}}},
+		{ID: "short1", ComponentType: schShortSymbolType, X: 525, Y: 585, AnchorAvailable: true, BBox: box(519.5, 581.5, 530.5, 588.5),
+			Pins: []layoutPin{{Number: "2", X: 535, Y: 585}, {Number: "1", X: 515, Y: 585}}},
+		{ID: "f1", ComponentType: "netflag", Net: "+3V3", X: 655, Y: 585, AnchorAvailable: true, BBox: box(655, 580, 665, 590)},
+		{ID: "f2", ComponentType: "netflag", Net: "GND", X: 655, Y: 575, AnchorAvailable: true, BBox: box(655, 570, 665, 580)},
+	}
+	seg := func(id string, pts ...float64) schGroupWire {
+		w := schGroupWire{ID: id, Points: pts}
+		for i := 0; i+3 < len(pts); i += 4 {
+			w.ObservedSegments = append(w.ObservedSegments, [4]float64{pts[i], pts[i+1], pts[i+2], pts[i+3]})
+		}
+		return w
+	}
+	wires := []schGroupWire{
+		seg("ta", 565, 585, 535, 585),
+		seg("tb", 565, 575, 505, 575, 505, 575, 505, 585, 505, 585, 515, 585),
+		seg("p1", 635, 585, 655, 585), seg("p4", 635, 575, 655, 575),
+	}
+	grouped := map[string]*schZoneClaim{"core": {Parts: []string{"U2"}}}
+	before := len(grouped["core"].Parts)
+	placedZones, placed := zaPlaceShorts(grouped, comps, wires)
+	if !reflect.DeepEqual(placed, map[string]string{"short1": "SHORT1"}) {
+		t.Fatalf("应随区摆放:%v", placed)
+	}
+	if len(grouped["core"].Parts) != before || len(placedZones["core"].Parts) != before+1 {
+		t.Fatalf("成员只加在副本上:%d → %d / %d", before, len(grouped["core"].Parts), len(placedZones["core"].Parts))
+	}
+	pc := zaShortsAsParts(comps, placed)
+	vc, vw, dec := zaDecoupleWires(pc, wires)
+	names := map[string][]string{}
+	for _, d := range dec {
+		names[d.Net] = d.Pins
+	}
+	if !reflect.DeepEqual(names["U2_2"], []string{"SHORT1:2", "U2:2"}) || !reflect.DeepEqual(names["U2_3"], []string{"SHORT1:1", "U2:3"}) {
+		t.Fatalf("短接符两端随各自的导线解耦,名字取自 U2:%v", names)
+	}
+	ties, err := zaShortTies(comps, wires, dec)
+	if err != nil || len(ties) != 1 || ties[0].Pins[0].Net != "U2_2" || ties[0].Pins[1].Net != "U2_3" {
+		t.Fatalf("短接符两端:%v %+v", err, ties)
+	}
+	opts := defaultPartitionOpts()
+	out, err := planZoneArrangeScene(placedZones, vc, vw, nil, opts)
+	if err != nil || out.Verdict != "pass" {
+		t.Fatalf("规划:%v %v", err, out)
+	}
+	execs, _, err := zaaBuildExec(out, &zaScene{comps: vc, wires: vw}, opts)
+	if err != nil {
+		t.Fatalf("落地硬门:%v", err)
+	}
+	var short *zaaMemberExec
+	for i := range execs {
+		if execs[i].Desig == "SHORT1" {
+			short = &execs[i]
+		}
+	}
+	if short == nil || short.PrimID != "short1" || short.Rotate || len(short.Terms) != 2 {
+		t.Fatalf("短接符的执行指令:%+v", short)
+	}
+	got := map[string]string{}
+	for _, term := range short.Terms {
+		got[term.Pin] = term.Net + "/" + term.Dir + "/" + term.Jog
+	}
+	if !reflect.DeepEqual(got, map[string]string{"2": "U2_2/right/", "1": "U2_3/left/"}) {
+		t.Fatalf("短接符两端的端子:%v", got)
+	}
+	// 内核的网表快照里没有替身引脚:改名表不带它。
+	for ref := range zaTiePinNets(&zoneArrangeOut{Decoupled: dec}, ties) {
+		if strings.HasPrefix(ref, zaShortPrefix) {
+			t.Fatalf("改名表里有替身引脚 %s", ref)
+		}
+	}
+	// 登记自动分组时不把替身位号写进去。
+	st := &pcbStageState{}
+	for i := range out.Zones {
+		out.Zones[i].Origin = zaOriginAuto
+	}
+	zaRegisterAutoGroups(st, "doc", out)
+	for _, g := range st.GroupsForPage("doc") {
+		for _, m := range g.Members {
+			if zaIsShortPart(m) {
+				t.Fatalf("替身位号被登记了:%v", g.Members)
+			}
+		}
+	}
+	if !zaIsShortPart("SHORT12") || zaIsShortPart("SHORT") || zaIsShortPart("SHORTY1") || zaIsShortPart("U2") {
+		t.Fatal("替身位号判定不符")
 	}
 }
 

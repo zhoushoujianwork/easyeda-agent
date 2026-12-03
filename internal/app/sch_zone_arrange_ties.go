@@ -34,6 +34,140 @@ type zaTiePin struct {
 	// Swept: this side's wire tree touches a part pin, so the apply deletes it
 	// and the pin must be reconnected afterwards.
 	Swept bool
+	// Stub lists this side's own wires and markers when it is not swept (a stub
+	// that touches no part pin): moving the symbol leaves them behind, so the
+	// apply deletes them before it lays the planned ones.
+	Stub []string
+}
+
+// zaShortPrefix starts the stand-in designator of a short symbol the plan
+// places with a group ("SHORT1"). The symbol has no designator of its own.
+const zaShortPrefix = "SHORT"
+
+// zaIsShortPart reports whether a designator is a placed short symbol's.
+func zaIsShortPart(desig string) bool {
+	rest := strings.TrimPrefix(strings.ToUpper(desig), zaShortPrefix)
+	if rest == strings.ToUpper(desig) || rest == "" {
+		return false
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// zaShortsAsParts returns comps with each listed short symbol (primitive id →
+// stand-in designator) presented as a part, so the planner, the terminal
+// mapping and the read-back checks treat it as a small two-pin member.
+func zaShortsAsParts(comps []layoutComp, placed map[string]string) []layoutComp {
+	if len(placed) == 0 {
+		return comps
+	}
+	out := append([]layoutComp(nil), comps...)
+	for i, c := range out {
+		if d, ok := placed[c.ID]; ok && c.ComponentType == schShortSymbolType {
+			out[i].ComponentType, out[i].Designator = "part", d
+		}
+	}
+	return out
+}
+
+// zaPlaceShorts decides which short symbols the plan places with a group: one
+// with both pins connected joins the zone whose parts share the most
+// connections with it (same wire tree or same net name on either pin; ties by
+// zone name). It returns the zones with those members added — copies; the
+// registered claims are not touched — and the stand-in designator of each
+// placed symbol. A symbol that shares nothing with any zone stays as it is and
+// is reconnected in place.
+func zaPlaceShorts(zones map[string]*schZoneClaim, comps []layoutComp, wires []schGroupWire) (map[string]*schZoneClaim, map[string]string) {
+	roots := tidyWireRoots(wires)
+	var markers []layoutComp
+	for _, c := range comps {
+		if isSchMarker(c.ComponentType) && c.ComponentType != schShortSymbolType {
+			markers = append(markers, c)
+		}
+	}
+	zoneOf, used := map[string]string{}, map[string]bool{}
+	for name, zc := range zones {
+		if zc == nil {
+			continue
+		}
+		for _, d := range zc.Parts {
+			zoneOf[strings.ToUpper(d)] = name
+		}
+	}
+	keyCount := map[string]map[string]int{} // net key → zone → pins
+	for _, c := range comps {
+		if c.ComponentType != "part" && c.ComponentType != "" && c.ComponentType != schLayoutPartType {
+			continue
+		}
+		used[strings.ToUpper(label(c))] = true
+		z, ok := zoneOf[strings.ToUpper(label(c))]
+		if !ok {
+			continue
+		}
+		for _, p := range c.Pins {
+			if key, _, on := zaPinNetKey(p, wires, roots, markers); on {
+				if keyCount[key] == nil {
+					keyCount[key] = map[string]int{}
+				}
+				keyCount[key][z]++
+			}
+		}
+	}
+	var shorts []layoutComp
+	for _, c := range comps {
+		if c.ComponentType == schShortSymbolType && len(c.Pins) == 2 {
+			shorts = append(shorts, c)
+		}
+	}
+	sort.Slice(shorts, func(i, j int) bool { return shorts[i].ID < shorts[j].ID })
+	out := zones
+	placed := map[string]string{}
+	n := 0
+	for _, c := range shorts {
+		score := map[string]int{}
+		connected := 0
+		for _, p := range c.Pins {
+			key, _, on := zaPinNetKey(p, wires, roots, markers)
+			if !on {
+				continue
+			}
+			connected++
+			for z, k := range keyCount[key] {
+				score[z] += k
+			}
+		}
+		if connected != 2 || len(score) == 0 {
+			continue
+		}
+		best := ""
+		for z, k := range score {
+			if best == "" || k > score[best] || (k == score[best] && z < best) {
+				best = z
+			}
+		}
+		d := ""
+		for {
+			n++
+			if d = fmt.Sprintf("%s%d", zaShortPrefix, n); !used[d] {
+				break
+			}
+		}
+		if len(placed) == 0 {
+			out = map[string]*schZoneClaim{}
+			for name, zc := range zones {
+				out[name] = zc
+			}
+		}
+		cp := *out[best]
+		cp.Parts = append(append([]string(nil), cp.Parts...), d)
+		out[best] = &cp
+		placed[c.ID] = d
+	}
+	return out, placed
 }
 
 // zaTie is a short symbol with both pins connected.
@@ -45,8 +179,13 @@ type zaTie struct {
 // zaTieOut is a tie as the plan reports it.
 type zaTieOut struct {
 	Nets [2]string `json:"nets"`
-	// Kept: the symbol stays where it is; the plan moves parts, not it.
+	// At is where the symbol stands now.
 	At [2]float64 `json:"at"`
+	// Part is its stand-in designator in zones[].groups when the plan places it
+	// with a group; empty = it stays where it is and is reconnected in place.
+	Part string `json:"part,omitempty"`
+	// Why says why a symbol that could have been placed stays where it is.
+	Why string `json:"why,omitempty"`
 }
 
 // zaShortTies finds the page's short symbols and what each side is called.
@@ -116,6 +255,25 @@ func zaShortTies(comps []layoutComp, wires []schGroupWire, decoupled []zaDecoupl
 				}
 			}
 			tp.Swept = len(partPins) > 0
+			if !tp.Swept {
+				for wi, w := range wires {
+					if touched[roots[wi]] {
+						tp.Stub = append(tp.Stub, w.ID)
+					}
+				}
+				for _, m := range markers {
+					if !m.AnchorAvailable {
+						continue
+					}
+					for r := range onRoots(m.X, m.Y) {
+						if touched[r] {
+							tp.Stub = append(tp.Stub, m.ID)
+							break
+						}
+					}
+				}
+				sort.Strings(tp.Stub)
+			}
 			if m, hasM, _ := tidyPinAttachment(p.X, p.Y, wires, roots, markers); hasM && m.Net != "" {
 				tp.Net, tp.Kind = m.Net, tidyRestoreKind(m.ComponentType, m.Net)
 			} else {

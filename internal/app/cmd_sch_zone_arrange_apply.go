@@ -593,7 +593,7 @@ func zaaVerticalOrderOK(pins []layoutPin, terms []zaaTermExec) bool {
 // zaaVerifyConnectivity 是断言②:重读场景,sweep 前有连接的 pin 现在必须仍
 // 有连接且网名一致。layout-lint/bridge-check 对孤立断线结构性失明,这条才是
 // J_USB 事故真正缺的判据。
-func zaaVerifyConnectivity(cfg *appConfig, win, docUUID string, snaps []zaaPinSnap) error {
+func zaaVerifyConnectivity(cfg *appConfig, win, docUUID string, snaps []zaaPinSnap, placed map[string]string) error {
 	res, err := requestAutolayoutAction(cfg, "schematic.components.list", win,
 		map[string]any{"includeBBox": true, "includePins": true, "includePinNets": false}, docUUID, "verify connectivity")
 	if err != nil {
@@ -603,6 +603,7 @@ func zaaVerifyConnectivity(cfg *appConfig, win, docUUID string, snaps []zaaPinSn
 	if perr != nil {
 		return fmt.Errorf("断言②解析场景失败:%w", perr)
 	}
+	comps = zaShortsAsParts(comps, placed)
 	wires, werr := fetchSchWirePolylinesStable(cfg, win, docUUID)
 	if werr != nil {
 		return fmt.Errorf("断言②读导线失败(没有证明不算过):%w", werr)
@@ -681,8 +682,13 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 待手工恢复」)。此前散在这里的 sweep/exec/回滚逻辑全部由内核承接。
 	termByPin := map[string]zaaTermExec{}
 	items := make([]moveItem, 0, len(execs))
+	shortExec := map[string]zaaMemberExec{} // stand-in designator → its plan
 	for _, m := range execs {
 		m := m
+		if zaIsShortPart(m.Desig) {
+			shortExec[strings.ToUpper(m.Desig)] = m // moved after the kernel, by primitive id
+			continue
+		}
 		for _, t := range m.Terms {
 			termByPin[strings.ToUpper(m.Desig)+":"+t.Pin] = t
 		}
@@ -723,8 +729,81 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	}
 	if len(scene.ties) > 0 {
 		progress.stage("verify-connections")
-		n := 0
+		n, moved := 0, 0
+		ops := &daemonMoveOps{cfg: cfg, win: win, docUUID: docUUID, stderr: stderr}
 		for _, t := range scene.ties {
+			if m, ok := shortExec[strings.ToUpper(scene.placed[t.ID])]; ok {
+				// 随区摆放:先删它自己留在原位的短桩(没碰器件引脚、内核不会清的那些),
+				// 挪到规划位置,再按方案端子接回两端。
+				// 平台只允许改「元件」的位置(component.modify 对短接符报错),所以挪动 =
+				// 在规划位置新建一个、删掉旧的。旧的连同它自己留在原位的短桩一起删。
+				stale := []string{m.PrimID}
+				for _, p := range t.Pins {
+					stale = append(stale, p.Stub...)
+				}
+				tx, ty := snap5(m.OrigX+m.DX), snap5(m.OrigY+m.DY)
+				cres, cerr := requestAutolayoutAction(cfg, "schematic.netflag.create", win,
+					map[string]any{"kind": "short_circuit", "x": tx, "y": ty, "rotation": m.OrigRot}, docUUID, "zone-arrange 重建短接符")
+				if cerr != nil {
+					return fmt.Errorf("器件已落位,但没能在规划位置新建短接符(旧的还在原位,两端已断开),页面未保存;用检查点恢复:%w", cerr)
+				}
+				newID := ""
+				if comp, _ := cres.Result["component"].(map[string]any); comp != nil {
+					newID = asString(comp["primitiveId"])
+				}
+				if derr := ops.deleteBatch(stale); derr != nil {
+					return fmt.Errorf("器件已落位、新短接符已建,但旧的没有删掉,页面未保存;用检查点恢复:%w", derr)
+				}
+				res, rerr := requestAutolayoutAction(cfg, "schematic.components.list", win,
+					map[string]any{"includeBBox": true, "includePins": true, "includePinNets": false}, docUUID, "zone-arrange 短接符引脚")
+				if rerr != nil {
+					return fmt.Errorf("短接符已重建,但读不到它的引脚,页面未保存;用检查点恢复:%w", rerr)
+				}
+				all, perr := parseLayoutComps(res.Result)
+				if perr != nil {
+					return perr
+				}
+				var made *layoutComp
+				for i, c := range all {
+					if c.ComponentType != schShortSymbolType {
+						continue
+					}
+					if c.ID == newID || (newID == "" && math.Abs(c.X-tx) <= 0.5 && math.Abs(c.Y-ty) <= 0.5) {
+						made = &all[i]
+					}
+				}
+				if made == nil || len(made.Pins) != 2 {
+					return fmt.Errorf("短接符已重建,但回读找不到它,页面未保存;用检查点恢复")
+				}
+				// 端子按引脚**实际朝外的方向**对应,不按引脚号:重建后的姿态以回读为准。
+				for _, term := range m.Terms {
+					var pin *layoutPin
+					for i, p := range made.Pins {
+						side := "right"
+						if dx, dy := p.X-made.X, p.Y-made.Y; math.Abs(dx) >= math.Abs(dy) {
+							if dx < 0 {
+								side = "left"
+							}
+						} else if side = "up"; dy < 0 {
+							side = "down"
+						}
+						if side == term.Dir {
+							pin = &made.Pins[i]
+						}
+					}
+					if pin == nil {
+						return fmt.Errorf("短接符已重建,但没有朝 %s 的引脚可接 %s,页面未保存;用检查点恢复", term.Dir, term.Net)
+					}
+					if cerr := ops.connectPin(pin.X, pin.Y, moveConnTerm{Pin: pin.Number, Kind: term.Kind, Net: term.Net,
+						Direction: term.Dir, Rotation: term.LabelRot, Offset: term.Offset}); cerr != nil {
+						return fmt.Errorf("短接符已重建,但它的 %s 一端没有接回,页面未保存;用检查点恢复或手工接回:%w", term.Net, cerr)
+					}
+					n++
+				}
+				scene.placed[made.ID] = scene.placed[t.ID] // 后面的回读核对按新图元认它
+				moved++
+				continue
+			}
 			for _, p := range t.Pins {
 				if !p.Swept {
 					continue
@@ -748,9 +827,9 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 		if same, why := zaSamePartition(tiesBefore, after); !same {
 			return fmt.Errorf("短接符接回后引脚的连通分组与落地前不一致(%s),页面未保存 —— 用检查点恢复", why)
 		}
-		fmt.Fprintf(stdout, "短接符:%d 个保持连接(接回 %d 端),引脚连通分组与落地前一致\n", len(scene.ties), n)
+		fmt.Fprintf(stdout, "短接符:%d 个保持连接(%d 个随区摆放,接回 %d 端),引脚连通分组与落地前一致\n", len(scene.ties), moved, n)
 	}
-	executed := len(krep.Moved) + len(krep.Skipped)
+	executed := len(krep.Moved) + len(krep.Skipped) + len(shortExec)
 	fmt.Fprintf(stdout, "内核落位 %d/%d 件(对账绿);进入断言②区级对账…\n", executed, len(execs))
 
 	// 断言② + 对账修复:缺哪只 pin 就按计划端子补哪只(最多两轮),修不动才报。
@@ -758,7 +837,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	progress.stage("verify-connections")
 	var verr error
 	for round := 0; round < 3; round++ {
-		verr = zaaVerifyConnectivity(cfg, win, docUUID, allSnaps(execs))
+		verr = zaaVerifyConnectivity(cfg, win, docUUID, allSnaps(execs), scene.placed)
 		if verr == nil {
 			break
 		}
@@ -838,7 +917,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 偏差 > gutter 或区框重叠 → 如实报,并以非零退出让它可 gate。
 	progress.stage("recheck")
 	var recheck []string
-	if landed, rerr := zaaLandedRecheck(cfg, win, docUUID, out, execs, opts); rerr != nil {
+	if landed, rerr := zaaLandedRecheck(cfg, win, docUUID, out, execs, opts, scene.placed); rerr != nil {
 		recheck = []string{fmt.Sprintf("落地复判无法运行(%v)—— 没有证明不算过", rerr)}
 	} else {
 		recheck = zaaRecheckFindings(landed, opts.Gutter)
@@ -892,6 +971,9 @@ func zaTiePinNets(out *zoneArrangeOut, ties []zaTie) map[string]string {
 			continue
 		}
 		for _, p := range n.Pins {
+			if zaIsShortPart(strings.SplitN(p, ":", 2)[0]) {
+				continue // a stand-in: the netlist has no such pin
+			}
 			m[strings.ToUpper(p)] = n.Net
 		}
 	}
@@ -907,6 +989,9 @@ func zaGeneratedPinNets(out *zoneArrangeOut) map[string]string {
 			continue
 		}
 		for _, p := range n.Pins {
+			if zaIsShortPart(strings.SplitN(p, ":", 2)[0]) {
+				continue // a stand-in: the netlist has no such pin
+			}
 			m[strings.ToUpper(p)] = n.Net
 		}
 	}
@@ -1114,7 +1199,7 @@ func zaaRigidWhy(desig string, want, got layoutBBox) string {
 // execs 提供 retain 区的「原形平移后应有的包络」(RetainBox);为空时只做尺寸/
 // 重叠/出图纸三条。
 func zaaLandedRecheck(cfg *appConfig, win, docUUID string, out *zoneArrangeOut,
-	execs []zaaMemberExec, opts partitionOpts) ([]zaaLandedZone, error) {
+	execs []zaaMemberExec, opts partitionOpts, placed map[string]string) ([]zaaLandedZone, error) {
 	res, err := requestAutolayoutAction(cfg, "schematic.components.list", win,
 		map[string]any{"includeBBox": true, "includePins": true, "includePinNets": false}, docUUID, "zone-arrange 落地复判")
 	if err != nil {
@@ -1124,6 +1209,7 @@ func zaaLandedRecheck(cfg *appConfig, win, docUUID string, out *zoneArrangeOut,
 	if perr != nil {
 		return nil, perr
 	}
+	comps = zaShortsAsParts(comps, placed)
 	wires, werr := fetchSchWirePolylinesStable(cfg, win, docUUID)
 	if werr != nil {
 		return nil, fmt.Errorf("读导线:%w", werr)
