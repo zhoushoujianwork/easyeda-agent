@@ -117,7 +117,7 @@ func zaaGatePinCoverage(desig string, pre []zaaPinSnap, terms []zfPlacedTerm) er
 	var preNets, planNets []string
 	for _, p := range pre {
 		if p.Wired {
-			return fmt.Errorf("断言①红:%s pin%s 经普通导线直连(树上无标记)—— apply 的重建指令盖不住它,拒绝(先手工梳理或 `sch group-move`)", desig, p.Pin)
+			return fmt.Errorf("断言①红:%s pin%s 经普通导线直连(树上无标记)—— apply 的重建指令盖不住它,拒绝(有网络名的直连线加 --decouple-wires 改用网络端口;没有网络名的先命名)", desig, p.Pin)
 		}
 		if p.Kind == "" {
 			return fmt.Errorf("断言①红:%s pin%s 的连接类型无法经 connect_pin 重建(netlabel 类)—— 拒绝", desig, p.Pin)

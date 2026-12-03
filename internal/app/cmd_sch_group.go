@@ -428,6 +428,9 @@ type schGroupWire struct {
 	ID               string
 	Points           []float64    // legacy continuous vertices x0,y0,x1,y1,…
 	ObservedSegments [][4]float64 // official flat-segments: each record is independent
+	// Net is the wire's own net name as the host reports it ("" when the read
+	// has none). Not part of the page hash (zoneArrangeSceneHash clears it).
+	Net string `json:",omitempty"`
 }
 
 // schGroupFlag is one netflag/netport/netlabel anchor.
@@ -892,7 +895,7 @@ func parseSchWirePolylines(raw []any, idKey string) []schGroupWire {
 			pts = append(pts, f)
 		}
 		if valid {
-			wire := schGroupWire{ID: id, Points: pts}
+			wire := schGroupWire{ID: id, Points: pts, Net: strings.TrimSpace(asString(m["net"]))}
 			// The current official API encodes observed geometry as independent
 			// [x0,y0,x1,y1] records. Keep that provenance instead of later
 			// inventing a connector from one record's end to the next record's

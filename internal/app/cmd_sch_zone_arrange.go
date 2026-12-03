@@ -97,6 +97,9 @@ type zoneArrangeOut struct {
 	// 重建指令盖不住)。纯算术,与 --apply 走同一个 zaaBuildExec;预览宿主据此
 	// 提前禁用「应用」并说明原因,不必等人点了才知道。
 	ApplyRefusal string `json:"applyRefusal,omitempty"`
+	// Decoupled 是 --decouple-wires 下方案改用网络端口的直连网络(每只引脚一个
+	// 同名端口)。落地后这些导线不再存在,连接关系不变。
+	Decoupled []zaDecoupledNet `json:"decoupled,omitempty"`
 }
 
 // zaUnzonedParts 列出场景里不在任何规划组中的器件位号(排序,纯函数)。
@@ -317,7 +320,7 @@ type zaScene struct {
 }
 
 // computeZoneArrange 取真机数据 → 两段规划。纯读,零改动。
-func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOpts, pinReq *zoneArrangePins, auto zaAutoReq) (*zoneArrangeOut, *zaScene, error) {
+func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOpts, pinReq *zoneArrangePins, auto zaAutoReq, decouple bool) (*zoneArrangeOut, *zaScene, error) {
 	zones, project, err := loadSchZoneModules(cfg, window, docUUID)
 	if err != nil && !auto.On {
 		return nil, nil, err
@@ -365,6 +368,11 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 			return nil, nil, fmt.Errorf("%q 这一页没有器件可分组", project)
 		}
 	}
+	// 解耦在分组之后:直连是归属的最强依据,分组看真实导线;规划看解耦后的场景。
+	var decoupled []zaDecoupledNet
+	if decouple {
+		comps, wires, decoupled = zaDecoupleWires(comps, wires)
+	}
 	pins, err := checkZoneArrangePins(pinReq, hash, zones)
 	if err != nil {
 		return nil, nil, err
@@ -382,6 +390,7 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 		}
 	}
 	out.WireRead = wireRead
+	out.Decoupled = decoupled
 	scene := &zaScene{comps: comps, wires: wires}
 	if out.Verdict == "pass" {
 		if _, _, gerr := zaaBuildExec(out, scene, opts); gerr != nil {
@@ -440,6 +449,13 @@ func planZoneArrangeScenePinned(zones map[string]*schZoneClaim, comps []layoutCo
 		out.Pins = pins
 	}
 	var zaZones []zaZone
+	// replan 记下每个区换形重排所需的输入(见下方「整页适配」)。
+	type zaReplan struct {
+		groups []zfGroup
+		zopts  partitionOpts
+	}
+	var replan []zaReplan
+	dom := zfDomainFor(*sheet, keepout, opts)
 	for _, name := range names {
 		zc := zones[name]
 		if zc == nil {
@@ -478,7 +494,7 @@ func planZoneArrangeScenePinned(zones map[string]*schZoneClaim, comps []layoutCo
 		// 收敛给一个区选形状时也要看空地长什么样 —— 域盲的 argmin max(w,h) 会把
 		// 5 个小无源件排成只进得了左通道的柱子,跟主控区抢同一条道。zfDomainFor
 		// 是与 phase B(newZaSearch)同源的那一份域,选形与门共用它。
-		plan, ferr := planZoneFollowGated(name, groups, zopts, zfDomainFor(*sheet, keepout, opts))
+		plan, ferr := planZoneFollowGated(name, groups, zopts, dom)
 		if ferr != nil {
 			// 失败也要带出**这一区的端子明细**:phase A 一挂就只剩一行错误、
 			// `--json` 连 JSON 都不出(2026-08-26 实测:照着那一行反复试了 4 轮
@@ -503,12 +519,60 @@ func planZoneArrangeScenePinned(zones map[string]*schZoneClaim, comps []layoutCo
 			zz.Pin = &xy
 		}
 		zaZones = append(zaZones, zz)
+		replan = append(replan, zaReplan{groups: groups, zopts: zopts})
 	}
 	if len(zaZones) == 0 {
 		return nil, fmt.Errorf("no zone resolved any parts on this page — 认领的件不在本页(place / `doc switch`)")
 	}
 	out.Unzoned = zaUnzonedParts(out.Zones, comps)
 	out.Arrange = zonesArrange(zaZones, *sheet, keepout, opts)
+	// ── 整页适配:各区的首选形态合在一起排不下时,换更紧凑的形态重试 ──────────
+	// 选形逐区看空页;这里补上「几个区一起看」。从框最大的区开始,按面积从小到大
+	// 逐个试它的备选形态,第一个让整页排得下的即采纳;都不行就让它停在最紧凑的
+	// 那个,再换下一个区。全部试完仍排不下 → 恢复首选形态,如实报 blocked。
+	if !out.Arrange.OK && len(zaZones) > 1 {
+		order := make([]int, len(zaZones))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(a, b int) bool {
+			return zaZones[order[a]].W*zaZones[order[a]].H > zaZones[order[b]].W*zaZones[order[b]].H
+		})
+		tryZones := append([]zaZone(nil), zaZones...)
+		tryOut := append([]zoneArrangeZoneOut(nil), out.Zones...)
+		apply := func(i int, plan zfZonePlan) {
+			z := tryOut[i]
+			z.Mode, z.FrameW, z.FrameH, z.Groups, z.Content = plan.Mode, plan.FrameW, plan.FrameH, plan.Groups, plan.Content
+			z.Retained, z.RetainWhy = false, ""
+			z.ContentOrigin = zaContentOrigin(z, opts.TitleBand)
+			tryOut[i] = z
+			tryZones[i].W, tryZones[i].H = plan.FrameW, plan.FrameH
+		}
+	search:
+		for _, i := range order {
+			var smallest *zfZonePlan
+			for alt := 1; ; alt++ {
+				plan, ok, aerr := planZoneFollowAlt(tryZones[i].Name, replan[i].groups, replan[i].zopts, dom, alt)
+				if aerr != nil || !ok {
+					break
+				}
+				if alt == 1 {
+					p := plan
+					smallest = &p
+				}
+				keepZ, keepO := tryZones[i], tryOut[i]
+				apply(i, plan)
+				if res := zonesArrange(tryZones, *sheet, keepout, opts); res.OK {
+					out.Zones, out.Arrange = tryOut, res
+					break search
+				}
+				tryZones[i], tryOut[i] = keepZ, keepO
+			}
+			if smallest != nil && smallest.FrameW*smallest.FrameH < tryZones[i].W*tryZones[i].H {
+				apply(i, *smallest)
+			}
+		}
+	}
 	if out.Arrange.OK {
 		v := zaValidate(out.Arrange, *sheet, keepout, opts)
 		out.Validation = &v
@@ -529,6 +593,9 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 	}
 	if err := zaUnzonedRefusal(out.Unzoned); err != nil {
 		fmt.Fprintf(w, "⚠ %v\n", err)
+	}
+	for _, d := range out.Decoupled {
+		fmt.Fprintf(w, "直连线 %s 改用网络端口:%s\n", d.Net, strings.Join(d.Pins, " "))
 	}
 	fmt.Fprintf(w, "phase A 区内收敛(跟随规则 R1-R5;**域感知选形**:候选先比可排布档位、再比「几条通道装得下」,平局才回到原有紧凑序;「不得变差」门:收敛使本区排不下就保留原形)\n")
 	for _, z := range out.Zones {
@@ -574,11 +641,36 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 	fmt.Fprintf(w, "verdict: %s\n", out.Verdict)
 }
 
+// registerZoneArrangeAutoGroups 把刚落地的方案里的自动分组登记为本页的虚拟组。
+func registerZoneArrangeAutoGroups(cfg *appConfig, win, docUUID string, out *zoneArrangeOut, stdout io.Writer) error {
+	auto := false
+	for _, z := range out.Zones {
+		auto = auto || z.Origin == zaOriginAuto
+	}
+	if !auto {
+		return nil
+	}
+	project, err := resolveStageProject(cfg, win)
+	if err != nil {
+		return err
+	}
+	st, err := loadPcbStageState(project)
+	if err != nil {
+		return err
+	}
+	names := zaRegisterAutoGroups(st, docUUID, out)
+	if err := savePcbStageState(st); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "已登记 %d 个自动分组为功能区:%s\n", len(names), strings.Join(names, " "))
+	return nil
+}
+
 // newSchZoneArrangeCmd 注册 `sch zone-arrange`。
 func newSchZoneArrangeCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
 	var asJSON, apply, progressJSON bool
 	var pinsPath, planPath, groupsPath string
-	var autoGroup bool
+	var autoGroup, decouple bool
 	var margin, gutter, titleBand float64
 	c := &cobra.Command{
 		Use:   "zone-arrange",
@@ -609,9 +701,6 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			if groupsPath != "" && !autoGroup {
 				return fmt.Errorf("--groups 只与 --auto-group 同用")
 			}
-			if autoGroup && apply {
-				return fmt.Errorf("自动分组的方案还不能直接落地(分组尚未登记为功能区)—— 未改动画布")
-			}
 			if planPath != "" && pinsPath != "" {
 				return fmt.Errorf("--plan 自带固定区,不能再给 --pins")
 			}
@@ -638,13 +727,16 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 					return err
 				}
 				for _, z := range previewed.Zones {
-					if z.Origin == zaOriginAuto {
-						return fmt.Errorf("--plan 含自动分组 %q,它还没有登记为功能区,不能落地 —— 未改动画布", z.Name)
+					if z.Origin == zaOriginAuto && !autoGroup {
+						return fmt.Errorf("--plan 含自动分组 %q:落地时要同时带 --auto-group(以及规划时用的 --groups)—— 未改动画布", z.Name)
 					}
+				}
+				if len(previewed.Decoupled) > 0 && !decouple {
+					return fmt.Errorf("--plan 把直连线改成了网络端口:落地时要同时带 --decouple-wires —— 未改动画布")
 				}
 				pinReq = pinsOfPlan(previewed)
 			}
-			out, scene, err := computeZoneArrange(pinnedCfg, win, docUUID, opts, pinReq, auto)
+			out, scene, err := computeZoneArrange(pinnedCfg, win, docUUID, opts, pinReq, auto, decouple)
 			if err != nil {
 				// phase A 失败也要给得出诊断:`--json` 承诺机器可读,失败路径
 				// 尤其需要(成功时人还能看输出,失败时人只有这一份)。
@@ -687,12 +779,20 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			if progressJSON {
 				progress = newZoneArrangeProgress(stderr)
 			}
-			return runZoneArrangeApply(pinnedCfg, win, docUUID, out, scene, opts, stdout, stderr, progress)
+			aerr := runZoneArrangeApply(pinnedCfg, win, docUUID, out, scene, opts, stdout, stderr, progress)
+			// 断言③红 = 位姿与电气已落地并保存,只是框与规划不符:分组照样登记。
+			if aerr == nil || strings.HasPrefix(aerr.Error(), "断言③红") {
+				if rerr := registerZoneArrangeAutoGroups(pinnedCfg, win, docUUID, out, stdout); rerr != nil {
+					fmt.Fprintf(stderr, "⚠ 页面已落地并保存,但自动分组没有登记成功(%v)—— 用 `sch group create` 补登\n", rerr)
+				}
+			}
+			return aerr
 		},
 	}
 	c.Flags().BoolVar(&asJSON, "json", false, "emit the full two-phase plan + validation as JSON")
 	c.Flags().StringVar(&pinsPath, "pins", "", "固定区位置文件 {pageSemanticSha256, zones:{区名:{x,y}}}(区框左下角);页面版本不符即拒绝")
 	c.Flags().BoolVar(&autoGroup, "auto-group", false, "给还没入区的器件按核心器件自动分组(只读;结果标 origin=auto,不登记)")
+	c.Flags().BoolVar(&decouple, "decouple-wires", false, "把有网络名的直连导线按网络端口计入方案(每只引脚一个同名端口);落地后这些导线改为端口,连接关系不变")
 	c.Flags().StringVar(&groupsPath, "groups", "", "与 --auto-group 同用:人工归属文件 {pageSemanticSha256, groups:{外围位号:核心位号|null}, cores:[位号]};页面版本不符即拒绝")
 	c.Flags().StringVar(&planPath, "plan", "", "与 --apply 同用:按先前 --json 输出的方案落地;页面版本或重算方案不一致即拒绝,不改画布")
 	c.Flags().BoolVar(&progressJSON, "progress-json", false, "--apply 时每个阶段/每件落位向 stderr 写一行 JSON 进度事件")
