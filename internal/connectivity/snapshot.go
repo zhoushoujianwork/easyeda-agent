@@ -18,10 +18,15 @@ func FromRead(m map[string]any) (Document, error) {
 		return d, fmt.Errorf("missing components inventory")
 	}
 	var records []map[string]any
+	flagRoles := map[string]string{}
 	for _, v := range cs {
 		x, ok := v.(map[string]any)
 		if !ok {
 			return d, fmt.Errorf("invalid component")
+		}
+		if x["componentType"] == "netflag" {
+			recordFlagRole(flagRoles, x)
+			continue
 		}
 		if x["componentType"] != "part" {
 			continue
@@ -64,6 +69,9 @@ func FromRead(m map[string]any) (Document, error) {
 	}
 	for name, id := range nets {
 		scope, role := classifyNet(name)
+		if flagged := flagRoles[name]; flagged == "power" || flagged == "ground" {
+			scope, role = "global", flagged
+		}
 		d.Nets = append(d.Nets, Net{ID: id, Name: name, Scope: scope, Role: role})
 	}
 	sort.Slice(d.Components, func(i, j int) bool { return d.Components[i].ID < d.Components[j].ID })
@@ -219,6 +227,38 @@ func componentFromRecord(x map[string]any, nets map[string]string) (Component, [
 	}
 	sort.Slice(c.Pins, func(i, j int) bool { return c.Pins[i].Number < c.Pins[j].Number })
 	return c, conns, nil
+}
+
+// recordFlagRole notes the rail role of a power/ground netflag by its symbol
+// (Power-5V, Ground-GND, AnalogGround-…, ProtectGround-…). A placed rail symbol
+// is direct evidence of intent, so it outranks the name guess in classifyNet
+// (#424). A net carrying both power and ground symbols is marked conflicting
+// and keeps the name-based role.
+func recordFlagRole(roles map[string]string, x map[string]any) {
+	net := stringField(x, "net")
+	if net == "" {
+		return
+	}
+	name := ""
+	for _, key := range []string{"symbol", "component"} {
+		if ref, ok := x[key].(map[string]any); ok && name == "" {
+			name = stringField(ref, "name")
+		}
+	}
+	role := ""
+	switch n := strings.ToLower(name); {
+	case strings.HasPrefix(n, "power"):
+		role = "power"
+	case strings.HasPrefix(n, "ground"), strings.HasPrefix(n, "analogground"), strings.HasPrefix(n, "protectground"):
+		role = "ground"
+	default:
+		return
+	}
+	if previous, seen := roles[net]; seen && previous != role {
+		roles[net] = "conflict"
+		return
+	}
+	roles[net] = role
 }
 
 // classifyNet keeps the connectivity IR useful to layout/materialization code
