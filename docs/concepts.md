@@ -189,8 +189,10 @@ handler 已完成，也不证明保存或重载成功；恢复观测、失败命
 PCB 的 `availability` 区分 `not-requested`、`available` 与 `unavailable`；只有库存 getter
 成功返回数组时，空数组才是已知为空。单个焊盘失败仍保留其他焊盘，并保留失败对象与错误。
 原始 `shape` / `specialPad`、角度和 native `uniqueId` 是快照事实；解析器不支持的形状是
-`unsupported`，getter 缺失或异常是 `unknown`，不能混为“无焊盘”。旧宽高快照只能提供
-显式的近似包络。`coverage.complete:false` 不阻止普通诊断或设计动作，但不能作为完整
+`unsupported`，getter 缺失或异常是 `unknown`，不能混为“无焊盘”。
+“当前算法”按命令区分：`pcb check` 在直边 POLYGON 的精确轮廓上判接触与净距，这类焊盘在其
+覆盖中计为已知；`pcb net-path`、布局检查与评分仍报 `unsupported`，含 ARC 边的一律 `unsupported`。
+旧宽高快照只能提供显式的近似包络。`coverage.complete:false` 不阻止普通诊断或设计动作，但不能作为完整
 几何验收通过的证据，显式评分门槛与严格检查必须报告未验证项。
 
 原理图 native netlist 不可用或器件 `netAmbiguous:true` 时，普通 connectivity 转换拒绝把
