@@ -34,6 +34,18 @@ func TestZoneDecoupleWiresCeshiP1(t *testing.T) {
 	if out.Verdict != "pass" {
 		t.Fatalf("verdict %s", out.Verdict)
 	}
+	// 同一件上侧面的 port 不压同侧的旗(U2 的 NRST port 与相邻脚的 GND 旗,真机压过 10×6)。
+	for _, z := range out.Zones {
+		for _, g := range z.Groups {
+			for i, a := range g.Terms {
+				for _, b := range g.Terms[i+1:] {
+					if a.Dir == b.Dir && a.Kind != b.Kind && zfMarkerCollides(a.BBox, b.BBox) {
+						t.Fatalf("%s 的 %s(%s) 与 %s(%s) 重叠", g.Designator, a.Net, a.Kind, b.Net, b.Kind)
+					}
+				}
+			}
+		}
+	}
 	execs, _, err := zaaBuildExec(out, &zaScene{comps: vc, wires: vw}, opts)
 	if err != nil {
 		t.Fatalf("解耦后落地硬门仍拒绝:%v", err)
