@@ -100,6 +100,9 @@ type zoneArrangeOut struct {
 	// Decoupled 是 --decouple-wires 下方案改用网络端口的直连网络(每只引脚一个
 	// 同名端口)。落地后这些导线不再存在,连接关系不变。
 	Decoupled []zaDecoupledNet `json:"decoupled,omitempty"`
+	// Ties 是页上的短接符(两端都接着线的):落地不移动它,只在落位后把它的两端
+	// 按各自的网络名接回,并核对引脚的连通分组与落地前一致。
+	Ties []zaTieOut `json:"ties,omitempty"`
 }
 
 // zaUnzonedParts 列出场景里不在任何规划组中的器件位号(排序,纯函数)。
@@ -317,6 +320,11 @@ func absF(v float64) float64 {
 type zaScene struct {
 	comps []layoutComp
 	wires []schGroupWire
+	// ties are the page's short symbols with both pins connected, read from the
+	// page as it is (sch_zone_arrange_ties.go); tieErr is why they cannot be
+	// kept through an apply.
+	ties   []zaTie
+	tieErr error
 }
 
 // computeZoneArrange 取真机数据 → 两段规划。纯读,零改动。
@@ -370,6 +378,7 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	}
 	// 解耦在分组之后:直连是归属的最强依据,分组看真实导线;规划看解耦后的场景。
 	var decoupled []zaDecoupledNet
+	realComps, realWires := comps, wires
 	if decouple {
 		comps, wires, decoupled = zaDecoupleWiresIn(comps, wires, zaNetSource{
 			project: func() (map[string]bool, bool) {
@@ -410,9 +419,16 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	out.WireRead = wireRead
 	out.Decoupled = decoupled
 	scene := &zaScene{comps: comps, wires: wires}
+	scene.ties, scene.tieErr = zaShortTies(realComps, realWires, decoupled)
+	for _, t := range scene.ties {
+		out.Ties = append(out.Ties, zaTieOut{Nets: [2]string{t.Pins[0].Net, t.Pins[1].Net},
+			At: [2]float64{(t.Pins[0].X + t.Pins[1].X) / 2, (t.Pins[0].Y + t.Pins[1].Y) / 2}})
+	}
 	if out.Verdict == "pass" {
 		if _, _, gerr := zaaBuildExec(out, scene, opts); gerr != nil {
 			out.ApplyRefusal = gerr.Error()
+		} else if scene.tieErr != nil {
+			out.ApplyRefusal = scene.tieErr.Error()
 		}
 	}
 	return out, scene, nil
@@ -611,6 +627,9 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 	}
 	if err := zaUnzonedRefusal(out.Unzoned); err != nil {
 		fmt.Fprintf(w, "⚠ %v\n", err)
+	}
+	for _, t := range out.Ties {
+		fmt.Fprintf(w, "短接符 (%.0f,%.0f) 连接 %s 与 %s:留在原位,落位后接回两端\n", t.At[0], t.At[1], t.Nets[0], t.Nets[1])
 	}
 	for _, d := range out.Decoupled {
 		gen := ""

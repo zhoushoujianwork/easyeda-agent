@@ -655,6 +655,16 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	if err != nil {
 		return err
 	}
+	if scene.tieErr != nil {
+		return scene.tieErr
+	}
+	// 短接符:落地前先记下原始网表,落位后接回两端再比连通分组。
+	var tiesBefore map[string]map[string]bool
+	if len(scene.ties) > 0 {
+		if tiesBefore, _, err = readLiveNets(cfg, win); err != nil {
+			return fmt.Errorf("页上有短接符,落地前读不到网表(没有基准就无法证明它接回来了)—— 未改动画布:%w", err)
+		}
+	}
 	fmt.Fprintf(stdout, "断言①绿:删除集 = 重建集(%d 件),pin 级覆盖逐件相等\n", len(execs))
 	progress.stage("move")
 	zoneOf := zoneArrangeZoneOfPart(out)
@@ -703,13 +713,42 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 比规划走得更深 —— 否则区框当场比规划胖一档,而 dry-run 还在打 pass。
 	krep, kerr := schMoveKernel(cfg, win, docUUID, items,
 		moveKernelOpts{Label: "zone-arrange", Stdout: stdout, Stderr: stderr,
-			StubPolicy: moveStubPreserve, MaxStub: zaaMaxPlannedStub(execs), PinNets: zaGeneratedPinNets(out),
+			StubPolicy: moveStubPreserve, MaxStub: zaaMaxPlannedStub(execs), PinNets: zaTiePinNets(out, scene.ties), NetAlias: zaTieAliases(scene.ties),
 			Placed: func(desig string) {
 				placed++
 				progress.part(zoneOf[strings.ToUpper(desig)], desig, placed, len(execs))
 			}})
 	if kerr != nil {
 		return kerr
+	}
+	if len(scene.ties) > 0 {
+		progress.stage("verify-connections")
+		n := 0
+		for _, t := range scene.ties {
+			for _, p := range t.Pins {
+				if !p.Swept {
+					continue
+				}
+				rot, rerr := tidyLabelRotation(p.Kind, p.Dir)
+				if rerr != nil {
+					return rerr
+				}
+				payload := map[string]any{"pinX": p.X, "pinY": p.Y, "kind": p.Kind, "net": p.Net,
+					"direction": p.Dir, "rotation": rot, "offset": float64(zfStub)}
+				if _, cerr := requestAutolayoutAction(cfg, "schematic.power.connect_pin", win, payload, docUUID, "zone-arrange 接回短接符"); cerr != nil {
+					return fmt.Errorf("器件已落位,但短接符(%.0f,%.0f)的 %s 一端没有接回,页面未保存;回读后用检查点恢复或手工接回:%w", p.X, p.Y, p.Net, cerr)
+				}
+				n++
+			}
+		}
+		after, _, aerr := readLiveNets(cfg, win)
+		if aerr != nil {
+			return fmt.Errorf("短接符已接回 %d 端,但读不到网表,无法证明连通分组与落地前一致,页面未保存:%w", n, aerr)
+		}
+		if same, why := zaSamePartition(tiesBefore, after); !same {
+			return fmt.Errorf("短接符接回后引脚的连通分组与落地前不一致(%s),页面未保存 —— 用检查点恢复", why)
+		}
+		fmt.Fprintf(stdout, "短接符:%d 个保持连接(接回 %d 端),引脚连通分组与落地前一致\n", len(scene.ties), n)
 	}
 	executed := len(krep.Moved) + len(krep.Skipped)
 	fmt.Fprintf(stdout, "内核落位 %d/%d 件(对账绿);进入断言②区级对账…\n", executed, len(execs))
@@ -833,6 +872,30 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	}
 	fmt.Fprintf(stdout, "✓ 断言③绿(落地复判):实测框与规划框偏差 ≤ gutter %.0f,区框零重叠\n", opts.Gutter)
 	return nil
+}
+
+// zaTiePinNets is zaGeneratedPinNets plus the pins on either side of a short
+// symbol: the netlist shows both sides under one name, the plan reconnects each
+// pin under the name written on its own side, and the kernel compares the two
+// through NetAlias. Every planned terminal whose net is tied is listed.
+func zaTiePinNets(out *zoneArrangeOut, ties []zaTie) map[string]string {
+	m := zaGeneratedPinNets(out)
+	if len(ties) == 0 {
+		return m
+	}
+	tied := map[string]bool{}
+	for _, t := range ties {
+		tied[t.Pins[0].Net], tied[t.Pins[1].Net] = true, true
+	}
+	for _, n := range out.Decoupled {
+		if !tied[n.Net] {
+			continue
+		}
+		for _, p := range n.Pins {
+			m[strings.ToUpper(p)] = n.Net
+		}
+	}
+	return m
 }
 
 // zaGeneratedPinNets lists the pins whose net the plan renamed: those on plain
