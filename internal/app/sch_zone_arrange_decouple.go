@@ -24,6 +24,34 @@ import (
 type zaDecoupledNet struct {
 	Net  string   `json:"net"`
 	Pins []string `json:"pins"` // DESIG:PIN, natural order
+	// Generated: the wire had no name of its own; Net is one the plan made up
+	// from the pin it hangs on (see zaGeneratedNet).
+	Generated bool `json:"generated,omitempty"`
+}
+
+// zaGeneratedNet names an unnamed wire tree after one of its pins: the pin of the
+// part with the most pins (the chip the net belongs to), ties by designator and
+// pin number — "U2_5". A designator is unique in a project, so the name does not
+// meet another page's net by accident the way a counter would.
+func zaGeneratedNet(pins []string, pinCount map[string]int) string {
+	best := ""
+	for _, p := range pins {
+		if best == "" {
+			best = p
+			continue
+		}
+		d, bd := strings.SplitN(p, ":", 2)[0], strings.SplitN(best, ":", 2)[0]
+		if pinCount[d] != pinCount[bd] {
+			if pinCount[d] > pinCount[bd] {
+				best = p
+			}
+			continue
+		}
+		if tidyDesignatorLess(p, best) {
+			best = p
+		}
+	}
+	return strings.NewReplacer(":", "_", ".", "_", " ", "_").Replace(best)
 }
 
 const zaDecoupleIDPrefix = "decouple:"
@@ -42,11 +70,12 @@ func zaWireNetNamed(net string) bool {
 	return net != "" && !strings.HasPrefix(net, "$")
 }
 
-// zaDecoupleWires returns the scene with every named, marker-less wire tree
-// replaced by net ports on its pins, and the nets it did that for. A tree is
-// left as it is — and so still refused by the apply gate — when it has no
-// usable name, when its wires disagree on the name, or when a stub it would
-// need touches other wiring.
+// zaDecoupleWires returns the scene with every marker-less wire tree replaced by
+// net ports on its pins, and the nets it did that for. A tree with no name of
+// its own gets a generated one (zaGeneratedNet). A tree is left as it is — and
+// so still refused by the apply gate — when its wires disagree on the name,
+// when the generated name is already a net on the page, or when a stub it
+// would need touches other wiring.
 func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
 	roots := tidyWireRoots(wires)
 	type pinOn struct {
@@ -58,6 +87,7 @@ func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []
 		root int
 		net  string
 		ok   bool
+		gen  bool
 		pins []pinOn
 	}
 	trees := map[int]*tree{}
@@ -106,11 +136,37 @@ func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []
 			}
 		}
 	}
+	// Names already on the page: a generated name must not join one of them.
+	taken := map[string]bool{}
+	pinCount := map[string]int{}
+	for _, c := range comps {
+		if isSchMarker(c.ComponentType) {
+			taken[c.Net] = true
+		} else if c.BBox != nil {
+			pinCount[label(c)] = len(c.Pins)
+		}
+	}
+	for _, w := range wires {
+		taken[strings.TrimSpace(w.Net)] = true
+	}
 	var cand []*tree
 	for _, t := range trees {
-		if t.ok && zaWireNetNamed(t.net) && len(t.pins) > 0 {
-			cand = append(cand, t)
+		if !t.ok || len(t.pins) == 0 {
+			continue
 		}
+		if !zaWireNetNamed(t.net) {
+			refs := make([]string, len(t.pins))
+			for i, p := range t.pins {
+				refs[i] = p.desig + ":" + p.pin.Number
+			}
+			name := zaGeneratedNet(refs, pinCount)
+			if name == "" || taken[name] {
+				continue
+			}
+			t.net, t.gen = name, true
+			taken[name] = true
+		}
+		cand = append(cand, t)
 	}
 	sort.Slice(cand, func(i, j int) bool { return cand[i].root < cand[j].root })
 
@@ -177,7 +233,7 @@ func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []
 		if len(keep) == len(cand) {
 			var nets []zaDecoupledNet
 			for _, t := range cand {
-				n := zaDecoupledNet{Net: t.net}
+				n := zaDecoupledNet{Net: t.net, Generated: t.gen}
 				for _, p := range t.pins {
 					n.Pins = append(n.Pins, p.desig+":"+p.pin.Number)
 				}

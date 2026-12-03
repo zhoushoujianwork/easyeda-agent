@@ -129,7 +129,7 @@ func zaaGatePinCoverage(desig string, pre []zaaPinSnap, terms []zfPlacedTerm) er
 	var preNets, planNets []string
 	for _, p := range pre {
 		if p.Wired {
-			return fmt.Errorf("断言①红:%s pin%s 经普通导线直连(树上无标记)—— apply 的重建指令盖不住它,拒绝(有网络名的直连线加 --decouple-wires 改用网络端口;没有网络名的先命名)", desig, p.Pin)
+			return fmt.Errorf("断言①红:%s pin%s 经普通导线直连(树上无标记)—— apply 的重建指令盖不住它,拒绝(加 --decouple-wires 把直连线改用网络端口;同一棵导线树上有两个网络名、或自动起的名字与本页已有网络重名时仍不处理)", desig, p.Pin)
 		}
 		if p.Kind == "" {
 			return fmt.Errorf("断言①红:%s pin%s 的连接类型无法经 connect_pin 重建(netlabel 类)—— 拒绝", desig, p.Pin)
@@ -703,7 +703,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 比规划走得更深 —— 否则区框当场比规划胖一档,而 dry-run 还在打 pass。
 	krep, kerr := schMoveKernel(cfg, win, docUUID, items,
 		moveKernelOpts{Label: "zone-arrange", Stdout: stdout, Stderr: stderr,
-			StubPolicy: moveStubPreserve, MaxStub: zaaMaxPlannedStub(execs),
+			StubPolicy: moveStubPreserve, MaxStub: zaaMaxPlannedStub(execs), PinNets: zaGeneratedPinNets(out),
 			Placed: func(desig string) {
 				placed++
 				progress.part(zoneOf[strings.ToUpper(desig)], desig, placed, len(execs))
@@ -833,6 +833,21 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	}
 	fmt.Fprintf(stdout, "✓ 断言③绿(落地复判):实测框与规划框偏差 ≤ gutter %.0f,区框零重叠\n", opts.Gutter)
 	return nil
+}
+
+// zaGeneratedPinNets lists the pins whose net the plan renamed: those on plain
+// wires that had no name ("DESIG:PIN" → generated net).
+func zaGeneratedPinNets(out *zoneArrangeOut) map[string]string {
+	m := map[string]string{}
+	for _, n := range out.Decoupled {
+		if !n.Generated {
+			continue
+		}
+		for _, p := range n.Pins {
+			m[strings.ToUpper(p)] = n.Net
+		}
+	}
+	return m
 }
 
 // zaaSweepGhostMarkers 清掉停摆期假失败留下的鬼影标记:同位重复
