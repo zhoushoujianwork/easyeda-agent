@@ -48,7 +48,8 @@
 - `pcb check` 的铜到板边按板框中心线（`centerlineBBox`）量，与原生 DRC 一致；渲染外框含板框线宽。
 - 任何无法精确测量的焊盘或孔逐项写入 `reasons` 并返回 `incomplete`，不再只报第一项拒绝整板。
 - 封装内部的槽孔区、禁布区和填充官方接口不暴露（快照 `unsupported.footprintNonPadPrimitives`），
-  求解结果不覆盖它们，写回后必须以原生 DRC 为准。
+  求解结果不覆盖它们，写回后必须以原生 DRC 为准。`pcb dump --include-copper` 从封装源读出的圆形
+  NPTH 孔只记在 `footprintHoles`（如 TYPE-C-31-M-12 的两个 Ø0.6 mm 定位孔），寻路与 `pcb check` 尚未使用。
 
 请求示例（mil、y-UP，端点使用唯一 `位号.焊盘号`）：
 
