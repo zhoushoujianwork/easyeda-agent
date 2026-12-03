@@ -28,6 +28,18 @@ type zaDecoupledNet struct {
 	// Generated: the wire had no name of its own; Net is one the plan made up
 	// from the pin it hangs on (see zaGeneratedNet).
 	Generated bool `json:"generated,omitempty"`
+	// Aliases: other net names the tree's wires carried. The netlist put every
+	// pin of the tree on Net; these names were only written on the wires.
+	Aliases []string `json:"aliases,omitempty"`
+}
+
+// zaNetSource answers the two questions the page read cannot: which net names
+// the whole project uses, and which net the netlist puts each pin on
+// ("DESIG:PIN" upper-case → net). Each is asked at most once, and only when a
+// tree needs it; ok=false means the read failed.
+type zaNetSource struct {
+	project func() (map[string]bool, bool)
+	pinNet  func() (map[string]string, bool)
 }
 
 // zaGeneratedNet names an unnamed wire tree after one of its pins: the pin of the
@@ -74,10 +86,14 @@ func zaWireNetNamed(net string) bool {
 // zaDecoupleWires returns the scene with every marker-less wire tree replaced by
 // net ports on its pins, and the nets it did that for. A tree with no name of
 // its own gets a generated one (zaGeneratedNet). A tree is left as it is — and
-// so still refused by the apply gate — when its wires disagree on the name, or
-// when a stub it would need touches other wiring.
+// so still refused by the apply gate — when its wires carry two names and the
+// netlist does not settle which one the pins are on, or when a stub it would
+// need touches other wiring.
 func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
-	return zaDecoupleWiresIn(comps, wires, func() (map[string]bool, bool) { return nil, true })
+	return zaDecoupleWiresIn(comps, wires, zaNetSource{
+		project: func() (map[string]bool, bool) { return nil, true },
+		pinNet:  func() (map[string]string, bool) { return nil, false },
+	})
 }
 
 // zaDecoupleWiresIn is zaDecoupleWires with the project's net names. A net port
@@ -85,7 +101,14 @@ func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []
 // to the whole project, not only to this page. projectNets is asked once, and
 // only when the page has an unnamed tree to name; when it cannot answer
 // (ok=false) no name is generated and those trees stay as they are.
-func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, projectNets func() (map[string]bool, bool)) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
+//
+// A tree whose wires carry two names is one net all the same: the host merges
+// touching wires and keeps one name (live 2026-12-03: a TA wire and a TB wire
+// drawn to touch came back as one wire named TA, both pins on TA). Where a read
+// still shows two, the netlist decides — the tree takes the net its pins are
+// on, provided they agree and it is one of the names written on the wires.
+func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, src zaNetSource) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
+	projectNets := src.project
 	roots := tidyWireRoots(wires)
 	type pinOn struct {
 		desig string
@@ -97,6 +120,7 @@ func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, projectNets fun
 		net  string
 		ok   bool
 		gen  bool
+		also []string // other names on the tree's wires, when they disagree
 		pins []pinOn
 	}
 	trees := map[int]*tree{}
@@ -111,7 +135,13 @@ func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, projectNets fun
 		case t.net == "":
 			t.net = n
 		case t.net != n:
-			t.ok = false
+			seen := false
+			for _, a := range t.also {
+				seen = seen || a == n
+			}
+			if !seen {
+				t.also = append(t.also, n)
+			}
 		}
 	}
 	onTree := func(root int, x, y float64) bool {
@@ -169,8 +199,42 @@ func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, projectNets fun
 	// order. A name already in use — on this page or any other — gets a numeric
 	// suffix rather than joining that net.
 	asked, known := false, true
+	var pinNet map[string]string
+	pinAsked, pinKnown := false, false
 	named := cand[:0]
 	for _, t := range cand {
+		if len(t.also) > 0 {
+			if !pinAsked {
+				pinAsked = true
+				pinNet, pinKnown = src.pinNet()
+			}
+			if !pinKnown {
+				continue
+			}
+			names := append([]string{t.net}, t.also...)
+			net, agree := "", true
+			for _, p := range t.pins {
+				n := pinNet[strings.ToUpper(p.desig+":"+p.pin.Number)]
+				if net == "" {
+					net = n
+				}
+				agree = agree && n != "" && n == net
+			}
+			written := false
+			var rest []string
+			for _, n := range names {
+				if n == net {
+					written = true
+				} else {
+					rest = append(rest, n)
+				}
+			}
+			if !agree || !written {
+				continue
+			}
+			sort.Strings(rest)
+			t.net, t.also = net, rest
+		}
 		if zaWireNetNamed(t.net) {
 			named = append(named, t)
 			continue
@@ -268,7 +332,7 @@ func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, projectNets fun
 		if len(keep) == len(cand) {
 			var nets []zaDecoupledNet
 			for _, t := range cand {
-				n := zaDecoupledNet{Net: t.net, Generated: t.gen}
+				n := zaDecoupledNet{Net: t.net, Generated: t.gen, Aliases: t.also}
 				for _, p := range t.pins {
 					n.Pins = append(n.Pins, p.desig+":"+p.pin.Number)
 				}
