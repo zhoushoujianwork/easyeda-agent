@@ -202,6 +202,29 @@ func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []
 // is skipped.
 func zaRegisterAutoGroups(st *pcbStageState, docUUID string, out *zoneArrangeOut) []string {
 	groups := st.GroupsForPage(docUUID)
+	// The apply swept every wire on the planned parts and rebuilt each pin's
+	// connection through its own flag or port — decoupled wires and shared power
+	// stubs alike (live ceshi P1: the LDO's capacitors, wired to U1 before, came
+	// back joined by +5V/+3V3 flags). Every group it laid out is label-joined.
+	decoupled := map[string]bool{}
+	for _, z := range out.Zones {
+		for _, g := range z.Groups {
+			decoupled[strings.ToUpper(g.Designator)] = true
+		}
+	}
+	touches := func(members []string) bool {
+		for _, m := range members {
+			if decoupled[strings.ToUpper(m)] {
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range groups {
+		if g != nil && touches(g.Members) {
+			g.LabelJoined = true
+		}
+	}
 	taken := map[string]bool{}
 	for _, g := range groups {
 		if g != nil {
@@ -224,6 +247,7 @@ func zaRegisterAutoGroups(st *pcbStageState, docUUID string, out *zoneArrangeOut
 		if len(g.Members) == 0 {
 			continue
 		}
+		g.LabelJoined = touches(g.Members)
 		groups = append(groups, g)
 		taken[name] = true
 		names = append(names, name)

@@ -137,7 +137,7 @@ func TestZoneDecoupleWiresLeavesUnusableTrees(t *testing.T) {
 
 func TestZoneRegisterAutoGroups(t *testing.T) {
 	st := &pcbStageState{}
-	st.SetGroupsForPage("doc", []*schGroup{{ID: "g3", Name: "blk/U2", Members: []string{"U9"}}})
+	st.SetGroupsForPage("doc", []*schGroup{{ID: "g3", Name: "blk/U2", Members: []string{"U9"}}, {ID: "g1", Name: "ldo", Members: []string{"U1"}}})
 	out := &zoneArrangeOut{Zones: []zoneArrangeZoneOut{
 		{Name: "ldo", Groups: []zfPlacedGroup{{Designator: "U1"}}},
 		{Name: "auto_U2", Origin: zaOriginAuto, Groups: []zfPlacedGroup{{Designator: "U2"}, {Designator: "C4"}}},
@@ -148,7 +148,15 @@ func TestZoneRegisterAutoGroups(t *testing.T) {
 		t.Fatalf("登记的组名不符:%v", names)
 	}
 	gs := st.GroupsForPage("doc")
-	if len(gs) != 3 || gs[1].ID != "g4" || !reflect.DeepEqual(gs[1].Members, []string{"U2", "C4"}) || gs[2].ID != "g5" {
-		t.Fatalf("登记结果不符:%+v %+v", gs[1], gs[2])
+	// 落地过的组(原有的 ldo、新登记的两个)记为按标签连接;方案里没有的 g3 不记。
+	flags := map[string]bool{}
+	for _, g := range gs {
+		flags[g.Name] = g.LabelJoined
+	}
+	if !reflect.DeepEqual(flags, map[string]bool{"blk/U2": false, "ldo": true, "U2": true, "misc_R5": true}) {
+		t.Fatalf("标签连接标记不符:%v", flags)
+	}
+	if len(gs) != 4 || gs[2].ID != "g4" || !reflect.DeepEqual(gs[2].Members, []string{"U2", "C4"}) || gs[3].ID != "g5" {
+		t.Fatalf("登记结果不符:%+v %+v", gs[2], gs[3])
 	}
 }

@@ -356,6 +356,13 @@ type Group struct {
 	// **跨页**读取(`sch group list --all-pages`、spec 回填)必须按它把 PCB 组挡在外面,
 	// 否则 PCB 的机械编组会被当成原理图模块收进去。
 	Kind string `json:"kind,omitempty"`
+	// LabelJoined records that this module's peripherals join their core through
+	// same-name flags and net ports rather than drawn wires: the module was laid
+	// out by `sch zone-arrange --apply`, which rebuilds every pin's connection
+	// through a marker (EdaDesk 原理图布局,2026-12-03 用户决定用网络标签解耦), or a
+	// person marked it with `sch group join`.
+	// `sch check` does not report peripheral-not-direct for such a module.
+	LabelJoined bool `json:"labelJoined,omitempty"`
 }
 
 // GroupKindPCB marks a virtual group keyed by a PCB document UUID (#173).

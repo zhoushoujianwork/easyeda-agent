@@ -1577,6 +1577,48 @@ an error; an exact match leaves the registry and its timestamps unchanged.`,
 		group.AddCommand(c)
 	}
 
+	// ── join ──
+	{
+		var groupRef, by string
+		c := &cobra.Command{
+			Use:   "join",
+			Short: "Record how a group's peripherals join their core: wires (default rule) or same-name net ports",
+			Long: `Record a person's decision about how this module's peripherals join their core.
+
+--by labels   the peripherals join the core through same-name net ports; ` + "`sch check`" + `
+              does not report peripheral-not-direct for this module
+--by wires    back to the default rule: simple peripherals must be wired to the core
+
+` + "`sch zone-arrange --apply --decouple-wires`" + ` records labels itself for the groups it decouples.`,
+			Args:    cobra.NoArgs,
+			Example: `  easyeda sch group join --group g2 --by labels`,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if by != "labels" && by != "wires" {
+					return fmt.Errorf("--by must be labels or wires")
+				}
+				_, _, docUUID, _, st, groups, err := loadSchGroupsContext(cfg, *window)
+				if err != nil {
+					return err
+				}
+				g, err := findSchGroup(groups, groupRef)
+				if err != nil {
+					return err
+				}
+				g.LabelJoined = by == "labels"
+				if err := saveSchGroups(st, docUUID, groups); err != nil {
+					return err
+				}
+				fmt.Fprintf(stdout, "✓ group %s joins its core by %s\n", describeSchGroup(g), by)
+				return nil
+			},
+		}
+		c.Flags().StringVar(&groupRef, "group", "", "group id (g1) or name (required)")
+		c.Flags().StringVar(&by, "by", "", "labels | wires (required)")
+		_ = c.MarkFlagRequired("group")
+		_ = c.MarkFlagRequired("by")
+		group.AddCommand(c)
+	}
+
 	// Group 层的组内布局计算(三层体系,docs/cli/schematic.md §1)。
 	group.AddCommand(newSchGroupTidyCommand(cfg, window, stdout, stderr))
 

@@ -59,6 +59,9 @@ func peripheralDirectFindingsFor(result map[string]any, groups []*schGroup) []ch
 		name    string
 		members []string
 		tile    bool // a frame of a tiled block (blocks.SchematicTile)
+		// labelJoined: a person chose net ports over drawn wires for this module
+		// (Group.LabelJoined on any of its groups).
+		labelJoined bool
 	}
 	var modules []*module
 	byInstance := map[string]*module{}
@@ -80,6 +83,7 @@ func peripheralDirectFindingsFor(result map[string]any, groups []*schGroup) []ch
 		} else {
 			modules = append(modules, m)
 		}
+		m.labelJoined = m.labelJoined || g.LabelJoined
 		for _, ref := range g.Members {
 			if _, ok := pinCount[ref]; ok {
 				m.members = append(m.members, ref)
@@ -92,8 +96,8 @@ func peripheralDirectFindingsFor(result map[string]any, groups []*schGroup) []ch
 	}
 	var out []checkFinding
 	for _, m := range modules {
-		if len(m.members) < 2 {
-			continue // a lone part has no peripheral to attach
+		if len(m.members) < 2 || m.labelJoined {
+			continue // a lone part has no peripheral to attach; label-joined is a recorded choice
 		}
 		members := append([]string(nil), m.members...)
 		sort.Slice(members, func(i, j int) bool {
