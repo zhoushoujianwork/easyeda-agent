@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 3,
+  "version": "v1.24.0",
+  "result": "pass",
+  "independentReview": "pass",
+  "acceptanceScope": "cli-fixes",
+  "deferredScope": "full-design-e2e",
+  "deferredUntil": "follow-up",
+  "scopeDecision": {
+    "approvedBy": "user",
+    "version": "v1.24.0",
+    "date": "2026-12-03",
+    "summary": "用户说“可以发个版本了”；被告知发布会带上两个仓库 dev 上全部未发布改动（含其他会话与外部贡献者未经执行者验证的改动）后选择“两个都发”。执行者说明连接器运行时有改动、须按中版本 v1.24.0 发布并需要验收材料与独立复核，提出定向范围：全量自动测试；在候选版本上现场重跑原理图布局（自动分组、直连线解耦并落地、无名导线命名与查重、短接符）；对其他会话的连接器改动（改层叠、过孔锁定、封装定位孔、页面重命名、放置旋转角）各做一次 ceshi 现场核对；v1.23.0 负对照、写前拒绝、检查点恢复；完整设计端到端延期；独立复核由另起的子 Agent 只读完成。用户回复“按这个范围 (Recommended)”。"
+  },
+  "sha256": {
+    "test-report.md": "d4e41c11c3308ed63adcc007fbf18ce8c02bdd03f1e1fd3b6630aed6053dbdd7",
+    "baseline.md": "2574fad779b6560173322dff7d89245eed8d9354e14249ce2e310cc0f9b11f35",
+    "test-cases.md": "e279760b8f6a1177076f49333753c0e7b63251cceb9c0c05fe990effc5340602"
+  }
+}
