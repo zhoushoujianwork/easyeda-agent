@@ -198,6 +198,47 @@ func TestPolygonSourceContoursPreservesHoleAndFlattensVerifiedArc(t *testing.T) 
 	}
 }
 
+func TestPolygonSourceContoursParsesEasyEDARectangle(t *testing.T) {
+	// Live EasyDuck copper fill: the rendered bbox is this rectangle grown by
+	// half the 0.2 mil stroke, so the source itself must stay unstroked.
+	live := []any{"R", 1879.8855, 2056.1362, 190.0, 116.4521, 0.0, 0.0}
+	contours, err := polygonSourceContours(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(contours) != 1 || len(contours[0]) != 4 {
+		t.Fatalf("rect contours=%d points=%v", len(contours), contours)
+	}
+	got := pointsBBox(contours[0])
+	want := layoutBBox{MinX: 1879.8855, MinY: 1939.6841, MaxX: 2069.8855, MaxY: 2056.1362}
+	if math.Abs(got.MinX-want.MinX) > 1e-6 || math.Abs(got.MinY-want.MinY) > 1e-6 ||
+		math.Abs(got.MaxX-want.MaxX) > 1e-6 || math.Abs(got.MaxY-want.MaxY) > 1e-6 {
+		t.Fatalf("rect bbox=%+v want=%+v", got, want)
+	}
+
+	rounded := []any{"R", 0.0, 100.0, 200.0, 100.0, 0.0, 20.0}
+	contours, err = polygonSourceContours(rounded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(contours) != 1 || len(contours[0]) < 100 {
+		t.Fatalf("rounded rect contours=%d points=%d", len(contours), len(contours[0]))
+	}
+	got = pointsBBox(contours[0])
+	want = layoutBBox{MinX: 0, MinY: 0, MaxX: 200, MaxY: 100}
+	if math.Abs(got.MinX-want.MinX) > 1e-6 || math.Abs(got.MinY-want.MinY) > 1e-6 ||
+		math.Abs(got.MaxX-want.MaxX) > 1e-6 || math.Abs(got.MaxY-want.MaxY) > 1e-6 {
+		t.Fatalf("rounded rect bbox=%+v want=%+v", got, want)
+	}
+
+	if _, err := polygonSourceContours([]any{"R", 0.0, 0.0, 10.0, 10.0, 45.0, 0.0}); err == nil || !strings.Contains(err.Error(), "rotated") {
+		t.Fatalf("rotated R should fail closed: %v", err)
+	}
+	if _, err := polygonSourceContours([]any{"R", 0.0, 0.0, 10.0, 10.0, 0.0}); err != nil {
+		t.Fatalf("minimum R without optional fields should parse: %v", err)
+	}
+}
+
 func TestPolygonEquivalenceRejectsSameBBoxDifferentContourAndHoleDirection(t *testing.T) {
 	rect := []any{0.0, 0.0, "L", 100.0, 0.0, 100.0, 100.0, 0.0, 100.0, 0.0, 0.0}
 	reversedRect := []any{0.0, 0.0, "L", 0.0, 100.0, 100.0, 100.0, 100.0, 0.0, 0.0, 0.0}

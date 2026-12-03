@@ -475,8 +475,8 @@ scripts, but their stored state is diagnostic history and does not authorize rou
   新圆角 polyline 使用 `sourceArcs` / `nativeArcs`；兼容字段 `arcs` / `legacyArcs` 只统计独立旧式 Arc 图元。
   `points` 是板框折线**中心线**点集 = 铣刀走的真板边;`bbox` 是**渲染范围含线宽**(实测 10mil 线宽每边大 5mil)。
   异形板(Type-C 凸出/缺口/铣槽)上「到板边距离」必须用 `points`——AABB 会把贴着凸出部真边的件误判成离边很远。
-  已实测的 `ARC,signedAngle,endX,endY` 按 ≤2° 采样;多条可解析闭环仅在唯一最大环包含其他全部环时选为外边。
-  `CARC/C/R/CIRCLE`、并列外环、等面积环或无法证明包含关系时仍 fail closed，退化为 bbox 并标 `degraded`。
+  已实测的 `ARC,signedAngle,endX,endY` 按 ≤2° 采样;`R` 矩形（旋转须为 0）与 `CARC` 也可解析。
+  多条 source 中恰好一个闭合环、其余开放残余都落在环内或环上且不穿过环时，选该闭合环（EasyDuck 现场 8 条 source 回读验证）；环外残余、穿越凹口、多个闭合环但无法证明唯一最大环包含其余全部环，或类型无法解析时仍 fail closed，退化为 bbox 并标 `degraded`。
 - `pcb.outline.clear` — remove the outline.
 
 任意多边形仍由 Agent 生成闭合 `points`。标准圆角矩形使用 `outline-round` 的原生 ARC，

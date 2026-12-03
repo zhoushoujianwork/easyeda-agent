@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- 板框选择：多个 outline source 中恰好一个闭合环、其余开放残余都落在环内或环上且不穿过环时，连接器选该闭合环（EasyDuck 的 8 条 source 已在现场只读回读）；环外残余、穿越凹口仍判 `ambiguous`。仅有连接器自动测试与只读回读，未做完整设计验收。
+
 ## [1.23.0] - 2026-12-02
 
 - 一键布局（`pcb layout simulate --spread`）：

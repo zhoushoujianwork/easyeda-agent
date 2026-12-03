@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,20 +17,19 @@ import (
 // A1 公开板 fixture 可行性验证。
 //
 // 输入是本次现场只读 `pcb dump --include-copper` 抓取的 EasyDuck 开源板
-// （立创开源硬件平台，硬件设计许可 Apache-2.0）。铜、焊盘、形状、规则和语义
-// 哈希都是真实的；唯一合成项是板框：宿主把板框画成多条 polyline，
-// `outlineFormat=ambiguous`，没有可判定的精确多边形，因此 fixture 用 live AABB
-// 生成矩形边界，并显式记录在 partial[] 里。
+// （立创开源硬件平台，硬件设计许可 Apache-2.0）。铜、焊盘、形状、规则、fills/
+// poured、板框和语义哈希来源都是真实的；板框由连接器按“唯一闭合环 + 被包含的
+// 开放残余”规则从 8 条 outline source 中选出。fixture 省略 `fill:false` 的
+// 材料化描边，并对超长 pour 轮廓做有界 RDP 简化，二者都在 partial[] 中记录。
 //
 // 这不是 live-verified 的设计验收：没有 DRC、保存重载回读或可布通性证明。
 // 生产适配器 boardSnapshotToModel 保持 fail-closed；负例测试确认旧的不完整
 // dump 仍被拒绝。
 const (
-	publicFixtureName    = "public-board-easyduck"
-	publicFixtureSource  = "../../pkg/pcbsolve/testdata/public-board-easyduck/source.json"
-	legacyFixtureSource  = "testdata/boards/bbclaw-ai-voice-terminal.json"
-	publicFixtureWrite   = "EASYEDA_PUBLIC_FIXTURE_WRITE"
-	publicOutlinePartial = "fixture: board outline synthesized from live AABB; host outline was ambiguous polylines, so edge containment/clearance is approximate"
+	publicFixtureName   = "public-board-easyduck"
+	publicFixtureSource = "../../pkg/pcbsolve/testdata/public-board-easyduck/source.json"
+	legacyFixtureSource = "testdata/boards/bbclaw-ai-voice-terminal.json"
+	publicFixtureWrite  = "EASYEDA_PUBLIC_FIXTURE_WRITE"
 )
 
 // fixtureExpectation 与 pcb layout eval 的 expect.json 契约同形。
@@ -54,28 +54,24 @@ func loadSnapshot(t *testing.T, path string) *boardSnapshot {
 	return &snap
 }
 
-// fixtureSnapshot 只补齐不可判定的板框，其余字段保持 live dump 原值。
+// fixtureSnapshot keeps every live field except unfilled materialized strokes.
+// A non-polygon outline is a production regression now that the connector selects
+// the unique closed ring, so it fails instead of silently rebuilding an AABB.
 func fixtureSnapshot(t *testing.T) *boardSnapshot {
 	t.Helper()
 	snap := loadSnapshot(t, publicFixtureSource)
 	if snap.Outline == nil || snap.Outline.Source != "polygon" || len(snap.Outline.Points) < 3 {
-		if snap.Outline == nil {
-			t.Fatal("live dump has no outline bbox")
-		}
-		b := snap.Outline.BBox
-		snap.Outline = &boardOutline{
-			BBox: b, Source: "polygon",
-			Points: [][2]float64{{b.MinX, b.MinY}, {b.MaxX, b.MinY}, {b.MaxX, b.MaxY}, {b.MinX, b.MaxY}},
-		}
-		snap.Partial = append(snap.Partial, publicOutlinePartial)
+		t.Fatalf("live dump must carry the connector-selected polygon outline; got %+v", snap.Outline)
 	}
-	// 宿主把部分静态填充/材料化铜导出为 `R` 矩形 source，当前精确轮廓解析器只
-	// 支持 L/ARC。fixture 显式剔除这些材料化铜，保留真实 track/via/pour 边界；
-	// 这会让铜障碍偏少，不能当作完整铜验收。
-	if snap.Copper != nil {
-		snap.Copper.Fills = []any{}
-		snap.Copper.Poured = []any{}
-		snap.Partial = append(snap.Partial, "fixture: materialized fills/poured omitted; host source uses unsupported R command")
+	if removed, maxDeviation := simplifyPouredContours(snap, 500, 0.05); removed > 0 {
+		t.Logf("fixture pour simplification: %d points removed, max deviation %.6f mil", removed, maxDeviation)
+		snap.Partial = append(snap.Partial, fmt.Sprintf(
+			"fixture: %d materialized-pour contour point(s) simplified at <=0.05 mil max deviation (actual %.6f mil); all copper areas and holes retained",
+			removed, maxDeviation))
+	}
+	if removed := dropUnfilledPouredStrokes(snap); removed > 0 {
+		snap.Partial = append(snap.Partial, fmt.Sprintf(
+			"fixture: %d unfilled poured thermal stroke(s) omitted; the area-only public board model requires filled copper", removed))
 	}
 	hash, err := boardSnapshotSemanticSHA256(snap)
 	if err != nil {
@@ -85,6 +81,167 @@ func fixtureSnapshot(t *testing.T) *boardSnapshot {
 	return snap
 }
 
+// simplifyPouredContours keeps the committed fixture reviewable. EasyEDA
+// materializes a pour as thousands of sampled boundary points; the two large
+// planes alone contribute ~138k vertices, which expands to a 13 MB board.json.
+// Only contours above minPoints are simplified, with a closed-ring
+// Ramer-Douglas-Peucker pass bounded by tolerance. The exact same dump is still
+// converted end to end by TestPublicBoardRawDumpConvertsExactly.
+func simplifyPouredContours(snap *boardSnapshot, minPoints int, tolerance float64) (removed int, maxDeviation float64) {
+	if snap == nil || snap.Copper == nil {
+		return 0, 0
+	}
+	for _, raw := range snap.Copper.Poured {
+		poured, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		fills, ok := poured["fills"].([]any)
+		if !ok {
+			continue
+		}
+		for _, rawFill := range fills {
+			fill, ok := rawFill.(map[string]any)
+			if !ok {
+				continue
+			}
+			if filled, known := fill["fill"].(bool); !known || !filled {
+				continue
+			}
+			contours, err := polygonSourceContours(fill["source"])
+			if err != nil {
+				continue // the production adapter reports the same source failure
+			}
+			simplified := make([]any, 0, len(contours))
+			changed := false
+			for _, contour := range contours {
+				if len(contour) <= minPoints {
+					simplified = append(simplified, contourSource(contour))
+					continue
+				}
+				points, deviation := simplifyClosedContour(contour, tolerance)
+				if deviation > maxDeviation {
+					maxDeviation = deviation
+				}
+				removed += len(contour) - len(points)
+				if len(points) < len(contour) {
+					changed = true
+				}
+				simplified = append(simplified, contourSource(points))
+			}
+			if changed {
+				fill["source"] = simplified
+			}
+		}
+	}
+	return removed, maxDeviation
+}
+
+func contourSource(points [][2]float64) []any {
+	out := make([]any, 0, 2*len(points)+3)
+	out = append(out, points[0][0], points[0][1], "L")
+	for _, p := range points[1:] {
+		out = append(out, p[0], p[1])
+	}
+	out = append(out, points[0][0], points[0][1]) // close the ring for polygonSourcePaths
+	return out
+}
+
+func simplifyClosedContour(points [][2]float64, tolerance float64) ([][2]float64, float64) {
+	if len(points) < 4 {
+		return points, 0
+	}
+	ring := make([][2]float64, len(points)+1)
+	copy(ring, points)
+	ring[len(points)] = points[0]
+	keep := make([]bool, len(ring))
+	keep[0], keep[len(ring)-1] = true, true
+	maxDeviation := 0.0
+	type span struct{ first, last int }
+	stack := []span{{0, len(ring) - 1}}
+	for len(stack) > 0 {
+		current := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		ax, ay := ring[current.first][0], ring[current.first][1]
+		zx, zy := ring[current.last][0], ring[current.last][1]
+		dx, dy := zx-ax, zy-ay
+		length := math.Hypot(dx, dy)
+		best, bestIndex := -1.0, -1
+		for i := current.first + 1; i < current.last; i++ {
+			var distance float64
+			if length <= 1e-12 {
+				distance = math.Hypot(ring[i][0]-ax, ring[i][1]-ay)
+			} else {
+				distance = math.Abs(dy*ring[i][0]-dx*ring[i][1]+zx*ay-zy*ax) / length
+			}
+			if distance > best {
+				best, bestIndex = distance, i
+			}
+		}
+		if best <= tolerance || bestIndex < 0 {
+			if length > 1e-12 && best > maxDeviation {
+				maxDeviation = best
+			}
+			continue
+		}
+		keep[bestIndex] = true
+		stack = append(stack, span{current.first, bestIndex}, span{bestIndex, current.last})
+	}
+	out := make([][2]float64, 0, len(points))
+	for i := 0; i < len(ring)-1; i++ {
+		if keep[i] {
+			out = append(out, ring[i])
+		}
+	}
+	return out, maxDeviation
+}
+
+// dropUnfilledPouredStrokes removes connector thermal spokes (`fill:false`).
+// They are stroked copper, not a filled area, and boardSnapshotToModel models
+// filled copper areas only. The count is reported in partial[]; it must never
+// be silently dropped.
+func dropUnfilledPouredStrokes(snap *boardSnapshot) int {
+	if snap.Copper == nil {
+		return 0
+	}
+	kept := make([]any, 0, len(snap.Copper.Poured))
+	removed := 0
+	for _, raw := range snap.Copper.Poured {
+		poured, ok := raw.(map[string]any)
+		if !ok {
+			kept = append(kept, raw)
+			continue
+		}
+		fills, ok := poured["fills"].([]any)
+		if !ok {
+			kept = append(kept, raw)
+			continue
+		}
+		keptFills := make([]any, 0, len(fills))
+		for _, rawFill := range fills {
+			fill, ok := rawFill.(map[string]any)
+			if ok {
+				if filled, known := fill["fill"].(bool); known && !filled {
+					removed++
+					continue
+				}
+			}
+			keptFills = append(keptFills, rawFill)
+		}
+		if len(keptFills) == 0 {
+			continue
+		}
+		copy := make(map[string]any, len(poured))
+		for key, value := range poured {
+			copy[key] = value
+		}
+		copy["fills"] = keptFills
+		kept = append(kept, copy)
+	}
+	snap.Copper.Poured = kept
+	return removed
+}
+
 func TestLegacyPublicDumpStaysRefused(t *testing.T) {
 	snap := loadSnapshot(t, legacyFixtureSource)
 	if hash, err := boardSnapshotSemanticSHA256(snap); err == nil {
@@ -92,6 +249,31 @@ func TestLegacyPublicDumpStaysRefused(t *testing.T) {
 	}
 	if _, err := boardSnapshotToModel(snap); err == nil {
 		t.Fatal("legacy dump without copper/shape must stay refused; production gate was weakened")
+	}
+}
+
+// TestPublicBoardRawDumpConvertsExactly proves the production adapter handles
+// the un-simplified live dump, including the two large materialized pours.
+// The committed solver fixture is simplified for reviewability; this test keeps
+// the exact filled-copper path covered. Unfilled thermal strokes are the same
+// area-only-model omission the fixture records in partial[].
+func TestPublicBoardRawDumpConvertsExactly(t *testing.T) {
+	snap := loadSnapshot(t, publicFixtureSource)
+	if removed := dropUnfilledPouredStrokes(snap); removed == 0 {
+		t.Fatal("expected unfilled thermal strokes in the live dump")
+	}
+	hash, err := boardSnapshotSemanticSHA256(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.SemanticSHA256 = hash
+	board, err := boardSnapshotToModel(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(board.Regions) != 16 || len(board.Tracks) != 291 || len(board.Vias) != 130 {
+		t.Fatalf("raw live dump lost copper: regions=%d tracks=%d vias=%d",
+			len(board.Regions), len(board.Tracks), len(board.Vias))
 	}
 }
 
