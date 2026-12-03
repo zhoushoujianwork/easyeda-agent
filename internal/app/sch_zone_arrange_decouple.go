@@ -49,6 +49,9 @@ type zaNetSource struct {
 func zaGeneratedNet(pins []string, pinCount map[string]int) string {
 	best := ""
 	for _, p := range pins {
+		if zaIsShortPart(strings.SplitN(p, ":", 2)[0]) {
+			continue // a placed short symbol is not what a net is named after
+		}
 		if best == "" {
 			best = p
 			continue
@@ -190,7 +193,11 @@ func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, src zaNetSource
 	}
 	var cand []*tree
 	for _, t := range trees {
-		if t.ok && len(t.pins) > 0 {
+		real := false
+		for _, p := range t.pins {
+			real = real || !zaIsShortPart(p.desig)
+		}
+		if t.ok && real { // a tree that joins only short symbols has no part to rebuild from
 			cand = append(cand, t)
 		}
 	}
@@ -397,7 +404,9 @@ func zaRegisterAutoGroups(st *pcbStageState, docUUID string, out *zoneArrangeOut
 		}
 		g := &schGroup{ID: nextGroupID(groups), Name: name, At: nowRFC3339()}
 		for _, m := range z.Groups {
-			g.Members = append(g.Members, m.Designator)
+			if !zaIsShortPart(m.Designator) { // a stand-in, not a designator on the page
+				g.Members = append(g.Members, m.Designator)
+			}
 		}
 		if len(g.Members) == 0 {
 			continue
