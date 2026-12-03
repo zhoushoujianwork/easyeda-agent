@@ -239,6 +239,21 @@ func TestPolygonSourceContoursParsesEasyEDARectangle(t *testing.T) {
 	}
 }
 
+func TestParseCopperAreaObstaclesRejectsUnfilledPouredStroke(t *testing.T) {
+	poured := []any{map[string]any{
+		"primitiveId": "pour", "net": "GND", "layer": 1.0,
+		"fills": []any{map[string]any{
+			"id":     "thermal-spoke",
+			"fill":   false,
+			"source": []any{0.0, 0.0, "L", 10.0, 0.0, 10.0, 10.0, 0.0, 0.0},
+		}},
+	}}
+	_, err := parseCopperAreaObstacles(nil, poured)
+	if err == nil || !strings.Contains(err.Error(), "unfilled stroke") {
+		t.Fatalf("unfilled poured stroke must fail closed, got %v", err)
+	}
+}
+
 func TestPolygonEquivalenceRejectsSameBBoxDifferentContourAndHoleDirection(t *testing.T) {
 	rect := []any{0.0, 0.0, "L", 100.0, 0.0, 100.0, 100.0, 0.0, 100.0, 0.0, 0.0}
 	reversedRect := []any{0.0, 0.0, "L", 0.0, 100.0, 100.0, 100.0, 100.0, 0.0, 0.0, 0.0}
