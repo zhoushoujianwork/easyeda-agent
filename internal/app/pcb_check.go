@@ -24,6 +24,7 @@ import (
 	"io"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/zhoushoujianwork/easyeda-agent/internal/blocks"
@@ -109,14 +110,38 @@ type pcbPadP struct {
 	// serves the Hole↔Track rule only (findHoleToTrackViolations).
 	Hole *pcbHoleGeometry
 	// Contours is the exact straight-edged outline of a POLYGON pad in absolute
-	// board mil. It serves exact clearance (pcbExactPadSegmentGap) only; pad
-	// contact/net-path inspection still reports POLYGON as unsupported.
+	// board mil. pcb check measures clearance and pad contact on it
+	// (pcbPadCopperTouches); net-path still reports POLYGON as unsupported.
 	Contours [][][2]float64
 }
 
 // exactClearanceKnown reports whether pcbExactPadSegmentGap can measure the pad.
 func (p pcbPadP) exactClearanceKnown() bool {
-	return p.ShapeOK || p.Shape == "POLYGON" && !p.SpecialPad && len(p.Contours) > 0
+	return p.ShapeOK || p.exactPolygon()
+}
+
+// exactPolygon is a straight-edged POLYGON pad whose copper is its contour.
+func (p pcbPadP) exactPolygon() bool {
+	return p.Shape == "POLYGON" && !p.SpecialPad && len(p.Contours) > 0
+}
+
+// pcbPadCopperTouches reports whether the point lies within radius of the pad's
+// source-backed copper; known is false when the copper shape is not
+// source-backed (legacy width/height or unsupported shape).
+func pcbPadCopperTouches(p pcbPadP, x, y, radius float64) (touches, known bool) {
+	if p.ShapeOK {
+		pad := pcbNetPathNode{
+			kind: "pad", net: p.Net, layer: p.Layer, x: p.X, y: p.Y,
+			w: p.ShapeW, h: p.ShapeH, rotation: p.Rotation, shape: p.Shape,
+			shapeRound: p.ShapeRound, shapeSides: p.ShapeSides,
+		}
+		return pointTouchesPad(x, y, pad, radius), true
+	}
+	if p.exactPolygon() {
+		pt := [2]float64{x, y}
+		return copperAreaSegmentDistance(pcbCopperArea{Contours: p.Contours}, pt, pt) <= radius+netPathGeomEps, true
+	}
+	return false, false
 }
 
 // halfExt is the pad's half-extent (mil) for center-distance clearance math —
@@ -269,9 +294,64 @@ type pcbCheckSummary struct {
 	// 插拔通道禁布：器件挡在卧贴插口的开口前方，插头进不来。
 	ConnectorMatingBlocked int `json:"connectorMatingBlocked"`
 	ConnectorOpeningInward int `json:"connectorOpeningInward"`
-	Errors                 int `json:"errors"`
-	Warnings               int `json:"warnings"`
-	Total                  int `json:"total"`
+	// Level totals come only from tallyPcbCheckLevels: errors+warnings+infos
+	// == total == len(findings)+omitted. Omitted findings are ERROR-level
+	// clearance violations beyond the listing cap; they are counted, not listed.
+	Errors   int `json:"errors"`
+	Warnings int `json:"warnings"`
+	Infos    int `json:"infos"`
+	Omitted  int `json:"omitted,omitempty"`
+	Total    int `json:"total"`
+}
+
+// pcbCheckClearanceListCap bounds how many clearance findings a report lists,
+// so a wall of violations cannot drown the rest. The remainder is counted in
+// Summary.Omitted (and Summary.Clearance), never dropped from the totals.
+const pcbCheckClearanceListCap = 40
+
+// pcbRuleEps absorbs floating-point noise when a measured gap equals the rule
+// (6.0 vs 6 mil): native DRC passes such boundary cases, so must we.
+const pcbRuleEps = 0.01
+
+// tallyPcbCheckLevels derives the level totals from the findings, so a rule
+// can never be counted at the wrong level or twice. Unknown levels count as
+// warnings so they still block --strict.
+func tallyPcbCheckLevels(rep *pcbCheckReport) {
+	rep.Summary.Errors, rep.Summary.Warnings, rep.Summary.Infos = rep.Summary.Omitted, 0, 0
+	for _, f := range rep.Findings {
+		switch f.Level {
+		case "ERROR":
+			rep.Summary.Errors++
+		case "INFO":
+			rep.Summary.Infos++
+		default:
+			rep.Summary.Warnings++
+		}
+	}
+	rep.Summary.Total = len(rep.Findings) + rep.Summary.Omitted
+}
+
+// addClearanceFindings lists at most pcbCheckClearanceListCap clearance
+// findings and counts the rest in Summary.Omitted, so the totals stay true.
+func addClearanceFindings(rep *pcbCheckReport, findings []pcbCheckFinding) {
+	rep.Summary.Clearance += len(findings)
+	if extra := len(findings) - pcbCheckClearanceListCap; extra > 0 {
+		rep.Summary.Omitted += extra
+		rep.Limitations = append(rep.Limitations, fmt.Sprintf("%d more clearance violation(s) counted in summary but not listed (list capped at %d) — run `pcb drc` for the full set", extra, pcbCheckClearanceListCap))
+		findings = findings[:pcbCheckClearanceListCap]
+	}
+	rep.Findings = append(rep.Findings, findings...)
+}
+
+// fmtMil prints a mil value to 0.01 mil with at least one decimal, so the
+// digits that decide a rule stay visible (6.93 must not read as "7", and 5.98
+// must not read as "6.0" next to a 6 mil rule).
+func fmtMil(v float64) string {
+	out := strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+	if !strings.Contains(out, ".") {
+		out += ".0"
+	}
+	return out
 }
 
 type pcbCheckReport struct {
@@ -300,7 +380,7 @@ func analyzePcbCheckFull(pads []pcbPadP, tracks []pcbTrack, vias []pcbViaP, arcs
 	rep := pcbCheckReport{TrackCount: len(tracks), ViaCount: len(vias), PadCount: len(pads)}
 	legacyPadGeometry, unknownPadGeometry := 0, 0
 	for _, p := range pads {
-		if p.ShapeOK {
+		if p.exactClearanceKnown() {
 			continue
 		}
 		if p.ShapeIssue != "" {
@@ -379,15 +459,8 @@ func analyzePcbCheckFull(pads []pcbPadP, tracks []pcbTrack, vias []pcbViaP, arcs
 		case "fiducial-missing":
 			rep.Summary.FiducialMissing++
 		}
-		switch f.Level {
-		case "ERROR":
-			rep.Summary.Errors++
-			rep.Summary.Warnings++
-		case "WARN":
-			rep.Summary.Warnings++
-		}
 	}
-	rep.Summary.Total = len(rep.Findings)
+	tallyPcbCheckLevels(&rep)
 	rep.Passed = rep.Summary.Total == 0
 	return rep
 }
@@ -479,8 +552,9 @@ func anchored(px, py float64, self, layer int, net string, tracks []pcbTrack, vi
 }
 
 // pcbPadAnchorsPoint is fail-closed for pad copper. New connectors expose the
-// native shape, so rotated RECT/rounded RECT and OVAL use their real geometry and
-// ELLIPSE/NGON use the net-path conservative geometry. Legacy connectors expose
+// native shape, so rotated RECT/rounded RECT and OVAL use their real geometry,
+// ELLIPSE/NGON use the net-path conservative geometry and a straight-edged
+// POLYGON uses its exact contour. Legacy connectors expose
 // only width/height: at cardinal rotations an axis-aligned ellipse lies inside
 // RECT/OVAL/ELLIPSE native pads; at other rotations an inscribed circle avoids
 // treating an AABB corner as copper. With no size, only center coincidence counts.
@@ -491,13 +565,8 @@ func pcbPadAnchorsPoint(p pcbPadP, px, py float64, layer int, net string, contac
 	if net == "" || p.Net != net {
 		return math.Hypot(p.X-px, p.Y-py) <= pcbCoincEps
 	}
-	if p.ShapeOK {
-		pad := pcbNetPathNode{
-			kind: "pad", net: p.Net, layer: p.Layer, x: p.X, y: p.Y,
-			w: p.ShapeW, h: p.ShapeH, rotation: p.Rotation, shape: p.Shape,
-			shapeRound: p.ShapeRound, shapeSides: p.ShapeSides,
-		}
-		return pointTouchesPad(px, py, pad, contactRadius)
+	if touches, known := pcbPadCopperTouches(p, px, py, contactRadius); known {
+		return touches
 	}
 	if p.W <= 0 || p.H <= 0 {
 		return math.Hypot(p.X-px, p.Y-py) <= pcbCoincEps
@@ -644,15 +713,10 @@ func acuteVertexInsideSameNetPad(x, y float64, net string, layer int, pads []pcb
 		return false
 	}
 	for _, p := range pads {
-		if !p.ShapeOK || p.Net != net || !padLayerMatches(p.Layer, layer) {
+		if p.Net != net || !padLayerMatches(p.Layer, layer) {
 			continue
 		}
-		pad := pcbNetPathNode{
-			kind: "pad", net: p.Net, layer: p.Layer, x: p.X, y: p.Y,
-			w: p.ShapeW, h: p.ShapeH, rotation: p.Rotation, shape: p.Shape,
-			shapeRound: p.ShapeRound, shapeSides: p.ShapeSides,
-		}
-		if pointTouchesPad(x, y, pad, 0) {
+		if touches, _ := pcbPadCopperTouches(p, x, y, 0); touches {
 			return true
 		}
 	}
@@ -820,21 +884,14 @@ func findTrackOverPad(tracks []pcbTrack, pads []pcbPadP) []pcbCheckFinding {
 // foreground-only native DRC. Pads use their REAL half-extent when the connector
 // reports width/height (halfExt(), nominal fallback for old connectors / polygon
 // pads); vias use their real outer radius. Capped so a wall of violations can't
-// drown the report — the count says how many were cut.
+// drown the report: `pcb check` lists the first pcbCheckClearanceListCap and
+// counts the rest. This function itself returns every violation.
 func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, slots []pcbSlotP, clearance, trackTrackClearance float64) []pcbCheckFinding {
 	if trackTrackClearance <= 0 {
 		trackTrackClearance = clearance // compatibility for callers without a pair-specific rule
 	}
-	const cap = 40
 	var out []pcbCheckFinding
-	dropped := 0
-	add := func(f pcbCheckFinding) {
-		if len(out) < cap {
-			out = append(out, f)
-		} else {
-			dropped++
-		}
-	}
+	add := func(f pcbCheckFinding) { out = append(out, f) }
 	isEnd := func(x, y, x1, y1, x2, y2 float64) bool {
 		return math.Hypot(x-x1, y-y1) <= pcbCoincEps || math.Hypot(x-x2, y-y2) <= pcbCoincEps
 	}
@@ -858,7 +915,7 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 			// pad edge to the track's edge, not its centerline (#310). route-short's
 			// hopFeasible gates on the same measure.
 			edgeD := pcbCheckPadGap(p, [2]float64{t.X1, t.Y1}, [2]float64{t.X2, t.Y2}, centerD) - t.Width/2
-			if edgeD >= clearance {
+			if edgeD+pcbRuleEps >= clearance {
 				continue
 			}
 			ref := p.Designator
@@ -869,7 +926,7 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 				Type: "clearance", Level: "ERROR", Net: t.Net, Layer: t.Layer,
 				Designator: p.Designator, Primitives: []string{t.ID},
 				At:      &pcbXY{round2(p.X), round2(p.Y)},
-				Message: fmt.Sprintf("track (net %s) runs %.1fmil from pad %s (net %s) — under the %.0fmil spacing rule", t.Net, math.Max(edgeD, 0), ref, p.Net, clearance) + docRule("1.1", "最小间距"),
+				Message: fmt.Sprintf("track (net %s) runs %smil from pad %s (net %s) — under the %smil spacing rule", t.Net, fmtMil(math.Max(edgeD, 0)), ref, p.Net, fmtMil(clearance)) + docRule("1.1", "最小间距"),
 			})
 		}
 		for _, v := range vias {
@@ -885,13 +942,13 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 			// under the 6mil rule" — #43 regression); the gap a human/agent
 			// must widen is the edge gap.
 			edgeD := segPtDist(v.X, v.Y, t.X1, t.Y1, t.X2, t.Y2) - v.Dia/2 - t.Width/2
-			if edgeD >= clearance {
+			if edgeD+pcbRuleEps >= clearance {
 				continue
 			}
 			add(pcbCheckFinding{
 				Type: "clearance", Level: "ERROR", Net: t.Net, Layer: t.Layer,
 				Primitives: []string{t.ID, v.ID}, At: &pcbXY{round2(v.X), round2(v.Y)},
-				Message: fmt.Sprintf("track (net %s) runs %.1fmil from via (net %s) — under the %.0fmil spacing rule", t.Net, math.Max(edgeD, 0), v.Net, clearance) + docRule("1.1", "最小间距"),
+				Message: fmt.Sprintf("track (net %s) runs %smil from via (net %s) — under the %smil spacing rule", t.Net, fmtMil(math.Max(edgeD, 0)), v.Net, fmtMil(clearance)) + docRule("1.1", "最小间距"),
 			})
 		}
 	}
@@ -913,12 +970,12 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 			// flagging the near-misses beside them. Crossing copper is the worst
 			// case, so it must always report.
 			centerD := segSegDist(a.X1, a.Y1, a.X2, a.Y2, b.X1, b.Y1, b.X2, b.Y2)
-			if edgeD := centerD - a.Width/2 - b.Width/2; edgeD < trackTrackClearance {
+			if edgeD := centerD - a.Width/2 - b.Width/2; edgeD+pcbRuleEps < trackTrackClearance {
 				mx, my := (a.X1+a.X2)/2, (a.Y1+a.Y2)/2
 				add(pcbCheckFinding{
 					Type: "clearance", Level: "ERROR", Nets: uniqStr([]string{a.Net, b.Net}), Layer: a.Layer,
 					Primitives: []string{a.ID, b.ID}, At: &pcbXY{round2(mx), round2(my)},
-					Message: fmt.Sprintf("tracks (net %s / %s) run %.1fmil apart — under the %.0fmil track-to-track spacing rule", a.Net, b.Net, math.Max(edgeD, 0), trackTrackClearance) + docRule("1.1", "最小间距"),
+					Message: fmt.Sprintf("tracks (net %s / %s) run %smil apart — under the %smil track-to-track spacing rule", a.Net, b.Net, fmtMil(math.Max(edgeD, 0)), fmtMil(trackTrackClearance)) + docRule("1.1", "最小间距"),
 				})
 			}
 		}
@@ -935,7 +992,7 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 			}
 			c := [2]float64{v.X, v.Y}
 			d := pcbCheckPadGap(p, c, c, math.Hypot(v.X-p.X, v.Y-p.Y)) - v.Dia/2
-			if d < clearance {
+			if d+pcbRuleEps < clearance {
 				ref := p.Designator
 				if p.Number != "" {
 					ref += "." + p.Number
@@ -944,7 +1001,7 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 					Type: "clearance", Level: "ERROR", Nets: uniqStr([]string{v.Net, p.Net}),
 					Designator: p.Designator, Primitives: []string{v.ID},
 					At:      &pcbXY{round2(v.X), round2(v.Y)},
-					Message: fmt.Sprintf("via (net %s) sits ~%.1fmil from pad %s (net %s) — under the %.0fmil spacing rule", v.Net, math.Max(d, 0), ref, p.Net, clearance) + docRule("1.1", "最小间距"),
+					Message: fmt.Sprintf("via (net %s) sits ~%smil from pad %s (net %s) — under the %smil spacing rule", v.Net, fmtMil(math.Max(d, 0)), ref, p.Net, fmtMil(clearance)) + docRule("1.1", "最小间距"),
 				})
 			}
 		}
@@ -955,11 +1012,11 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 			if a.Net == b.Net {
 				continue
 			}
-			if d := math.Hypot(a.X-b.X, a.Y-b.Y) - a.Dia/2 - b.Dia/2; d < clearance {
+			if d := math.Hypot(a.X-b.X, a.Y-b.Y) - a.Dia/2 - b.Dia/2; d+pcbRuleEps < clearance {
 				add(pcbCheckFinding{
 					Type: "clearance", Level: "ERROR", Nets: uniqStr([]string{a.Net, b.Net}),
 					Primitives: []string{a.ID, b.ID}, At: &pcbXY{round2(a.X), round2(a.Y)},
-					Message: fmt.Sprintf("vias (net %s / %s) sit ~%.1fmil apart — under the %.0fmil spacing rule", a.Net, b.Net, math.Max(d, 0), clearance) + docRule("1.1", "最小间距"),
+					Message: fmt.Sprintf("vias (net %s / %s) sit ~%smil apart — under the %smil spacing rule", a.Net, b.Net, fmtMil(math.Max(d, 0)), fmtMil(clearance)) + docRule("1.1", "最小间距"),
 				})
 			}
 		}
@@ -972,12 +1029,12 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 			if strings.TrimSpace(t.Net) == "" {
 				continue
 			}
-			if d := rectSegDist(s.MinX, s.MinY, s.MaxX, s.MaxY, t.X1, t.Y1, t.X2, t.Y2) - t.Width/2; d < slotClr {
+			if d := rectSegDist(s.MinX, s.MinY, s.MaxX, s.MaxY, t.X1, t.Y1, t.X2, t.Y2) - t.Width/2; d+pcbRuleEps < slotClr {
 				mx, my := (t.X1+t.X2)/2, (t.Y1+t.Y2)/2
 				add(pcbCheckFinding{
 					Type: "clearance", Level: "ERROR", Net: t.Net, Layer: t.Layer,
 					Primitives: []string{s.ID, t.ID}, At: &pcbXY{round2(mx), round2(my)},
-					Message: fmt.Sprintf("track (net %s) runs ~%.1fmil from a board cutout/slot — under the %.0fmil copper-to-cutout rule", t.Net, math.Max(d, 0), slotClr) + docRule("1.1", "最小间距"),
+					Message: fmt.Sprintf("track (net %s) runs ~%smil from a board cutout/slot — under the %smil copper-to-cutout rule", t.Net, fmtMil(math.Max(d, 0)), fmtMil(slotClr)) + docRule("1.1", "最小间距"),
 				})
 			}
 		}
@@ -985,20 +1042,14 @@ func findClearanceViolations(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, 
 			if strings.TrimSpace(v.Net) == "" {
 				continue
 			}
-			if d := rectPtDist(s.MinX, s.MinY, s.MaxX, s.MaxY, v.X, v.Y) - v.Dia/2; d < slotClr {
+			if d := rectPtDist(s.MinX, s.MinY, s.MaxX, s.MaxY, v.X, v.Y) - v.Dia/2; d+pcbRuleEps < slotClr {
 				add(pcbCheckFinding{
 					Type: "clearance", Level: "ERROR", Net: v.Net,
 					Primitives: []string{s.ID, v.ID}, At: &pcbXY{round2(v.X), round2(v.Y)},
-					Message: fmt.Sprintf("via (net %s) sits ~%.1fmil from a board cutout/slot — under the %.0fmil copper-to-cutout rule", v.Net, math.Max(d, 0), slotClr) + docRule("1.1", "最小间距"),
+					Message: fmt.Sprintf("via (net %s) sits ~%smil from a board cutout/slot — under the %smil copper-to-cutout rule", v.Net, fmtMil(math.Max(d, 0)), fmtMil(slotClr)) + docRule("1.1", "最小间距"),
 				})
 			}
 		}
-	}
-	if dropped > 0 {
-		out = append(out, pcbCheckFinding{
-			Type: "clearance", Level: "ERROR",
-			Message: fmt.Sprintf("+%d more clearance violation(s) not listed (capped at %d) — run `pcb drc` for the full set", dropped, cap),
-		})
 	}
 	return out
 }
@@ -1036,14 +1087,14 @@ func findHoleToTrackViolations(tracks []pcbTrack, pads []pcbPadP, holeToTrack fl
 				continue
 			}
 			d := h.segmentGap([2]float64{t.X1, t.Y1}, [2]float64{t.X2, t.Y2}) - t.Width/2
-			if d >= holeToTrack {
+			if d+pcbRuleEps >= holeToTrack {
 				continue
 			}
 			out = append(out, pcbCheckFinding{
 				Type: "clearance", Level: "ERROR", Net: t.Net, Layer: t.Layer,
 				Designator: p.Designator, Primitives: []string{t.ID},
 				At:      &pcbXY{round2(h.CenterX), round2(h.CenterY)},
-				Message: fmt.Sprintf("track (net %s) runs %.1fmil from the drill of pad %s — under the %.1fmil hole-to-track rule", t.Net, math.Max(d, 0), ref, holeToTrack) + docRule("1.1", "最小间距"),
+				Message: fmt.Sprintf("track (net %s) runs %smil from the drill of pad %s — under the %smil hole-to-track rule", t.Net, fmtMil(math.Max(d, 0)), ref, fmtMil(holeToTrack)) + docRule("1.1", "最小间距"),
 			})
 		}
 	}
@@ -1951,12 +2002,8 @@ func runPcbCheck(cfg *appConfig, window string, couplingW float64, checkSpec *sp
 		renderPcbCheckReport(*rep, stdout)
 	}
 
-	// Warnings historically includes ERROR findings. Check Errors as well so a
-	// live-only rule cannot accidentally bypass strict mode via counter drift.
-	blocking := rep.Summary.Warnings
-	if rep.Summary.Errors > blocking {
-		blocking = rep.Summary.Errors
-	}
+	// --strict blocks on every ERROR and WARN finding (INFO stays advisory).
+	blocking := rep.Summary.Errors + rep.Summary.Warnings
 	if strict && blocking > 0 {
 		return fmt.Errorf("pcb check: %d issue(s) (--strict)", blocking)
 	}
@@ -2034,20 +2081,11 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 		fmt.Fprintf(stderr, "warning: clearance check runs without slot/cutout data (%v)\n", serr)
 		slots = nil
 	}
-	for _, f := range findClearanceViolations(tracks, pads, vias, slots, clearance, rules.clearanceTrackTrackMil) {
-		rep.Findings = append(rep.Findings, f)
-		rep.Summary.Clearance++
-		rep.Summary.Errors++
-		rep.Summary.Warnings++
-		rep.Summary.Total++
-	}
+	addClearanceFindings(&rep, findClearanceViolations(tracks, pads, vias, slots, clearance, rules.clearanceTrackTrackMil))
 	holeFindings, holeLimits := findHoleToTrackViolations(tracks, pads, rules.holeToTrackMil)
 	for _, f := range holeFindings {
 		rep.Findings = append(rep.Findings, f)
 		rep.Summary.Clearance++
-		rep.Summary.Errors++
-		rep.Summary.Warnings++
-		rep.Summary.Total++
 	}
 	rep.Limitations = append(rep.Limitations, holeLimits...)
 	// R15 (#118): netless embedded vias re-materialize on every reload, so this
@@ -2055,10 +2093,7 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 	for _, f := range findNetlessViaInPad(pads, vias) {
 		rep.Findings = append(rep.Findings, f)
 		rep.Summary.NetlessViaInPad++
-		rep.Summary.Warnings++
-		rep.Summary.Total++
 	}
-	rep.Passed = rep.Summary.Total == 0
 
 	// Copper-near-edge is a LIVE-only rule (needs the board outline). The floor is
 	// the live copper-to-edge rule (fallback: JLC routed-edge 8mil, doc §5.1
@@ -2077,10 +2112,7 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 		for _, f := range findCopperNearEdge(tracks, vias, outline, edgeClr) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.CopperNearEdge++
-			rep.Summary.Warnings++
-			rep.Summary.Total++
 		}
-		rep.Passed = rep.Summary.Total == 0
 	}
 
 	// Zone-violation is a LIVE-only rule (issue #126): claimed parts must sit in
@@ -2099,10 +2131,7 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 				} else {
 					rep.Summary.ZoneViolation++
 				}
-				rep.Summary.Warnings++
-				rep.Summary.Total++
 			}
-			rep.Passed = rep.Summary.Total == 0
 		}
 	}
 
@@ -2120,36 +2149,21 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 		for _, f := range findInternalOnEdge(conns, connSnap.Outline) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.InternalOnEdge++
-			if f.Level != "INFO" {
-				rep.Summary.Warnings++
-			}
-			rep.Summary.Total++
 		}
 		for _, f := range findConnectorPlugClearance(conns, connSnap.Outline) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.ConnectorPlugClearance++
-			if f.Level != "INFO" {
-				rep.Summary.Warnings++
-			}
-			rep.Summary.Total++
 		}
 		// 插拔通道禁布（mating corridor）：与上两条共用同一次连接器判读。
 		for _, f := range findConnectorMatingBlocked(conns, connSnap.Components, connSnap.Outline) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.ConnectorMatingBlocked++
-			if f.Level != "INFO" {
-				rep.Summary.Warnings++
-			}
-			rep.Summary.Total++
 		}
 		// 贴边插口开口朝内（#231）：同一次判读，与规则③互补（通道空着也要报）。
 		for _, f := range findConnectorOpeningInward(conns) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.ConnectorOpeningInward++
-			rep.Summary.Warnings++
-			rep.Summary.Total++
 		}
-		rep.Passed = rep.Summary.Total == 0
 	}
 
 	// Missing antenna geometry/layers is an incomplete check, not an empty pass.
@@ -2165,10 +2179,7 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 			}
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.AntennaKeepout++
-			rep.Summary.Warnings++
-			rep.Summary.Total++
 		}
-		rep.Passed = rep.Summary.Total == 0
 	}
 
 	// Visible silk outside the board outline is not printed (live 2026-10-13:
@@ -2183,10 +2194,7 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 		for _, f := range findSilkOffBoard(silk, board) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.SilkOffBoard++
-			rep.Summary.Warnings++
-			rep.Summary.Total++
 		}
-		rep.Passed = rep.Summary.Total == 0
 	}
 
 	// Netless-pour + via-crosses-plane + floating-track-island + power-not-poured
@@ -2209,8 +2217,6 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 		for _, f := range findNetlessPours(pours) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.NetlessPours++
-			rep.Summary.Warnings++
-			rep.Summary.Total++
 		}
 		if len(planes) > 0 {
 			for _, f := range findViaCrossesPlane(vias, planes) {
@@ -2219,17 +2225,11 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 				// #110: the plane-net-unknown finding is INFO (a reload artifact,
 				// not a defect) — it stays in the summary/total but must not trip
 				// --strict, which gates on Summary.Warnings.
-				if f.Level != "INFO" {
-					rep.Summary.Warnings++
-				}
-				rep.Summary.Total++
 			}
 		}
 		for _, f := range findFloatingTrackIslands(tracks, vias, pads, pours, arcs) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.FloatingIslands++
-			rep.Summary.Warnings++
-			rep.Summary.Total++
 		}
 		// power-not-poured (能力 B) + width-under-spec (能力 A) — both WARN, both
 		// gate under --strict. Share pouredNets so a thin stitch stub on a poured
@@ -2245,20 +2245,14 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 		for _, f := range findPowerNotPoured(pads, pouredNets, blindPlanes) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.PowerNotPoured++
-			if f.Level != "INFO" {
-				rep.Summary.Warnings++
-			}
-			rep.Summary.Total++
 		}
 		for _, f := range findWidthUnderSpec(tracks, pads, vias, netClassWidthTable(rules)) {
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.WidthUnderSpec++
-			rep.Summary.Warnings++
-			rep.Summary.Total++
 		}
-		rep.Passed = rep.Summary.Total == 0
 	}
 
+	tallyPcbCheckLevels(&rep)
 	rep.Passed = rep.Summary.Total == 0 && !rep.Incomplete
 	rep.Limitations = uniqueStrings(rep.Limitations)
 	return &rep, nil
@@ -2287,7 +2281,7 @@ func fetchPcbPadsWithCoverage(cfg *appConfig, window string) ([]pcbPadP, pcbGeom
 	if err != nil {
 		return nil, pcbGeometryCoverage{}, err
 	}
-	coverage := pcbReadbackCoverage(res.Result, false)
+	coverage := pcbReadbackCoverageFor(res.Result, false, true)
 	snapshot := &boardSnapshot{Components: parseBoardComponents(res.Result)}
 	return snapshot.toCheckPads(), coverage, nil
 }
@@ -2654,8 +2648,8 @@ func renderPcbCheckReport(rep pcbCheckReport, w io.Writer) {
 		fmt.Fprintln(w, "  ✓ no DFM issues found")
 		return
 	}
-	fmt.Fprintf(w, "  ERROR=%d WARN=%d  |  dangling=%d acute=%d nonOrtho=%d overPad=%d clearance=%d silkFlipped=%d overlapVia=%d singleLayerVia=%d widthMismatch=%d dupSegment=%d coupling=%d antennaKeepout=%d netlessPour=%d viaCrossesPlane=%d floatingIsland=%d powerNotPoured=%d netlessViaInPad=%d widthUnderSpec=%d silkOverPad=%d silkOffBoard=%d decapTooFar=%d viaInPad=%d copperNearEdge=%d fiducialMissing=%d zoneViolation=%d zoneClaimsStale=%d internalOnEdge=%d plugClearance=%d matingBlocked=%d openingInward=%d\n",
-		s.Errors, s.Warnings-s.Errors,
+	fmt.Fprintf(w, "  ERROR=%d WARN=%d INFO=%d  |  dangling=%d acute=%d nonOrtho=%d overPad=%d clearance=%d silkFlipped=%d overlapVia=%d singleLayerVia=%d widthMismatch=%d dupSegment=%d coupling=%d antennaKeepout=%d netlessPour=%d viaCrossesPlane=%d floatingIsland=%d powerNotPoured=%d netlessViaInPad=%d widthUnderSpec=%d silkOverPad=%d silkOffBoard=%d decapTooFar=%d viaInPad=%d copperNearEdge=%d fiducialMissing=%d zoneViolation=%d zoneClaimsStale=%d internalOnEdge=%d plugClearance=%d matingBlocked=%d openingInward=%d\n",
+		s.Errors, s.Warnings, s.Infos,
 		s.DanglingEnds, s.AcuteAngles, s.NonOrthogonal, s.TrackOverPad, s.Clearance, s.SilkscreenFlipped, s.OverlappingVias, s.SingleLayerVias, s.WidthMismatches, s.DuplicateSegments, s.ParallelCoupling, s.AntennaKeepout, s.NetlessPours, s.ViaCrossesPlane, s.FloatingIslands, s.PowerNotPoured, s.NetlessViaInPad, s.WidthUnderSpec, s.SilkOverPad, s.SilkOffBoard, s.DecapTooFar, s.ViaInPad, s.CopperNearEdge, s.FiducialMissing, s.ZoneViolation, s.ZoneClaimsStale, s.InternalOnEdge, s.ConnectorPlugClearance, s.ConnectorMatingBlocked, s.ConnectorOpeningInward)
 	for _, f := range rep.Findings {
 		loc := ""

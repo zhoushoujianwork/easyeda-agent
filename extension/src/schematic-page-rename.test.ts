@@ -96,8 +96,8 @@ test('worker-swept read timeout preserves known refusal and ignores late read co
 });
 
 // Issue #55: the host refuses at once until its window has loaded a second page of the schematic.
-function twoPageHost({ current = 'pcb' as string | undefined, refuseUntilOpened = 2, failOpen = '' } = {}) {
-	const names: Record<string, string> = { page: 'old', other: 'P1' }, opened: string[] = [], log: string[] = [];
+function twoPageHost({ current = 'pcb' as string | undefined, refuseUntilOpened = 2, failOpen = '', preopened = [] as string[] } = {}) {
+	const names: Record<string, string> = { page: 'old', other: 'P1' }, opened: string[] = [...preopened], log: string[] = [];
 	let active = current, writes = 0;
 	return { names, opened, log, writes: () => writes, active: () => active, eda: {
 		dmt_Schematic: {
@@ -166,4 +166,22 @@ test('a failed page load skips the second call and still restores the foreground
 		assert.match(JSON.parse((error as ActionError).detail!).recovery.error, /open failed/); return true;
 	}));
 	assert.equal(host.writes(), 1); assert.equal(host.active(), 'pcb');
+});
+
+// #421: both pages are already open, so the #55 load-a-second-page recovery
+// cannot be the cure; report that instead of a misleading recovery and do not
+// navigate or call the host a second time.
+test('a refusal with both pages already open is reported as such and not retried', async () => {
+	const host = twoPageHost({ current: 'page', preopened: ['other', 'page'], refuseUntilOpened: 9 });
+	await withHost(host, () => assert.rejects(renameSchematicPage('page', 'new'), error => {
+		assert.ok(error instanceof ActionError);
+		assert.match(error.message, /already open/);
+		const detail = JSON.parse(error.detail!);
+		assert.equal(detail.recovery, undefined);
+		assert.deepEqual(detail.refusal, { reason: 'host-refused-with-schematic-pages-open', openPages: ['page', 'other'] });
+		assert.deepEqual(detail.hostStates.map((state: { stage: string }) => state.stage), ['first-refusal']);
+		return true;
+	}));
+	assert.deepEqual(host.log, ['rename:page']);
+	assert.equal(host.active(), 'page');
 });

@@ -38,7 +38,7 @@ type ppNet struct {
 // allowStackupChange gates step 3: without it a board with fewer than 4 copper
 // layers is REFUSED rather than re-stacked (T-11). A board that already has 4+
 // copper layers never triggers the gate, since nothing needs changing.
-func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gndAsPlane, dryRun, allowStackupChange bool, stdout, stderr io.Writer) error {
+func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gndAsPlane, allowSignalFallback, dryRun, allowStackupChange bool, stdout, stderr io.Writer) error {
 	// ADR-0004 Decision 4: dry-run 必须纯计算 —— 机械保证,Mutates 派发直接被拒。
 	if dryRun {
 		defer setDispatchDryRun(true)()
@@ -136,7 +136,11 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	if dryRun {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"dryRun": true, "plan": plan, "routeAsTracks": routeAsTracks, "warnings": warnings, "pourRect": rect, "gndAsPlane": gndAsPlane, "gndLayer": gndLayer, "stackup": stackupPlan})
+		gndPlanePlan := "signal-pour"
+		if gndAsPlane {
+			gndPlanePlan = "attempt-plane"
+		}
+		return enc.Encode(map[string]any{"dryRun": true, "plan": plan, "routeAsTracks": routeAsTracks, "warnings": warnings, "pourRect": rect, "gndAsPlane": gndAsPlane, "gndPlanePlan": gndPlanePlan, "signalFallbackAllowed": allowSignalFallback, "gndLayer": gndLayer, "stackup": stackupPlan})
 	}
 
 	// Only the explicit, preflighted upgrade may change the copper-layer count.
@@ -156,10 +160,14 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	if planes, perr := fetchPcbPlaneLayers(staleReadOptIn(cfg, "power-planes 写后回读:stackup.set 之后确认 GND 层当前类型"), window); perr == nil {
 		for _, pl := range planes {
 			if pl.Layer == gndLayer {
-				if _, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
+				res, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
 					"layers": []map[string]any{{"id": gndLayer, "type": "signal"}},
-				}); err != nil {
-					fmt.Fprintf(stderr, "power-planes: could not flip layer %d back to SIGNAL before pouring: %v\n", gndLayer, err)
+				})
+				if err != nil {
+					return fmt.Errorf("flip layer %d from PLANE back to SIGNAL before pouring: %w", gndLayer, err)
+				}
+				if !stackupLayerTypeVerified(res, gndLayer, "SIGNAL") {
+					return fmt.Errorf("layer %d is already PLANE and the host did not apply the SIGNAL flip before pouring; refusing the known netless-pour path (see easyeda-api-sdk#44)", gndLayer)
 				}
 				break
 			}
@@ -273,18 +281,53 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 		routedTrackNets = map[string]any{"nets": routeAsTracks, "tracks": drawn, "vias": viasDrawn}
 	}
 
-	// 4b. Flip the GND inner layer to 内电层/PLANE. The verified recipe is pour-while-
+	// 4b. Flip the GND inner layer to 内电层/PLANE. The supported recipe is pour-while-
 	//     SIGNAL (done above) → flip type → rebuild; the net-bound fill survives and
 	//     DRC stays clean. The power layer stays SIGNAL so its net pour behaves as an
 	//     ordinary positive plane (matches the customer stackup: GND=内电层, VCC=信号层).
+	//
+	//     Do NOT treat the action envelope's ok:true as a successful flip: the host
+	//     can return ok:true with written:false / verified:false (EasyEDA 4.1.100,
+	//     easyeda-api-sdk#44). Verify the per-layer readback, otherwise the command
+	//     would claim a PLANE that does not exist.
 	planeFlipped := false
+	gndPlaneStatus := "signal-pour"
+	gndPlaneReason := ""
+	var gndPlaneResult map[string]any
 	if gndAsPlane {
-		if _, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
+		res, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
 			"layers": []map[string]any{{"id": gndLayer, "type": "plane"}},
-		}); err != nil {
+		})
+		if res != nil {
+			gndPlaneResult = res.Result
+		}
+		if err != nil {
+			gndPlaneStatus = "unsupported"
+			gndPlaneReason = "HOST_MODIFY_LAYER_CALL_FAILED"
+			if res != nil && res.errorCode != "" {
+				gndPlaneReason = res.errorCode
+			}
 			fmt.Fprintf(stderr, "power-planes: could not set layer %d to 内电层/PLANE: %v\n", gndLayer, err)
-		} else {
+		} else if stackupLayerTypeVerified(res, gndLayer, "PLANE") {
 			planeFlipped = true
+			gndPlaneStatus = "plane"
+		} else {
+			gndPlaneStatus = "unsupported"
+			gndPlaneReason = stackupLayerFailureReason(res)
+			if gndPlaneReason == "" {
+				gndPlaneReason = "HOST_MODIFY_LAYER_REJECTED"
+			}
+			fmt.Fprintf(stderr, "power-planes: host did not apply layer %d PLANE (status=%s)\n", gndLayer, gndPlaneReason)
+		}
+		if !planeFlipped {
+			fallbackNote := ""
+			if allowSignalFallback {
+				fallbackNote = " (explicit fallback accepted)"
+			}
+			warnings = append(warnings, fmt.Sprintf(
+				"requested GND 内电层/PLANE on layer %d but the host did not verify it (%s); the poured GND remains a signal-layer pour%s",
+				gndLayer, gndPlaneReason, fallbackNote,
+			))
 		}
 	}
 
@@ -314,14 +357,90 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	}
 	recordPowerPlanesVerdicts(cfg, window, routeAsTracks, planePoured, stderr)
 
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(map[string]any{
+	out := map[string]any{
 		"ok": true, "gndLayer": gndLayer, "powerLayer": powerLayer,
 		"gndAsPlane": gndAsPlane, "gndPlaneFlipped": planeFlipped,
-		"planes": plan, "stitch": stitchStats, "routedAsTracks": routedTrackNets,
+		"gndPlaneStatus": gndPlaneStatus,
+		"planes":         plan, "stitch": stitchStats, "routedAsTracks": routedTrackNets,
 		"warnings": warnings,
-	})
+	}
+	if gndPlaneReason != "" {
+		out["gndPlaneReason"] = gndPlaneReason
+	}
+	if gndPlaneResult != nil {
+		out["gndPlaneResult"] = gndPlaneResult
+	}
+	if gndAsPlane && !planeFlipped {
+		out["partial"] = true
+		if !allowSignalFallback {
+			out["ok"] = false
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(out); err != nil {
+				return err
+			}
+			return fmt.Errorf("power-planes: requested GND 内电层/PLANE on layer %d but the host did not apply it (%s); copper remains a signal-layer GND pour. Re-run with --gnd-plane=false or --allow-signal-fallback to accept that explicitly", gndLayer, gndPlaneReason)
+		}
+		out["degraded"] = true
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+// stackupLayerTypeVerified reads the per-layer result returned by
+// pcb.stackup.set. The action envelope's ok:true only means the handler ran;
+// the host may still have rejected the type change (written:false) or accepted
+// it without applying anything (true-noop). Both must fail verification.
+func stackupLayerTypeVerified(res *actionResult, layer int, wantType string) bool {
+	if res == nil || !res.OK {
+		return false
+	}
+	modified, ok := res.Result["modified"].([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range modified {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, ok := asFloatOK(item["layer"])
+		if !ok || int(id) != layer {
+			continue
+		}
+		verified, _ := item["verified"].(bool)
+		actual, _ := item["actual"].(map[string]any)
+		got, _ := actual["type"].(string)
+		return verified && strings.EqualFold(got, wantType)
+	}
+	return false
+}
+
+func stackupLayerFailureReason(res *actionResult) string {
+	if res == nil || !res.OK {
+		return ""
+	}
+	modified, ok := res.Result["modified"].([]any)
+	if !ok {
+		return ""
+	}
+	for _, raw := range modified {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if reason, ok := item["reason"].(string); ok && reason != "" {
+			return reason
+		}
+		if verified, ok := item["verified"].(bool); ok && verified {
+			continue
+		}
+		if written, ok := item["written"].(bool); ok && !written {
+			return "HOST_MODIFY_LAYER_REJECTED"
+		}
+	}
+	return ""
 }
 
 // recordPowerPlanesVerdicts persists power-planes' two per-run verdicts into the

@@ -189,8 +189,10 @@ handler 已完成，也不证明保存或重载成功；恢复观测、失败命
 PCB 的 `availability` 区分 `not-requested`、`available` 与 `unavailable`；只有库存 getter
 成功返回数组时，空数组才是已知为空。单个焊盘失败仍保留其他焊盘，并保留失败对象与错误。
 原始 `shape` / `specialPad`、角度和 native `uniqueId` 是快照事实；解析器不支持的形状是
-`unsupported`，getter 缺失或异常是 `unknown`，不能混为“无焊盘”。旧宽高快照只能提供
-显式的近似包络。`coverage.complete:false` 不阻止普通诊断或设计动作，但不能作为完整
+`unsupported`，getter 缺失或异常是 `unknown`，不能混为“无焊盘”。
+“当前算法”按命令区分：`pcb check` 在直边 POLYGON 的精确轮廓上判接触与净距，这类焊盘在其
+覆盖中计为已知；`pcb net-path`、布局检查与评分仍报 `unsupported`，含 ARC 边的一律 `unsupported`。
+旧宽高快照只能提供显式的近似包络。`coverage.complete:false` 不阻止普通诊断或设计动作，但不能作为完整
 几何验收通过的证据，显式评分门槛与严格检查必须报告未验证项。
 
 原理图 native netlist 不可用或器件 `netAmbiguous:true` 时，普通 connectivity 转换拒绝把
@@ -364,6 +366,11 @@ daemon、Connector、文件系统或 EasyEDA 对象。
 再检查板框、固定轴、外围所有权与已有铜。移动引起的机械冲突可继续驱动相邻可动组让位。
 搜索耗尽不归因为某个器件阻挡。初始布局阶段提前估算通道方向/容量属于下一项优化，不能
 以这里的局部修复能力宣称已经完成全局拥塞驱动布局。
+
+**A1 统一评价入口** `pcb layout eval` 在固定案例输入与预算下同时记录生产 solve 状态、
+生产独立 `pcbsolve.Check` 结论、以及由 `pkg/pcbsolve/evalcheck` 给出的 witness 判定；后者
+不调用 `Solve`/`Check`/`CheckJoint`，用独立几何算术核对人工路径。witness 只证明受限路径
+集合的可行性，`unsupported` 不等于通过，评价通过也不表示全局最优或现场 EDA 验收。
 
 ### PCB 求解的可行性、最优性与确定性
 
@@ -906,6 +913,7 @@ Agent 组件绑定一致、已解析的器件 UUID 不冲突时，才视为同�
 - **散布电源轨走信号层铺铜,不穿细线**:8 个散布 5V 焊盘无法用细线干净连;焊盘在顶层就**顶层铺一片 net-bound pour** 直连(`pour-fit --net 5V --layer 1`)。**同层多网 pour 靠优先级**:顶层 GND pour 优先级高会把 5V 挤没 → **删掉/降低竞争的 GND 顶层 pour** 让 5V 独占该层(「2 层接地」由 GND 内电层 + 底层 GND pour 兜)。
 - **tier② 原生自动布线** 布信号:route-short 84 clearance 的板,原生路由器 Track-to-Track 降到个位数(推挤/撕绕/规则原生一致);前提=P7.0 关键网/电源先布并 `track-lock`,对话框选「保留 + 只顶底层 + 忽略已在平面的电源网」。
 - **孤立铜清理**:被 `track-lock --all` 锁住的残留短轨桩 rip 不掉 → 先 `track-lock --net X --unlock` 再 `rip-up --net X`。
+- **锁定只改锁位**:`pcb.track.lock` 先用 `toAsync()+reset()` 取精确几何,再把精确字段与 `primitiveLock` 一起传给 `pcb_Primitive*.modify`,不用 `setState+done()` 全量回写,也不只传锁位;现场确认宿主会把未指定几何按 0.1 mil 写回(`24.0199/12.01 → 24/12`,#403)。无精确预读时拒绝写锁。精确读用 `toAsync()+reset()`;`pcb via-list` 默认精确,`--fast` 才是显示值;`pcb dump --include-copper` 也请求精确几何;已取整的孔用 `pcb via-modify` 修复。
 ## 芯片功能 Zone（原理图计算层）
 
 功能 zone 是一个已确认功能核心（芯片、接口或晶振等）与其专属外围的布局所有权边界，不是 Lib 库资产，

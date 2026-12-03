@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.24.0] - 2026-12-03
+
+- 原理图布局（`sch zone-arrange`）能在没有登记功能区、器件之间用导线直连的页面上规划并落地：
+  - `--auto-group`：没入区的器件按核心器件自动分组（芯片、稳压器、连接器各带上自己的外围器件），`--groups <file>` 接收人工改的归属；页上有不在任何组里的器件时拒绝落地（`unzoned`）。
+  - `--decouple-wires`：直连导线改用同名网络端口，每只引脚一个。没有网络名的导线按所连芯片引脚命名（如 `U2_5`），名字在全工程范围查重、被占用就加数字后缀；写着两个网络名的导线以网表里引脚所在的网络为准。输出 `decoupled`。
+  - 短接符：两端都接线的短接符随相连最多的区一起摆放（方案里记作 `SHORT<n>`），带上它整页排不下时留在原位；落位后把两端按原来的网络接回，并要求所有引脚的连通分组与落地前一致。输出 `ties`。
+  - 整页适配：各区首选形态合在一起排不下时，换更紧凑的备选形态重试。
+  - 规划输出 `applyRefusal`：落地硬门对这份方案的预判，预览宿主不用等人点了才知道会被拒绝。
+  - 落地：端子先按引脚在本体上的位置对应；竖脚上横着读的端口用 `connect_pin` 的拐点引出；侧面的端口向外让开同侧相邻的旗；落地成功后把自动分组登记为虚拟组，并把落地过的组记为按标签连接。
+- `sch check` 的 peripheral-not-direct 不再对记为按标签连接的模块报警；新增 `sch group join --group <id> --by labels|wires`。
+- 导线连通按真实线段判断：宿主把一根导线编码成若干独立线段记录，旧判断当成连续折线，会在记录之间凭空连出斜线（两条总线被并成一棵导线树）。
+- `sch place`：放置后重读实际存储的旋转角，宿主存反时改正，改不正就列入 `notApplied` 并非零退出（#423）。
+- `sch page-rename`：同一原理图已打开两页及以上时被宿主拒绝，如实报告 `refusal`，不再做无效恢复（#421）。
+- `pcb dump --include-copper`：从封装源读出封装内 NPTH 定位孔 `footprintHoles`（新增只读动作 `pcb.footprint.holes`，#406）；SMD 焊盘不再带钻孔（#406）。
+- 网络角色按电源旗识别（#424）；`pcb check` 摘要、DRC 上下文与 BOM 拒绝、散热辐条下的布线求解、一键布局最小改进门槛等修复（#404、#405、#407、#409、#411、#412）。
+
+- `pcb.stackup.set` 不再把动作信封 `ok:true` 当作层类型已写入：每个内层返回 `outcome`（verified/already-matches/host-rejected/host-noop/verification-failed）、`reason`、`operations` 和 `layerTypeChangeSupport`，并带 `hostVersion`；类型与名称分开调用，层数变更后重新读取层表，非内层/未启用/锁定层在写前拒绝。
+- `pcb power-planes` 按 `pcb.stackup.set` 的回读验证 PLANE，宿主拒绝类型变更时不再虚报 `gndPlaneFlipped:true`、不再把 GND 记入 `planePouredNets`；默认失败并保留信号层铺铜，`--allow-signal-fallback` 显式接受降级（`degraded:true`），`--gnd-plane=false` 预先选择信号层。
+- 文档记录宿主限制 `easyeda-api-sdk#44`（EasyEDA 4.1.100 同一指纹，issue #402），不再宣称所有版本都能通过 API 翻内电层。
+- 新增连接器动作 `schematic.wire.list`：只读列出当前原理图页全部导线（primitiveId、原始 line、net）。`sch zone-arrange` 等读导线的命令优先用它，旧连接器（`UNKNOWN_ACTION`）才回退到 `debug.exec_js`；其他读取失败照常报错，不回退。
+- `sch zone-arrange` 支持预览后落地：
+  - `--json` 输出新增 `schema`（`easyeda.sch.zone-arrange/v1`）、`pageSemanticSha256`（按区认领、器件、导线与说明尺寸计算，与列举顺序无关）、`wireRead`（`typed` / `debug-exec`）与 `pins`。
+  - `--pins <file>`：固定指定区的区框左下角，其余区围绕它求解；文件绑定页面版本，不一致、区名不在本页、固定位置越出纸面或与图签/其他固定区重叠时拒绝或 `blocked` 并点名。
+  - `--apply --plan <file>`：按先前 `--json` 的方案落地；重读页面后版本或重算方案与文件不一致即拒绝，不改画布。
+  - `--progress-json`：`--apply` 时逐阶段与逐件落位向 stderr 写 JSON 进度事件。
+- PCB 锁定与过孔精度（#403）：
+  - `pcb.track.lock` 先用 `toAsync()+reset()` 取精确几何，再把精确字段与 `primitiveLock` 一起显式传给官方 `pcb_Primitive*.modify`；不再 `setState_PrimitiveLock()+done()` 全量回写，也不再只传锁位（现场确认宿主会把未指定几何按 0.1 mil 写回：`24.0199/12.01 → 24/12`）。无精确预读时拒绝写锁。写后用新鲜 `get()` 回读锁状态，并对比精确几何；`geometryChanged` 或 `failures` 非空时 CLI 退出非零，`unverified` 表示宿主无法精确回读。
+  - 新增 `pcb.via.modify`（`easyeda pcb via-modify`）：按 primitiveId 精确修改孔径/外径/网络/锁并逐字段回读，作为已取整过孔的修复路径。
+  - `pcb.via.list` 新增 `precise`；`easyeda pcb via-list` 默认逐孔精确回读（`--fast` 才接受 SDK 的 0.1 mil 显示取整）。`pcb.line.list` 同样支持 `precise`，`pcb dump --include-copper` 固定请求精确 tracks/vias，无法精确时在 dump `notes` 标注。`24/12` 不再被当作 `24.02/12.01` 的真实落盘尺寸。
+  - 自动测试覆盖：连接器模拟“bulk 读取整、modify 掉写、modify 改几何、reset 不可用”四种宿主，并回归 349 项 `actions.test.ts` / 1454 项完整连接器测试；Go 覆盖锁结果的非零退出。
+  - 现场验证（2026-12-02，EasyEDA 4.1.105 / `ceshi` PCB）：旧版只传锁位的 `modify` 把 `24.0199/12.01` 写成 `24/12`；修复版加锁 → `pcb.save` → `doc reload` → 新 `precise` 回读仍为 `24.0199/12.01` 且 `locked:true`，解锁保存重载后尺寸不变。`pcb.via.modify` 也在同一现场用本分支 daemon/CLI 验证（同尺寸写回 `verified:true`）；被旧路径写坏的孔已按原坐标/网络/尺寸删除重建恢复。
+  - 旧 `pcb dump` 的 `semanticSha256` 会因精确尺寸变化而变化：已有请求/计划须重新取 fresh dump 基线，不能沿用旧的显示取整哈希。
+- 连接器运行时有变化（新增 `schematic.wire.list`、`pcb.footprint.holes`、`pcb.via.modify`，PCB 锁定写入与精确回读，叠层类型校验，放置旋转角复核，页面重命名拒绝报告），需更新连接器；按中版本发布。
+
 ## [1.23.0] - 2026-12-02
 
 - 一键布局（`pcb layout simulate --spread`）：

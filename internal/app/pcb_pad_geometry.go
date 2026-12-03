@@ -18,8 +18,10 @@ import (
 // slots read ±0.0003–0.0007) yields an exact position. Hole rotation is read in
 // radians (live: a vertical USB-C slot reports exactly π/2) and accepted only at
 // whole multiples of π/2; any other value has no verified unit and stays unknown.
-// SLOT length semantics (overall vs. center distance) are not documented; the
-// obstacle model uses a spine of the full length, a superset of both readings.
+// SLOT length is the overall (outer) length, as for an OVAL pad: the live
+// USB-C slot reads ["SLOT", 3.1496, 5.9055] = 0.8 × 1.5 mm, and the same
+// footprint's Excellon slot is a 0.8 mm drill whose end points are 0.70 mm
+// apart (#404). The drill is the stadium of spine length - diameter.
 type pcbHoleGeometry struct {
 	Status      string  `json:"status"` // available | unknown
 	Reason      string  `json:"reason,omitempty"`
@@ -54,7 +56,13 @@ func pcbHoleRotationDeg(r float64) (float64, bool) {
 
 // pcbPadHoleGeometry derives the drill shape of p, or nil when the pad has no
 // hole. Any missing or unverifiable input yields Status "unknown" with a reason.
+// Only MULTI-layer (through-hole) pads are drilled: the host keeps a default
+// hole tuple on single-layer SMD pads (#406: 16P USB-C A1B12 on TOP reports
+// ROUND 14.17 mil) that never reaches the Excellon file, so it is not a drill.
 func pcbPadHoleGeometry(p boardPad) *pcbHoleGeometry {
+	if netPathCopperLayer(p.Layer) {
+		return nil
+	}
 	if p.Hole == nil {
 		if state, declared := p.Availability["hole"]; declared && state != "available" || p.CaptureErrors["hole"] != nil {
 			return &pcbHoleGeometry{Status: "unknown", Units: "mil", Reason: "hole capture failed"}
@@ -89,7 +97,7 @@ func pcbPadHoleGeometry(p boardPad) *pcbHoleGeometry {
 			return g
 		}
 		g.LengthMil = round4(l * pcbHoleTupleUnitMil)
-		g.Model = "conservative stadium: spine = lengthMil, radius = diameterMil/2"
+		g.Model = "stadium: spine = max(0, lengthMil - diameterMil), radius = diameterMil/2"
 	default:
 		g.Reason = fmt.Sprintf("hole type %q is unsupported", kind)
 		return g
@@ -137,7 +145,9 @@ func (g pcbHoleGeometry) segmentGap(a, z [2]float64) float64 {
 	if g.Kind != "SLOT" {
 		return math.Max(0, segPtDist(g.CenterX, g.CenterY, a[0], a[1], z[0], z[1])-r)
 	}
-	hx, hy := rotateVec(g.LengthMil/2, 0, g.RotationDeg)
+	// A length below the diameter cannot be a stadium along this axis; the
+	// circle of the diameter still contains it.
+	hx, hy := rotateVec(math.Max(0, g.LengthMil-g.DiameterMil)/2, 0, g.RotationDeg)
 	return math.Max(0, segSegDist(a[0], a[1], z[0], z[1], g.CenterX-hx, g.CenterY-hy, g.CenterX+hx, g.CenterY+hy)-r)
 }
 

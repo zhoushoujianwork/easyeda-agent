@@ -37,9 +37,9 @@ const (
 	spreadStall           = 30  // annealing steps without a new best before the step halves
 	spreadAttemptsFactor  = 400 // illegal candidates allowed per evaluation of budget (legality is cheap geometry; on a full board most random moves collide)
 	spreadNoBetterMessage = "spread: no better placement found; left in place"
-	spreadProbeTries      = 3     // probe mode: this many first tries all losing parts end the pass
-	spreadRigidTolMil     = 1.0   // a group may come this much closer than its drawn clearance (rounding)
-	spreadMinGain         = 0.005 // a spread must lower the score by at least 0.5% of it
+	spreadProbeTries      = 3    // probe mode: this many first tries all losing parts end the pass
+	spreadRigidTolMil     = 1.0  // a group may come this much closer than its drawn clearance (rounding)
+	spreadMinGain         = 0.05 // a spread that removes no crossing or problem must lower the score by at least 5% of it
 )
 
 type spreadPose struct{ x, y, rot float64 }
@@ -67,6 +67,8 @@ type lsSpreadSummary struct {
 	Skipped     []lsSpreadSkip `json:"skipped,omitempty"` // main chips left out, by designator
 	Before      lsSpreadScore  `json:"before"`
 	After       lsSpreadScore  `json:"after"`
+	// Best is the best candidate a no-better run found but did not take (its gain was too small to move parts for).
+	Best *lsSpreadScore `json:"best,omitempty"`
 }
 
 type spreadSearch struct {
@@ -745,8 +747,12 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 		sum.Outcome = spreadOutcomeNoFit
 		return nil, sum, spreadNoFit(true) // overlapping chips and no legal place for them
 	}
-	if best == nil || !s.gainEnough(baseScore, bestE.score) || len(s.moved(best)) == 0 {
+	if best == nil || !s.gainEnough(baseScore, bestE.score, spreadCountsOf(bestE.res)) || len(s.moved(best)) == 0 {
 		sum.Outcome = spreadOutcomeNoBetter
+		if best != nil && len(s.moved(best)) > 0 && bestE.score < baseScore {
+			_, b := spreadScore(bestE.res, rf)
+			sum.Best = &b
+		}
 		return nil, sum, []lsIssue{{Severity: "P3", Message: spreadNoBetterMessage, Fix: "the chips are already placed better than any spread found; move them by hand if needed"}}
 	}
 	_, sum.After = spreadScore(bestE.res, rf)
@@ -754,15 +760,42 @@ func simSpreadSearch(ap, posed []apComp, opt apOptions, pre apPlanInfo, movable 
 	return s.moved(best), sum, nil
 }
 
-// gainEnough reports whether score is enough below baseScore to move parts for:
-// a gain under spreadMinGain of the score is noise next to the parts it moves
-// (RK3568-1: 10 parts for 8 mil). Repairing overlapping chips needs no minimum.
-func (s *spreadSearch) gainEnough(baseScore, score float64) bool {
-	need := 1e-6
-	if !s.repair {
-		need = math.Max(need, baseScore*spreadMinGain)
+// gainEnough reports whether a candidate is worth moving parts for. Repairing
+// overlapping chips needs no minimum. Otherwise the candidate must remove a P1 or
+// unplaced part, cut crossings or P2 by spreadMinGain of the board's count, or
+// lower the score by at least spreadMinGain of it: a smaller gain is not worth
+// moving every chip and clearing its routing (a sample board: 16 parts moved for
+// 1.6% of airwire, nothing else).
+func (s *spreadSearch) gainEnough(baseScore, score float64, got spreadCounts) bool {
+	return spreadMeaningful(baseScore, score, s.base, got, s.repair)
+}
+
+// spreadMeaningful is the gainEnough rule on plain numbers, so the final result
+// of a spread can be held to it as well as the search's own evaluation.
+func spreadMeaningful(baseScore, score float64, base, got spreadCounts, repair bool) bool {
+	if score > baseScore-1e-6 {
+		return false
 	}
-	return score <= baseScore-need
+	if repair {
+		return true
+	}
+	// A serious problem gone (P1, an unplaced part) always counts. Crossings and P2
+	// count when they fall by spreadMinGain of what the board had (at least one):
+	// on a dense board a handful fewer is noise next to the parts it moves
+	// (C3: 138 parts for 5 of 2024 crossings; RK3568-2: 33 parts for 2 of 8266).
+	if got.p1 < base.p1 || got.unplaced < base.unplaced {
+		return true
+	}
+	if spreadFellEnough(base.crossings, got.crossings) || spreadFellEnough(base.p2, got.p2) {
+		return true
+	}
+	return score <= baseScore*(1-spreadMinGain)
+}
+
+// spreadFellEnough reports whether a count fell from was to now by at least
+// spreadMinGain of was, and by at least one.
+func spreadFellEnough(was, now int) bool {
+	return now < was && float64(was-now) >= math.Max(1, float64(was)*spreadMinGain)
 }
 
 // newSpreadSearch sets up the search over plan p: the current poses, the packed

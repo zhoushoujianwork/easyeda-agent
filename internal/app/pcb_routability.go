@@ -142,7 +142,7 @@ func preparePCBRoutabilityGeometry(snap *boardSnapshot, stepMil, radiusMil float
 	if err != nil {
 		return nil, err
 	}
-	extras, err := pcbBoardCopperExtras(snap, polygonSourceContours, true)
+	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: polygonSourceContours, paths: polygonSourcePaths})
 	if err != nil {
 		return nil, err
 	}

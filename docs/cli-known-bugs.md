@@ -49,6 +49,21 @@ staleRisk 或代替 `save → doc reload → fresh readback`。没有已验证�
 没有 DEVICE 来源时，稀疏搜索结果须经 Device.get 补齐，结合原库限定搜索和同文档原生来源证明身份。冲突、缺证或上下文漂移时拒绝写入；
 回退也需验证原库身份。自动测试与现场保存重载分别记录，不能由工具成功推断制造资格。
 
+## 过孔锁定与 0.1 mil 显示取整（#403）
+
+- 现场（EasyEDA 4.1.105，`ceshi` PCB，2026-12-02）确认：`pcb.via.list` 的普通 bulk 读取把
+  `24.0199/12.01` 显示为 `24/12`；只传 `{primitiveLock}` 的 `pcb_PrimitiveVia.modify` 也会把
+  未指定的几何字段按该显示网格写回，锁后持久化为 `24/12`。旧 `setState+done()` 路径同样。
+- 修复：`pcb.track.lock` 先用 `toAsync()+reset()` 取精确几何，再把精确字段与锁一起显式传给
+  `modify`；无法精确回读时拒绝写锁，不用显示值兜底。`pcb via-list` 默认精确（`--fast` 才用
+  显示值），`pcb dump --include-copper` 固定请求精确 tracks/vias。`pcb.via.modify` 提供按精确
+  孔径/外径修复单孔的 typed 路径。
+- 现场回归：`3V3` 过孔 `24.0199/12.01` 加锁 → 保存 → `doc reload` → 新精确回读仍为
+  `24.0199/12.01`、`locked:true`；解锁后保存重载仍保持尺寸。修复前同一现场把该孔写成
+  `24/12`，已按原坐标/网络/尺寸删除重建恢复；因此本次现场只在恢复后的等价孔上完成新路径验证。
+  `pcb.via.modify` 也在同一现场用本分支 daemon/CLI 执行，`verified:true`、`precision:exact`，
+  保存重载后尺寸不变。
+
 ## 工程缺陷分诊
 
 2026-10-05 用已有 Web 工程作真实回读 fixture，评估的是 easyeda-agent 的采集、

@@ -13,14 +13,25 @@ const CRC32_TABLE = Array.from({ length: 256 }, (_, value) => {
  * images or writing any archive content to disk. Bound decompression as it runs.
  */
 export async function readProjectNativeSourceArchive(file: Blob): Promise<string> {
-	if (!file || file.size <= 0 || file.size > MAX_ARCHIVE_BYTES) throw new Error('official project archive is empty or exceeds 64 MiB');
+	return readNativeSourceArchive(file, 'project', 'epru');
+}
+
+/** Decode the single root .elibu of an official footprint library file
+ * (sys_FileManager.getFootprintFileByFootprintUuid returns an .elibz2 ZIP). */
+export async function readFootprintLibrarySourceArchive(file: Blob): Promise<string> {
+	return readNativeSourceArchive(file, 'footprint library', 'elibu');
+}
+
+async function readNativeSourceArchive(file: Blob, label: string, extension: string): Promise<string> {
+	if (!file || file.size <= 0 || file.size > MAX_ARCHIVE_BYTES) throw new Error(`official ${label} archive is empty or exceeds 64 MiB`);
 	const bytes = await file.arrayBuffer();
-	if (bytes.byteLength !== file.size || bytes.byteLength > MAX_ARCHIVE_BYTES) throw new Error('official project archive size changed while reading');
+	if (bytes.byteLength !== file.size || bytes.byteLength > MAX_ARCHIVE_BYTES) throw new Error(`official ${label} archive size changed while reading`);
 	const zip = await JSZip.loadAsync(bytes);
 	const files = Object.values(zip.files);
-	if (files.length > 2048) throw new Error('official project archive exceeds 2048 entries');
-	const sources = files.filter(f => !f.dir && /^[^/\\]+\.epru$/i.test(f.name));
-	if (sources.length !== 1) throw new Error(`official project archive has ${sources.length} root .epru files; one is required`);
+	if (files.length > 2048) throw new Error(`official ${label} archive exceeds 2048 entries`);
+	const pattern = new RegExp(`^[^/\\\\]+\\.${extension}$`, 'i');
+	const sources = files.filter(f => !f.dir && pattern.test(f.name));
+	if (sources.length !== 1) throw new Error(`official ${label} archive has ${sources.length} root .${extension} files; one is required`);
 	const source = sources[0];
 	const originalName = (source as typeof source & { unsafeOriginalName?: string }).unsafeOriginalName;
 	if (originalName && originalName !== source.name) throw new Error('native source archive path was rewritten');
@@ -76,4 +87,51 @@ export async function readProjectFootprintSourceArchive(
 	documentUuid: string,
 ): Promise<Array<{ footprintUuid: string; documentSource: string }>> {
 	return projectFootprintSourceInventory(await readProjectNativeSourceArchive(file), documentUuid);
+}
+
+/** Footprint-local primitives that place a drill: the footprint's own pads
+ * (to verify the instance transform against captured board pads) and the
+ * fills on the Multi (12) or Hole (47) layer, which the official component API
+ * never returns (#406: TYPE-C-31-M-12 carries its two Ø0.6 mm NPTH pegs as
+ * `FILL layerId 12 path [["CIRCLE", x, y, r]]`). Raw values, footprint mil.
+ */
+export interface FootprintSourceHoles {
+	pads: Array<{ number: string; x: number; y: number; layer: number }>;
+	fills: Array<{ id: string; layer: number; path: unknown }>;
+}
+
+const FOOTPRINT_HOLE_FILL_LAYERS = new Set([12, 47]);
+
+export function parseFootprintSourceHoles(text: string, footprintUuid: string): FootprintSourceHoles {
+	const rows = text.split(/\r?\n/);
+	if (rows.length > 200000) throw new Error('footprint source exceeds 200000 rows');
+	let lastRow = rows.length - 1;
+	while (lastRow >= 0 && !rows[lastRow].trim()) lastRow--;
+	const out: FootprintSourceHoles = { pads: [], fills: [] };
+	let heads = 0;
+	for (const [rowIndex, raw] of rows.entries()) {
+		let line = raw.trim();
+		if (!line) continue;
+		const delimiter = line.indexOf('||');
+		if (delimiter < 0) throw new Error('malformed footprint source row');
+		if (!line.endsWith('|')) {
+			if (rowIndex !== lastRow) throw new Error('unterminated footprint source row before EOF');
+			line += '|';
+		}
+		const header = JSON.parse(line.slice(0, delimiter)) as Record<string, unknown>;
+		const payload = JSON.parse(line.slice(delimiter + 2, -1)) as Record<string, unknown>;
+		if (header.type === 'DOCHEAD') {
+			// A library pack can repeat the DOCHEAD row; every copy must name this footprint.
+			if (payload.docType !== 'FOOTPRINT' || payload.uuid !== footprintUuid) throw new Error('footprint source holds a document other than this footprint');
+			heads++;
+		} else if (header.type === 'PAD') {
+			const { num, centerX, centerY, layerId } = payload;
+			if (typeof num !== 'string' || typeof centerX !== 'number' || typeof centerY !== 'number' || typeof layerId !== 'number') throw new Error('footprint PAD row lacks number/center/layer');
+			out.pads.push({ number: num, x: centerX, y: centerY, layer: layerId });
+		} else if (header.type === 'FILL' && typeof payload.layerId === 'number' && FOOTPRINT_HOLE_FILL_LAYERS.has(payload.layerId)) {
+			out.fills.push({ id: String(header.id ?? ''), layer: payload.layerId, path: payload.path ?? null });
+		}
+	}
+	if (heads === 0) throw new Error('footprint source has no FOOTPRINT DOCHEAD');
+	return out;
 }

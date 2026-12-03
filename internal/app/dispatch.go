@@ -171,6 +171,17 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 		}
 		return silkAlignmentError(action, envelope.Result)
 	}
+	if action == "schematic.component.place" {
+		var envelope struct {
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal(respBody, &envelope); err != nil {
+			return errActionFailed
+		}
+		if err := schPlaceResultError(envelope.Result); err != nil {
+			return err
+		}
+	}
 	if isVerifiedLibraryWrite(action) {
 		var envelope struct {
 			Result map[string]any `json:"result"`
@@ -188,6 +199,15 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 			return errActionFailed
 		}
 		return routeDeleteResultError(action, envelope.Result)
+	}
+	if action == "pcb.track.lock" {
+		var envelope struct {
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal(respBody, &envelope); err != nil {
+			return errActionFailed
+		}
+		return trackLockResultError(action, envelope.Result)
 	}
 	switch action {
 	case "schematic.save", "pcb.save":
@@ -211,6 +231,7 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 			return fmt.Errorf("%s: page rename not verified; preserve this response and read the current page name before any retry", action)
 		}
 	case "schematic.netflag.create", "schematic.power.connect_pin", "pcb.region.create", "pcb.add_component",
+		"pcb.via.modify",
 		"schematic.primitives.delete", "schematic.component.delete", "schematic.pin.disconnect",
 		"board.delete", "pcb.document.delete", "board.new", "pcb.model3d.set_transform", "pcb.model3d.bind":
 		if parsed.Result.Partial || (parsed.Result.Verified != nil && !*parsed.Result.Verified) {
@@ -664,8 +685,11 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 
 	var parsed struct {
 		OK        bool           `json:"ok"`
+		WindowID  string         `json:"windowId,omitempty"`
+		CreatedAt time.Time      `json:"createdAt,omitempty"`
 		Result    map[string]any `json:"result"`
 		Artifacts []artifactRef  `json:"artifacts"`
+		Context   *actionContext `json:"context"`
 		Error     *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -684,7 +708,7 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 		}
 		return nil, libraryWriteFailureError(action, respBody, errActionFailed)
 	}
-	res := &actionResult{OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts}
+	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context}
 	if err := libraryWriteResultError(action, res.Result, respBody); err != nil {
 		return res, err
 	}
@@ -1498,4 +1522,15 @@ func serviceName(body []byte) string {
 		return ""
 	}
 	return payload.Service
+}
+
+// schPlaceResultError turns a placement whose stored state differs from the
+// request (#423: rotation stored mirrored and not correctable) into a failing
+// exit. The part stays on the canvas (#151); the result names what to fix.
+func schPlaceResultError(result map[string]any) error {
+	na, _ := result["notApplied"].([]any)
+	if len(na) == 0 {
+		return nil
+	}
+	return fmt.Errorf("partial apply: placed %v but not as requested (notApplied: %v); the part is on the canvas — fix it with `sch modify` and re-read", result["primitiveId"], na)
 }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import JSZip from 'jszip';
 
-import { readProjectFootprintSourceArchive } from './native-footprint-source';
+import { parseFootprintSourceHoles, readFootprintLibrarySourceArchive, readProjectFootprintSourceArchive } from './native-footprint-source';
 import { projectFootprintSourceInventory, readNativeFootprintSource } from './util';
 
 const pageUuid = '1234567890abcdef';
@@ -75,4 +75,31 @@ test('project source archive: rejects a valid-looking JSON source with a corrupt
 	assert.ok(sourceUuidOffset >= 0);
 	bytes[sourceUuidOffset] = '3'.charCodeAt(0);
 	await assert.rejects(readProjectFootprintSourceArchive(new Blob([raw]), pageUuid), /CRC32/);
+});
+
+// #406: TYPE-C-31-M-12 carries its two Ø0.6 mm NPTH pegs as Multi-layer CIRCLE
+// fills, which the component API never returns; the footprint library file
+// (getFootprintFileByFootprintUuid → .elibz2) does.
+const usbcFootprint = readFileSync(join(__dirname, 'testdata/type-c-31-m-12-footprint-source.elibu'), 'utf8');
+const usbcUuid = '1b3aee5902b34f5d';
+
+test('footprint library archive: Multi-layer fills and local pads come from the unique root elibu', async () => {
+	// A library pack repeats the DOCHEAD row; each copy names the same footprint.
+	const head = usbcFootprint.split('\n')[0];
+	const file = await archive({ 'ProLib_pc.elibu': `${head}\n${usbcFootprint}`, 'footprint2.json': '{"devices":{}}' });
+	const parsed = parseFootprintSourceHoles(await readFootprintLibrarySourceArchive(file), usbcUuid);
+	assert.equal(parsed.pads.length, 16);
+	assert.deepEqual(parsed.pads.find(p => p.number === 'A1B12'), { number: 'A1B12', x: -125.98, y: 97.405, layer: 1 });
+	assert.deepEqual(parsed.fills, [
+		{ id: 'e55', layer: 12, path: [['CIRCLE', -114.17, 47.465, 11.811]] },
+		{ id: 'e56', layer: 12, path: [['CIRCLE', 114.17, 47.465, 11.811]] },
+	], 'only Multi/Hole-layer fills are drill candidates; the other-layer fill is skipped');
+});
+
+test('footprint library archive: other documents and malformed sources are refused', async () => {
+	assert.throws(() => parseFootprintSourceHoles(usbcFootprint, 'ffffffffffffffff'), /other than this footprint/);
+	assert.throws(() => parseFootprintSourceHoles(usbcFootprint.split('\n').slice(1).join('\n'), usbcUuid), /no FOOTPRINT DOCHEAD/);
+	assert.throws(() => parseFootprintSourceHoles(usbcFootprint.replace('"num":"A1B12"', '"num":7'), usbcUuid), /lacks number/);
+	await assert.rejects(readFootprintLibrarySourceArchive(await archive({ 'a.elibu': usbcFootprint, 'b.elibu': usbcFootprint })), /2 root \.elibu files/);
+	await assert.rejects(readFootprintLibrarySourceArchive(await archive({ 'dir/a.elibu': usbcFootprint })), /0 root \.elibu files/);
 });

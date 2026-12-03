@@ -428,6 +428,9 @@ type schGroupWire struct {
 	ID               string
 	Points           []float64    // legacy continuous vertices x0,y0,x1,y1,…
 	ObservedSegments [][4]float64 // official flat-segments: each record is independent
+	// Net is the wire's own net name as the host reports it ("" when the read
+	// has none). Not part of the page hash (zoneArrangeSceneHash clears it).
+	Net string `json:",omitempty"`
 }
 
 // schGroupFlag is one netflag/netport/netlabel anchor.
@@ -506,6 +509,25 @@ func pointOnPolyline(px, py float64, pts []float64, eps float64) bool {
 	return false
 }
 
+// hasPoint reports whether the point lies on the wire. The host encodes a wire
+// as independent [x0,y0,x1,y1] records (ObservedSegments); reading that flat
+// list as one continuous polyline invents a connector from each record's end to
+// the next record's start, and a point on such a connector — or another wire
+// touching it — was taken for a connection (live ceshi P1, 2026-12-03: the +3V3
+// and GND trees came out as one tree, so every pin on either was planned onto
+// one net). Points alone is used only for a wire that carries no records.
+func (w schGroupWire) hasPoint(px, py, eps float64) bool {
+	if len(w.ObservedSegments) == 0 {
+		return pointOnPolyline(px, py, w.Points, eps)
+	}
+	for _, s := range w.ObservedSegments {
+		if pointOnSegment(px, py, s[0], s[1], s[2], s[3], eps) {
+			return true
+		}
+	}
+	return false
+}
+
 // segmentGrazesPoint reports whether (px,py) lies ON the segment's carrier LINE
 // (perpendicular distance ≤ schGroupPerpTol) while the segment's span stops
 // short of it by an along-line gap in (schGroupEps, schGroupNearTol] — the
@@ -562,12 +584,12 @@ func polylineGrazesPoint(px, py float64, pts []float64) bool {
 // merges endpoint-on-wire contact into one electrical tree).
 func wiresTouch(a, b schGroupWire, eps float64) bool {
 	for i := 0; i+1 < len(a.Points); i += 2 {
-		if pointOnPolyline(a.Points[i], a.Points[i+1], b.Points, eps) {
+		if b.hasPoint(a.Points[i], a.Points[i+1], eps) {
 			return true
 		}
 	}
 	for i := 0; i+1 < len(b.Points); i += 2 {
-		if pointOnPolyline(b.Points[i], b.Points[i+1], a.Points, eps) {
+		if a.hasPoint(b.Points[i], b.Points[i+1], eps) {
 			return true
 		}
 	}
@@ -684,7 +706,7 @@ func expandGroupAttachments(in groupExpandInput) groupExpansion {
 		member := false
 		for _, w := range tw {
 			for _, p := range in.MemberPins {
-				if pointOnPolyline(p[0], p[1], w.Points, schGroupEps) {
+				if w.hasPoint(p[0], p[1], schGroupEps) {
 					member = true
 					break
 				}
@@ -723,7 +745,7 @@ func expandGroupAttachments(in groupExpandInput) groupExpansion {
 		for _, p := range in.OtherPins {
 			touches := false
 			for _, w := range tw {
-				if pointOnPolyline(p[0], p[1], w.Points, schGroupEps) {
+				if w.hasPoint(p[0], p[1], schGroupEps) {
 					touches = true
 					break
 				}
@@ -742,7 +764,7 @@ func expandGroupAttachments(in groupExpandInput) groupExpansion {
 		}
 		for _, f := range in.Flags {
 			for _, w := range tw {
-				if pointOnPolyline(f.X, f.Y, w.Points, schGroupEps) {
+				if w.hasPoint(f.X, f.Y, schGroupEps) {
 					out.FlagIDs = append(out.FlagIDs, f.ID)
 					break
 				}
@@ -795,7 +817,35 @@ var schGroupFlagTypes = map[string]bool{"netflag": true, "netport": true, "netla
 // debug.exec_js hatch: the typed components.list `wires` payload flattens to
 // segments WITHOUT primitiveIds, and group-move must name the wire primitives
 // it moves. Read-only; same hatch precedent as autolayout-official/zone-draw.
+// Wire read sources: the typed schematic.wire.list action, or the
+// debug.exec_js read kept for connectors that predate it.
+const (
+	schWireReadTyped     = "typed"
+	schWireReadDebugExec = "debug-exec"
+)
+
 func fetchSchWirePolylines(cfg *appConfig, window, docUUID string) ([]schGroupWire, error) {
+	wires, _, err := fetchSchWirePolylinesSourced(cfg, window, docUUID)
+	return wires, err
+}
+
+// fetchSchWirePolylinesSourced reads the active page's wires and says which
+// channel answered. The typed read is tried first; only a connector that does
+// not know the action (UNKNOWN_ACTION) falls back to the debug.exec_js read,
+// so callers that must stay read-only can refuse the fallback.
+func fetchSchWirePolylinesSourced(cfg *appConfig, window, docUUID string) ([]schGroupWire, string, error) {
+	res, err := requestAutolayoutActionTimed(cfg, "schematic.wire.list", window,
+		map[string]any{}, 30*time.Second, docUUID, "read wire polylines")
+	if err == nil {
+		raw, ok := res.Result["wires"].([]any)
+		if !ok {
+			return nil, "", fmt.Errorf("schematic.wire.list returned no wires list (result: %v)", res.Result)
+		}
+		return parseSchWirePolylines(raw, "primitiveId"), schWireReadTyped, nil
+	}
+	if res == nil || res.errorCode != "UNKNOWN_ACTION" {
+		return nil, "", err
+	}
 	const code = `
 const wires = await eda.sch_PrimitiveWire.getAll() ?? [];
 const out = [];
@@ -806,23 +856,30 @@ for (const w of wires) {
 	if (id && Array.isArray(line) && line.length >= 4) out.push({ id, line });
 }
 return { wires: out };`
-	res, err := requestAutolayoutActionTimed(cfg, "debug.exec_js", window,
+	res, err = requestAutolayoutActionTimed(cfg, "debug.exec_js", window,
 		map[string]any{"code": code}, 30*time.Second, docUUID, "read wire polylines")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	value, _ := res.Result["value"].(map[string]any)
 	if value == nil {
-		return nil, fmt.Errorf("wire read returned no value (result: %v)", res.Result)
+		return nil, "", fmt.Errorf("wire read returned no value (result: %v)", res.Result)
 	}
 	raw, _ := value["wires"].([]any)
+	return parseSchWirePolylines(raw, "id"), schWireReadDebugExec, nil
+}
+
+// parseSchWirePolylines turns raw wire records into schGroupWire. Records
+// without an id, with fewer than four coordinates or with any non-finite or
+// nested coordinate are skipped, as the original escape-hatch read did.
+func parseSchWirePolylines(raw []any, idKey string) []schGroupWire {
 	out := make([]schGroupWire, 0, len(raw))
 	for _, item := range raw {
 		m, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		id := asString(m["id"])
+		id := asString(m[idKey])
 		lineRaw, _ := m["line"].([]any)
 		if id == "" || len(lineRaw) < 4 {
 			continue
@@ -838,7 +895,7 @@ return { wires: out };`
 			pts = append(pts, f)
 		}
 		if valid {
-			wire := schGroupWire{ID: id, Points: pts}
+			wire := schGroupWire{ID: id, Points: pts, Net: strings.TrimSpace(asString(m["net"]))}
 			// The current official API encodes observed geometry as independent
 			// [x0,y0,x1,y1] records. Keep that provenance instead of later
 			// inventing a connector from one record's end to the next record's
@@ -852,7 +909,7 @@ return { wires: out };`
 			out = append(out, wire)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // schGroupMoveSet is the fully-expanded id set group-move dispatches.
@@ -1517,6 +1574,48 @@ an error; an exact match leaves the registry and its timestamps unchanged.`,
 		}
 		c.Flags().StringVar(&groupRef, "group", "", "group id (g1) or name (required)")
 		_ = c.MarkFlagRequired("group")
+		group.AddCommand(c)
+	}
+
+	// ── join ──
+	{
+		var groupRef, by string
+		c := &cobra.Command{
+			Use:   "join",
+			Short: "Record how a group's peripherals join their core: wires (default rule) or same-name net ports",
+			Long: `Record a person's decision about how this module's peripherals join their core.
+
+--by labels   the peripherals join the core through same-name net ports; ` + "`sch check`" + `
+              does not report peripheral-not-direct for this module
+--by wires    back to the default rule: simple peripherals must be wired to the core
+
+` + "`sch zone-arrange --apply --decouple-wires`" + ` records labels itself for the groups it decouples.`,
+			Args:    cobra.NoArgs,
+			Example: `  easyeda sch group join --group g2 --by labels`,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if by != "labels" && by != "wires" {
+					return fmt.Errorf("--by must be labels or wires")
+				}
+				_, _, docUUID, _, st, groups, err := loadSchGroupsContext(cfg, *window)
+				if err != nil {
+					return err
+				}
+				g, err := findSchGroup(groups, groupRef)
+				if err != nil {
+					return err
+				}
+				g.LabelJoined = by == "labels"
+				if err := saveSchGroups(st, docUUID, groups); err != nil {
+					return err
+				}
+				fmt.Fprintf(stdout, "✓ group %s joins its core by %s\n", describeSchGroup(g), by)
+				return nil
+			},
+		}
+		c.Flags().StringVar(&groupRef, "group", "", "group id (g1) or name (required)")
+		c.Flags().StringVar(&by, "by", "", "labels | wires (required)")
+		_ = c.MarkFlagRequired("group")
+		_ = c.MarkFlagRequired("by")
 		group.AddCommand(c)
 	}
 
