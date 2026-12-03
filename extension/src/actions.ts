@@ -1801,6 +1801,66 @@ async function backfillSupplierId(
 	};
 }
 
+type PlacedRotationCheck = {
+	component: SchComponent;
+	corrected?: { requested: number; createdAs: number; writtenAs: number };
+	mismatch?: { requested: number; readBack: number | null };
+	warning?: string;
+};
+
+const quarterTurn = (r: number): number => ((Math.round(r) % 360) + 360) % 360;
+
+async function rereadSchComponent(primitiveId: string): Promise<SchComponent | undefined> {
+	// Fresh getAll, not the create/modify return: the immediate state can echo
+	// the requested value while the stored one differs (same trap as netflags).
+	for (const c of await eda.sch_PrimitiveComponent.getAll()) {
+		if (c.getState_PrimitiveId() === primitiveId) return c;
+	}
+	return undefined;
+}
+
+/**
+ * #423: on some host builds (4.1.100 Windows) sch_PrimitiveComponent.create
+ * stores 90 as 270 — the mirror of the netflag negation that connect_pin
+ * compensates. Read the stored rotation back; when it differs, rewrite it via
+ * modify (as requested, then negated) until the stored value matches. The
+ * part is already on the canvas, so a rotation that cannot be fixed is
+ * reported as a structured mismatch, never thrown (#151).
+ */
+async function ensurePlacedRotation(component: SchComponent, requested: number): Promise<PlacedRotationCheck> {
+	const want = quarterTurn(requested);
+	const id = component.getState_PrimitiveId();
+	const read = async (): Promise<SchComponent | undefined> => {
+		try { return await rereadSchComponent(id); }
+		catch { return undefined; }
+	};
+	let current = await read();
+	if (!current) {
+		return {
+			component,
+			mismatch: { requested: want, readBack: null },
+			warning: `rotation ${want} could not be read back for "${id}"; check it with \`sch list\`.`,
+		};
+	}
+	const createdAs = quarterTurn(current.getState_Rotation());
+	if (createdAs === want) return { component: current };
+	for (const writtenAs of [...new Set([want, quarterTurn(-want)])]) {
+		try { await eda.sch_PrimitiveComponent.modify(id, { rotation: writtenAs }); }
+		catch { continue; }
+		current = (await read()) ?? current;
+		if (quarterTurn(current.getState_Rotation()) === want) {
+			return { component: current, corrected: { requested: want, createdAs, writtenAs } };
+		}
+	}
+	const readBack = quarterTurn(current.getState_Rotation());
+	return {
+		component: current,
+		mismatch: { requested: want, readBack },
+		warning: `requested rotation ${want} but "${id}" is stored as ${readBack} and could not be corrected; `
+			+ `fix it with \`sch modify --id ${id} --rotation ${want}\` and re-read.`,
+	};
+}
+
 export const schematicComponentPlace: Handler = async (payload) => {
 	const libraryUuid = requireString(payload, 'libraryUuid');
 	const uuid = requireString(payload, 'uuid');
@@ -1884,13 +1944,19 @@ export const schematicComponentPlace: Handler = async (payload) => {
 		);
 	}
 
-	const warnings = [backfill.warning, attrs.warning].filter((w): w is string => Boolean(w));
+	// #423: verify the stored rotation last, after every rewrite above.
+	const rotationCheck = rotation === undefined ? undefined : await ensurePlacedRotation(component, rotation);
+	if (rotationCheck) component = rotationCheck.component;
+
+	const warnings = [backfill.warning, attrs.warning, rotationCheck?.warning].filter((w): w is string => Boolean(w));
 	return {
 		result: {
 			primitiveId: component.getState_PrimitiveId(),
 			component: serializeComponent(component),
 			...(backfill.backfilled ? { supplierIdBackfilled: backfill.backfilled } : {}),
 			...(attrs.filled?.length ? { otherPropertyBackfilled: attrs.filled.sort() } : {}),
+			...(rotationCheck?.corrected ? { rotationCorrected: rotationCheck.corrected } : {}),
+			...(rotationCheck?.mismatch ? { notApplied: [{ field: 'rotation', ...rotationCheck.mismatch }] } : {}),
 		},
 		...(warnings.length ? { warnings } : {}),
 	};

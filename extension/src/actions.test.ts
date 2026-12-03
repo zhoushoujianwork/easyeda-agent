@@ -6123,3 +6123,74 @@ test('schematic.wire.list returns every identified wire with raw line and net, s
 	}
 	finally { delete (globalThis as any).eda; }
 });
+
+// #423: a host that stores a placed part's rotation mirrored (90 → 270) must be
+// read back and corrected; an uncorrectable one is reported, not thrown (#151).
+function rotationHost(opts: { createNegates: boolean; modifyNegates: boolean; modifyIgnored?: boolean }) {
+	const neg = (r: number) => ((360 - r) % 360 + 360) % 360;
+	let stored = 0;
+	const writes: number[] = [];
+	const part = () => mockComponent({ PrimitiveId: 'p1', Rotation: stored, OtherProperty: {} });
+	(globalThis as any).eda = {
+		lib_Device: { get: async () => ({ uuid: 'DEV-A', property: {} }) },
+		sch_PrimitiveComponent: {
+			create: async (_ref: unknown, _x: number, _y: number, _sub: unknown, rotation: number) => {
+				stored = opts.createNegates ? neg(rotation) : rotation;
+				// the immediate return echoes the request (the netflag trap)
+				return mockComponent({ PrimitiveId: 'p1', Rotation: rotation, OtherProperty: {} });
+			},
+			getAll: async () => [part()],
+			modify: async (_id: string, patch: { rotation?: number }) => {
+				if (patch.rotation !== undefined) {
+					writes.push(patch.rotation);
+					if (!opts.modifyIgnored) stored = opts.modifyNegates ? neg(patch.rotation) : patch.rotation;
+				}
+				return part();
+			},
+		},
+	};
+	return { writes };
+}
+
+test('place corrects a rotation the host stored mirrored (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: true, modifyNegates: false });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 195, y: 515, rotation: 90 });
+		assert.equal(res.result.component.rotation, 90);
+		assert.deepEqual(res.result.rotationCorrected, { requested: 90, createdAs: 270, writtenAs: 90 });
+		assert.equal(res.result.notApplied, undefined);
+		assert.deepEqual(writes, [90]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place falls back to the negated write when modify also mirrors (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: true, modifyNegates: true });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.equal(res.result.component.rotation, 90);
+		assert.deepEqual(res.result.rotationCorrected, { requested: 90, createdAs: 270, writtenAs: 270 });
+		assert.deepEqual(writes, [90, 270]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place reports an uncorrectable rotation as notApplied instead of throwing (#423, #151)', async () => {
+	rotationHost({ createNegates: true, modifyNegates: false, modifyIgnored: true });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.deepEqual(res.result.notApplied, [{ field: 'rotation', requested: 90, readBack: 270 }]);
+		assert.match(res.warnings.join('\n'), /stored as 270/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place leaves a correctly stored rotation alone (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: false, modifyNegates: false });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.equal(res.result.rotationCorrected, undefined);
+		assert.deepEqual(writes, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});

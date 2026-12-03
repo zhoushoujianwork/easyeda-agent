@@ -19,7 +19,7 @@ typed CLI 操作嘉立创EDA专业版的原理图——每个动作可观测、�
 | 能力 | 命令 | 说明 |
 |---|---|---|
 | 库搜索 | `sch place` 配套(`schematic.library.search`) | 立创/LCSC 库自由搜索,返回 libraryUuid+deviceUuid |
-| 放置真实器件 | `sch place` | 按 uuid 放置,`--designator` 原子分配位号(免 place→list→modify 往返) |
+| 放置真实器件 | `sch place` | 按 uuid 放置,`--designator` 原子分配位号(免 place→list→modify 往返);`--rotation` 放置后重读核对，宿主存反时自动改正（`rotationCorrected`），改不正则列入 `notApplied` 并非零退出 |
 | 换型号 | `sch replace` | 换库器件,pinDiff 非空提示需重接线 |
 | 符号/封装重绑 | `sch rebind-symbol` / `rebind-footprint` | 五步 rebind(modify→delete→create→restore) |
 | C 号解析 | `sch resolve-lcsc` | 已放置器件 → 真实 LCSC C 号(确定性,绝不模糊兜底);dry-run 默认 |
