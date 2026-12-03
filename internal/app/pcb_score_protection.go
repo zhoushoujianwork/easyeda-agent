@@ -11,12 +11,12 @@ package app
 //
 // ── 分工：谁判、谁量 ────────────────────────────────────────────────────────
 //
-// 去耦这半边，`findDecapTooFar` 是**判据的唯一来源**（谁超标、finding 长什么样、
-// 规范回指指向哪一节都归它）；本文件的 measureDecaps 只回答两个打分才需要、
-// findDecapTooFar 不返回的量：**一共有几个候选**（分母）和**各自离多远**（扣分权重）。
-// 这个项目吃过「计数与判定各算各的 → 0 个阻塞项却 FAIL」的亏，所以两条路径必须一致，
-// 由 TestMeasureDecaps_AgreesWithFindDecapTooFar 机械钉住：measureDecaps 里超预算的
-// 那批位号，必须与 findDecapTooFar 报出来的那批**完全相同**。
+// 去耦这半边，`findDecapTooFar` 是**判据**（谁超标、finding 长什么样、规范回指指向
+// 哪一节都归它）；本文件的 measureDecaps 是两边共用的**唯一分类与测距入口**，另外回答
+// 打分才需要的两个量：**一共有几个候选**（分母）和**各自离多远**（扣分权重）。
+// 这个项目吃过「计数与判定各算各的 → 0 个阻塞项却 FAIL」的亏，所以判据直接建在量表
+// 之上，并由 TestScoreProtectionDecapAgreesWithFindDecapTooFar 机械钉住：measureDecaps
+// 里超预算的那批位号，必须与 findDecapTooFar 报出来的那批**完全相同**。
 //
 // ── 扣分模型（可加、可解释）────────────────────────────────────────────────
 //
@@ -239,30 +239,41 @@ type decapHit struct {
 	Designator string
 	Net        string  // 电源轨
 	Dist       float64 // 中心距，mil
+	PinRef     string  // 最近的同轨 IC 引脚，「位号.脚号」
+	At         pcbXY   // 电容电源脚中心
 }
 
-// 去耦候选的位号约定，必须与 findDecapTooFar 内部那两条保持一致（C* 电容 / U* 芯片）。
-// 一致性由 TestMeasureDecaps_AgreesWithFindDecapTooFar 钉住。
+// 去耦候选的位号约定（C* 电容 / U* 芯片 / L* 电感）。measureDecaps 是 decap-too-far
+// 与 protection 打分共用的唯一分类入口。
 var (
-	scoreCapRe = regexp.MustCompile(`(?i)^C\d`)
-	scoreICRe  = regexp.MustCompile(`(?i)^U\d`)
+	scoreCapRe      = regexp.MustCompile(`(?i)^C\d`)
+	scoreICRe       = regexp.MustCompile(`(?i)^U\d`)
+	scoreInductorRe = regexp.MustCompile(`(?i)^L\d`)
 )
 
 // measureDecaps 给出去耦族的**量表**：谁是候选、各自离最近的同轨 IC 引脚多远。
 //
-// 它**不产出 finding**，也不做「超没超标」的判定——那归 findDecapTooFar（判据唯一
-// 来源）。这里只提供打分才需要的两个量：分母（候选数）和权重（距离）。分类口径逐条
-// 对齐 findDecapTooFar：恰好 2 个焊盘的 C*、一脚地一脚非地全局网、且该轨上确实有 IC
-// 引脚（没有 IC 的轨是 bulk/输入电容，不是去耦，两边都得豁免，否则分母被灌水、每个
-// 真正的越界者被稀释）。
+// 它是 findDecapTooFar（判据）与 protection 打分（分母、权重）共用的唯一分类入口，
+// 两边因此不会分叉。候选：恰好 2 个焊盘的 C*、一脚地一脚非地全局网、且该轨上确实有
+// IC 引脚（没有 IC 的轨是 bulk/输入电容，不是去耦）。
+//
+// 开关电源输出储能电容同样跨在「电源轨 ↔ GND」上（#405：降压级输出端紧挨电感的
+// 22µF），但它服务的是电感而不是 MCU。电源脚距同轨电感 L* 焊盘 ≤pcbDecapMaxMil、
+// 且比到最近同轨 IC 引脚更近的电容按储能电容豁免。只看网络和几何，不猜容值：
+// 真正放远了的 MCU 去耦电容附近没有同轨电感，仍然照报。
 func measureDecaps(pads []pcbPadP) []decapHit {
 	icPadsByNet := map[string][]pcbPadP{}
+	inductorPadsByNet := map[string][]pcbPadP{}
 	byDesig := map[string][]pcbPadP{}
 	var order []string
 	for _, p := range pads {
 		net := strings.TrimSpace(p.Net)
-		if scoreICRe.MatchString(p.Designator) && net != "" && isGlobalNet(net) && !isGndNetName(net) {
+		railNet := net != "" && isGlobalNet(net) && !isGndNetName(net)
+		if railNet && scoreICRe.MatchString(p.Designator) {
 			icPadsByNet[net] = append(icPadsByNet[net], p)
+		}
+		if railNet && scoreInductorRe.MatchString(p.Designator) {
+			inductorPadsByNet[net] = append(inductorPadsByNet[net], p)
 		}
 		if scoreCapRe.MatchString(p.Designator) {
 			if _, ok := byDesig[p.Designator]; !ok {
@@ -293,19 +304,35 @@ func measureDecaps(pads []pcbPadP) []decapHit {
 		if !gnd || pwr == nil {
 			continue
 		}
-		ics := icPadsByNet[strings.TrimSpace(pwr.Net)]
+		net := strings.TrimSpace(pwr.Net)
+		ics := icPadsByNet[net]
 		if len(ics) == 0 {
 			continue
 		}
 		best := math.Inf(1)
+		bestRef := ""
 		for _, ip := range ics {
 			if dd := math.Hypot(ip.X-pwr.X, ip.Y-pwr.Y); dd < best {
 				best = dd
+				bestRef = protectPadRef(ip.Designator, ip.Number)
 			}
 		}
-		out = append(out, decapHit{Designator: d, Net: strings.TrimSpace(pwr.Net), Dist: best})
+		if nearestPadDist(inductorPadsByNet[net], pwr.X, pwr.Y) <= math.Min(pcbDecapMaxMil, best) {
+			continue // 开关电源输出储能电容，服务电感而非 IC
+		}
+		out = append(out, decapHit{Designator: d, Net: net, Dist: best, PinRef: bestRef,
+			At: pcbXY{round2(pwr.X), round2(pwr.Y)}})
 	}
 	return out
+}
+
+// nearestPadDist 返回 (x,y) 到 pads 中最近焊盘中心的距离；pads 为空时返回 +Inf。
+func nearestPadDist(pads []pcbPadP, x, y float64) float64 {
+	best := math.Inf(1)
+	for _, p := range pads {
+		best = math.Min(best, math.Hypot(p.X-x, p.Y-y))
+	}
+	return best
 }
 
 // nearnessSeverity 把「超预算多少」映射成 0-1 的严重度：没超 = 0，刚超 = 底值，
