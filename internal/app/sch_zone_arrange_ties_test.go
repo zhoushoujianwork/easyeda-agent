@@ -192,3 +192,37 @@ func TestZoneSamePartition(t *testing.T) {
 		}
 	}
 }
+
+// 留在原位的短接符和只挂在它身上的短桩、端口不算进任何区的实测框;挂在器件引脚
+// 导线上的标记、随区摆放的短接符(已当作成员)不受影响。
+func TestZoneLandedCheckIgnoresShortSymbolsKeptInPlace(t *testing.T) {
+	box := func(x0, y0, x1, y1 float64) *layoutBBox { return &layoutBBox{MinX: x0, MinY: y0, MaxX: x1, MaxY: y1} }
+	comps := []layoutComp{
+		{ID: "u", Designator: "U2", ComponentType: "part", X: 600, Y: 580, AnchorAvailable: true, BBox: box(574.5, 564.5, 625.5, 595.5),
+			Pins: []layoutPin{{Number: "2", X: 565, Y: 585}}},
+		{ID: "pu", ComponentType: "netport", Net: "TA", X: 545, Y: 585, AnchorAvailable: true, BBox: box(505, 580, 545, 590)},
+		{ID: "short1", ComponentType: schShortSymbolType, X: 525, Y: 640, AnchorAvailable: true, BBox: box(519.5, 636.5, 530.5, 643.5),
+			Pins: []layoutPin{{Number: "2", X: 535, Y: 640}, {Number: "1", X: 515, Y: 640}}},
+		{ID: "pa", ComponentType: "netport", Net: "TA", X: 555, Y: 640, AnchorAvailable: true, BBox: box(555, 635, 595, 645)},
+		{ID: "pb", ComponentType: "netport", Net: "TB", X: 495, Y: 640, AnchorAvailable: true, BBox: box(455, 635, 495, 645)},
+	}
+	wires := []schGroupWire{
+		{ID: "wu", Points: []float64{565, 585, 545, 585}, ObservedSegments: [][4]float64{{565, 585, 545, 585}}},
+		{ID: "wa", Points: []float64{535, 640, 555, 640}, ObservedSegments: [][4]float64{{535, 640, 555, 640}}},
+		{ID: "wb", Points: []float64{515, 640, 495, 640}, ObservedSegments: [][4]float64{{515, 640, 495, 640}}},
+	}
+	withShort, _ := buildSchClusters(comps, wires)
+	gc, gw := zaWithoutLooseShorts(comps, wires)
+	without, _ := buildSchClusters(gc, gw)
+	if len(gc) != 2 || len(gw) != 1 || gc[1].ID != "pu" {
+		t.Fatalf("应只留下器件和它自己的端口:%d 件 %d 线", len(gc), len(gw))
+	}
+	if len(withShort) != 1 || len(without) != 1 || withShort[0].Box.MaxY <= without[0].Box.MaxY || without[0].Box.MaxY > 596 {
+		t.Fatalf("留在原位的短接符不该撑大 U2 的实测框:带 %v / 不带 %v", withShort[0].Box, without[0].Box)
+	}
+	// 随区摆放的短接符已被当作成员(part),不在剔除之列。
+	pc, pw := zaWithoutLooseShorts(zaShortsAsParts(comps, map[string]string{"short1": "SHORT1"}), wires)
+	if len(pc) != len(comps) || len(pw) != len(wires) {
+		t.Fatalf("随区摆放的短接符被剔除了:%d 件 %d 线", len(pc), len(pw))
+	}
+}

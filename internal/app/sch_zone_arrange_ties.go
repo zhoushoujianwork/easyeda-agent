@@ -371,3 +371,68 @@ func zaSamePartition(before, after map[string]map[string]bool) (bool, string) {
 	}
 	return true, ""
 }
+
+// zaWithoutLooseShorts returns the scene without the short symbols that are not
+// placed with a zone, and without the wires and markers that hang only on them.
+// A zone's landed frame is measured from its members and their own markers; a
+// marker on no member's wire is counted to the nearest part, so a short symbol
+// kept in place beside a zone, with its two ports, made that zone's frame
+// measure fatter than planned and failed the landed check on a page that was
+// laid exactly as planned (live ceshi P1, 2026-12-03: 978×402 against 990×382).
+func zaWithoutLooseShorts(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []schGroupWire) {
+	roots := tidyWireRoots(wires)
+	rootsAt := func(x, y float64) map[int]bool {
+		out := map[int]bool{}
+		for i, w := range wires {
+			if w.hasPoint(x, y, schGroupEps) {
+				out[roots[i]] = true
+			}
+		}
+		return out
+	}
+	loose, onPart := map[int]bool{}, map[int]bool{}
+	any := false
+	for _, c := range comps {
+		isPart := c.ComponentType == "part" || c.ComponentType == "" || c.ComponentType == schLayoutPartType
+		if !isPart && c.ComponentType != schShortSymbolType {
+			continue
+		}
+		any = any || !isPart
+		for _, p := range c.Pins {
+			for r := range rootsAt(p.X, p.Y) {
+				if isPart {
+					onPart[r] = true
+				} else {
+					loose[r] = true
+				}
+			}
+		}
+	}
+	if !any {
+		return comps, wires
+	}
+	drop := func(r int) bool { return loose[r] && !onPart[r] }
+	var outC []layoutComp
+	for _, c := range comps {
+		if c.ComponentType == schShortSymbolType {
+			continue
+		}
+		if isSchMarker(c.ComponentType) && c.AnchorAvailable {
+			own := false
+			for r := range rootsAt(c.X, c.Y) {
+				own = own || drop(r)
+			}
+			if own {
+				continue
+			}
+		}
+		outC = append(outC, c)
+	}
+	var outW []schGroupWire
+	for i, w := range wires {
+		if !drop(roots[i]) {
+			outW = append(outW, w)
+		}
+	}
+	return outC, outW
+}
