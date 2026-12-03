@@ -110,14 +110,38 @@ type pcbPadP struct {
 	// serves the Hole↔Track rule only (findHoleToTrackViolations).
 	Hole *pcbHoleGeometry
 	// Contours is the exact straight-edged outline of a POLYGON pad in absolute
-	// board mil. It serves exact clearance (pcbExactPadSegmentGap) only; pad
-	// contact/net-path inspection still reports POLYGON as unsupported.
+	// board mil. pcb check measures clearance and pad contact on it
+	// (pcbPadCopperTouches); net-path still reports POLYGON as unsupported.
 	Contours [][][2]float64
 }
 
 // exactClearanceKnown reports whether pcbExactPadSegmentGap can measure the pad.
 func (p pcbPadP) exactClearanceKnown() bool {
-	return p.ShapeOK || p.Shape == "POLYGON" && !p.SpecialPad && len(p.Contours) > 0
+	return p.ShapeOK || p.exactPolygon()
+}
+
+// exactPolygon is a straight-edged POLYGON pad whose copper is its contour.
+func (p pcbPadP) exactPolygon() bool {
+	return p.Shape == "POLYGON" && !p.SpecialPad && len(p.Contours) > 0
+}
+
+// pcbPadCopperTouches reports whether the point lies within radius of the pad's
+// source-backed copper; known is false when the copper shape is not
+// source-backed (legacy width/height or unsupported shape).
+func pcbPadCopperTouches(p pcbPadP, x, y, radius float64) (touches, known bool) {
+	if p.ShapeOK {
+		pad := pcbNetPathNode{
+			kind: "pad", net: p.Net, layer: p.Layer, x: p.X, y: p.Y,
+			w: p.ShapeW, h: p.ShapeH, rotation: p.Rotation, shape: p.Shape,
+			shapeRound: p.ShapeRound, shapeSides: p.ShapeSides,
+		}
+		return pointTouchesPad(x, y, pad, radius), true
+	}
+	if p.exactPolygon() {
+		pt := [2]float64{x, y}
+		return copperAreaSegmentDistance(pcbCopperArea{Contours: p.Contours}, pt, pt) <= radius+netPathGeomEps, true
+	}
+	return false, false
 }
 
 // halfExt is the pad's half-extent (mil) for center-distance clearance math —
@@ -356,7 +380,7 @@ func analyzePcbCheckFull(pads []pcbPadP, tracks []pcbTrack, vias []pcbViaP, arcs
 	rep := pcbCheckReport{TrackCount: len(tracks), ViaCount: len(vias), PadCount: len(pads)}
 	legacyPadGeometry, unknownPadGeometry := 0, 0
 	for _, p := range pads {
-		if p.ShapeOK {
+		if p.exactClearanceKnown() {
 			continue
 		}
 		if p.ShapeIssue != "" {
@@ -528,8 +552,9 @@ func anchored(px, py float64, self, layer int, net string, tracks []pcbTrack, vi
 }
 
 // pcbPadAnchorsPoint is fail-closed for pad copper. New connectors expose the
-// native shape, so rotated RECT/rounded RECT and OVAL use their real geometry and
-// ELLIPSE/NGON use the net-path conservative geometry. Legacy connectors expose
+// native shape, so rotated RECT/rounded RECT and OVAL use their real geometry,
+// ELLIPSE/NGON use the net-path conservative geometry and a straight-edged
+// POLYGON uses its exact contour. Legacy connectors expose
 // only width/height: at cardinal rotations an axis-aligned ellipse lies inside
 // RECT/OVAL/ELLIPSE native pads; at other rotations an inscribed circle avoids
 // treating an AABB corner as copper. With no size, only center coincidence counts.
@@ -540,13 +565,8 @@ func pcbPadAnchorsPoint(p pcbPadP, px, py float64, layer int, net string, contac
 	if net == "" || p.Net != net {
 		return math.Hypot(p.X-px, p.Y-py) <= pcbCoincEps
 	}
-	if p.ShapeOK {
-		pad := pcbNetPathNode{
-			kind: "pad", net: p.Net, layer: p.Layer, x: p.X, y: p.Y,
-			w: p.ShapeW, h: p.ShapeH, rotation: p.Rotation, shape: p.Shape,
-			shapeRound: p.ShapeRound, shapeSides: p.ShapeSides,
-		}
-		return pointTouchesPad(px, py, pad, contactRadius)
+	if touches, known := pcbPadCopperTouches(p, px, py, contactRadius); known {
+		return touches
 	}
 	if p.W <= 0 || p.H <= 0 {
 		return math.Hypot(p.X-px, p.Y-py) <= pcbCoincEps
@@ -693,15 +713,10 @@ func acuteVertexInsideSameNetPad(x, y float64, net string, layer int, pads []pcb
 		return false
 	}
 	for _, p := range pads {
-		if !p.ShapeOK || p.Net != net || !padLayerMatches(p.Layer, layer) {
+		if p.Net != net || !padLayerMatches(p.Layer, layer) {
 			continue
 		}
-		pad := pcbNetPathNode{
-			kind: "pad", net: p.Net, layer: p.Layer, x: p.X, y: p.Y,
-			w: p.ShapeW, h: p.ShapeH, rotation: p.Rotation, shape: p.Shape,
-			shapeRound: p.ShapeRound, shapeSides: p.ShapeSides,
-		}
-		if pointTouchesPad(x, y, pad, 0) {
+		if touches, _ := pcbPadCopperTouches(p, x, y, 0); touches {
 			return true
 		}
 	}
@@ -2266,7 +2281,7 @@ func fetchPcbPadsWithCoverage(cfg *appConfig, window string) ([]pcbPadP, pcbGeom
 	if err != nil {
 		return nil, pcbGeometryCoverage{}, err
 	}
-	coverage := pcbReadbackCoverage(res.Result, false)
+	coverage := pcbReadbackCoverageFor(res.Result, false, true)
 	snapshot := &boardSnapshot{Components: parseBoardComponents(res.Result)}
 	return snapshot.toCheckPads(), coverage, nil
 }

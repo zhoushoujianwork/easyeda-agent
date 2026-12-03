@@ -207,6 +207,14 @@ func pcbMeasuredPad(p boardPad, ref string) (pcbPadP, string, string) {
 }
 
 func (s *boardSnapshot) geometryCoverage(requireBBox bool) pcbGeometryCoverage {
+	return s.coverageFor(requireBBox, false)
+}
+
+// coverageFor with exactPolygonContact is the coverage of `pcb check`, which
+// measures pad contact and clearance on a straight-edged POLYGON's exact
+// contour (#404), so such pads count as known geometry there. ARC-edged
+// polygons and other unsupported shapes stay unsupported.
+func (s *boardSnapshot) coverageFor(requireBBox, exactPolygonContact bool) pcbGeometryCoverage {
 	c := pcbGeometryCoverage{ComponentsInventoryKnown: s != nil && s.Components != nil, PadsInventoryKnown: true}
 	if s != nil && s.ComponentsAvailability != "" && s.ComponentsAvailability != "available" {
 		c.ComponentsInventoryKnown = false
@@ -239,6 +247,9 @@ func (s *boardSnapshot) geometryCoverage(requireBBox bool) pcbGeometryCoverage {
 		for _, p := range component.Pads {
 			c.TotalPads++
 			parsed, status, reason := pcbLayoutPadGeometry(p, component.Designator)
+			if exactPolygonContact && status == "unsupported" && parsed.exactPolygon() {
+				status, reason = "available", ""
+			}
 			if status != "available" {
 				c.UnverifiedPads = append(c.UnverifiedPads, pcbUnverifiedPad{ComponentPrimitiveID: component.ID,
 					Designator: component.Designator, PrimitiveID: p.ID, PadNumber: p.Number, Status: status, Reason: reason,
@@ -300,12 +311,16 @@ func (c pcbGeometryCoverage) clearanceComplete() (bool, []string) {
 }
 
 func pcbReadbackCoverage(result map[string]any, requireBBox bool) pcbGeometryCoverage {
+	return pcbReadbackCoverageFor(result, requireBBox, false)
+}
+
+func pcbReadbackCoverageFor(result map[string]any, requireBBox, exactPolygonContact bool) pcbGeometryCoverage {
 	components, ok := result["components"].([]any)
 	if !ok {
-		return (&boardSnapshot{}).geometryCoverage(requireBBox)
+		return (&boardSnapshot{}).coverageFor(requireBBox, exactPolygonContact)
 	}
 	snap := &boardSnapshot{Components: parseBoardComponents(result)}
-	c := snap.geometryCoverage(requireBBox)
+	c := snap.coverageFor(requireBBox, exactPolygonContact)
 	if len(snap.Components) != len(components) {
 		c.ComponentsInventoryKnown, c.PadsInventoryKnown, c.Complete = false, false, false
 		c.Limitations = append(c.Limitations, "components inventory contains malformed records")
