@@ -30,7 +30,7 @@ import { documentTypeLabel, mutationContextError, pageVisibility, readResponseCo
 import { getSchematicNetlistFile, NetlistContextError } from './schematic-netlist-file';
 import { renameSchematicPage } from './schematic-page-rename';
 import { assertSchematicReadinessContext, captureSchematicReadiness, SchematicReadinessError, SchematicReadinessToken, waitForSchematicReady } from './schematic-readiness';
-import { readProjectNativeSourceArchive } from './native-footprint-source';
+import { parseFootprintSourceHoles, readFootprintLibrarySourceArchive, readProjectNativeSourceArchive } from './native-footprint-source';
 import { projectDeviceSourceInventory, readNativeDeviceSource, type NativeDeviceSourceEntry } from './native-device-source';
 import { proveNativePlacedDevice, type NativePlacedFootprintSource } from './placed-device-identity';
 import {
@@ -15174,6 +15174,43 @@ const pcbFillCreate: Handler = async (payload) => {
 	}
 };
 
+// pcb.footprint.holes reads, per distinct placed footprint, the official
+// footprint source (sys_FileManager.getFootprintFileByFootprintUuid accepts the
+// instance's footprint ref) and returns its local pads and Multi/Hole-layer
+// fills raw. The component API exposes pads only, so footprint NPTH holes
+// (#406) are otherwise invisible. Board placement is done by the CLI, which
+// checks the transform against the captured pads before trusting it.
+const pcbFootprintHoles: Handler = async () => {
+	let components;
+	try {
+		components = await eda.pcb_PrimitiveComponent.getAll();
+	}
+	catch (err) {
+		throw edaError(err, 'Failed to list PCB components.');
+	}
+	const footprints = new Map<string, Record<string, unknown>>();
+	const placed: Array<Record<string, unknown>> = [];
+	for (const component of components ?? []) {
+		const ref = readDeviceFootprint({ footprint: component.getState_Footprint() });
+		const key = ref.uuid && ref.libraryUuid ? `${ref.uuid}|${ref.libraryUuid}` : '';
+		placed.push({ primitiveId: component.getState_PrimitiveId(), designator: component.getState_Designator(), footprintKey: key || null });
+		if (!key || footprints.has(key)) continue;
+		const entry: Record<string, unknown> = { key, uuid: ref.uuid, libraryUuid: ref.libraryUuid, name: ref.name || null };
+		footprints.set(key, entry);
+		try {
+			const file = await withTimeout(eda.sys_FileManager.getFootprintFileByFootprintUuid(ref.uuid, ref.libraryUuid), 7000,
+				`getFootprintFileByFootprintUuid ${ref.uuid} timed out after 7000ms`);
+			if (!file) throw new Error('official footprint file read returned nothing');
+			const parsed = parseFootprintSourceHoles(await readFootprintLibrarySourceArchive(file), ref.uuid);
+			Object.assign(entry, { status: 'available', pads: parsed.pads, fills: parsed.fills });
+		}
+		catch (err) {
+			Object.assign(entry, { status: 'unknown', reason: describeThrown(err) });
+		}
+	}
+	return { result: { components: placed, footprints: [...footprints.values()] } };
+};
+
 const pcbFillList: Handler = async (payload) => {
 	const layer = optionalNumber(payload, 'layer');
 	const net = optionalString(payload, 'net');
@@ -17040,6 +17077,7 @@ const HANDLERS: Record<string, Handler> = {
 	'pcb.region.delete': pcbRegionDelete,
 	'pcb.fill.create': pcbFillCreate,
 	'pcb.fill.list': pcbFillList,
+	'pcb.footprint.holes': pcbFootprintHoles,
 	'pcb.fill.delete': pcbFillDelete,
 	'pcb.save': pcbSave,
 	'pcb.export.dsn': pcbExportDsn,

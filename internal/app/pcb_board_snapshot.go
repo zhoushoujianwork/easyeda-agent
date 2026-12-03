@@ -533,6 +533,9 @@ type boardSnapshot struct {
 	CopperLayers           int                  `json:"copperLayers,omitempty"`
 	Rules                  *boardRules          `json:"rules,omitempty"`
 	Copper                 *boardCopperSnapshot `json:"copper,omitempty"`
+	// FootprintHoles are drills drawn as footprint fills (NPTH pegs), read
+	// from footprint sources with --include-copper; see boardFootprintHole.
+	FootprintHoles []boardFootprintHole `json:"footprintHoles,omitempty"`
 	// RoutedLines 是抓取时板上已布铜线段数（pcb.line.list 计数）。指针三态：
 	// nil = 旧 dump/没读到（未知），0 = 真没布线。routable 维用它对**成品板**
 	// 诚实 —— ratsnest 交叉不知道板子已经布完了，五块开源好板校准实锤该维在
@@ -554,7 +557,7 @@ const pcbFootprintNonPadPrimitives = "footprintNonPadPrimitives"
 // pcbFootprintNonPadReason: the component API exposes pads only, so slot
 // regions, keepouts and fills drawn inside a footprint are invisible to
 // copper/regions/fills inventories and to offline checks built on them.
-const pcbFootprintNonPadReason = "official API exposes only pads of placed footprints; slot regions, keepout/rule regions and fills inside footprints are not observable — confirm them with native DRC"
+const pcbFootprintNonPadReason = "official component API exposes only pads of placed footprints; slot regions, keepout/rule regions and fills inside footprints are not observable (pcb dump --include-copper reads only round Multi/Hole-layer drills from footprint sources, as footprintHoles) — confirm them with native DRC"
 
 // boardCopperSnapshot keeps the connector's exact JSON projections.  The list
 // actions are already the public typed schema; retaining their objects avoids a
@@ -1092,6 +1095,7 @@ func fetchBoardSnapshot(cfg *appConfig, window string, opts boardSnapshotOpts) (
 				snap.Availability["copper"] = "unknown"
 			}
 		}
+		snap.fetchFootprintHoles(cfg, window, capture)
 	}
 	if capture.mismatch != nil {
 		return snap, capture.mismatch
@@ -1154,6 +1158,34 @@ func (s *boardSnapshot) fetchCopper(cfg *appConfig, window string, capture *pcbC
 			}
 		}
 	}
+}
+
+// fetchFootprintHoles records footprint-drawn drills. availability
+// footprintHoles is available only when every footprint source was read and
+// every hole was placed with a verified transform.
+func (s *boardSnapshot) fetchFootprintHoles(cfg *appConfig, window string, capture *pcbCaptureEvidence) {
+	s.Availability["footprintHoles"] = "unknown"
+	res, err := capture.read(cfg, "pcb.footprint.holes", window, nil)
+	if err != nil || res == nil {
+		s.note("footprint holes unreadable (%v)", err)
+		return
+	}
+	holes, problems := parseFootprintHoles(res.Result, s.Components)
+	s.FootprintHoles = holes
+	unknown := 0
+	for _, h := range holes {
+		if h.Status != "available" {
+			unknown++
+		}
+	}
+	if unknown > 0 {
+		problems = append(problems, fmt.Sprintf("%d footprint hole(s) have unknown board geometry", unknown))
+	}
+	if len(problems) > 0 {
+		s.note("footprint holes incomplete: %s", joinCapped(problems, 8))
+		return
+	}
+	s.Availability["footprintHoles"] = "available"
 }
 
 func boardSnapshotSemanticSHA256(s *boardSnapshot) (string, error) {

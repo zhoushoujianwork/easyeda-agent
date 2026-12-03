@@ -40,9 +40,12 @@ func newPcbDumpCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *co
 			"continues to emit only the snapshot JSON.\n\n" +
 			"--include-copper also captures tracks/arcs, vias, pour boundaries, materialized\n" +
 			"poured copper, regions and static fills. Each category records available/unknown,\n" +
-			"so a failed read cannot be mistaken for an empty board. Categories the official\n" +
-			"API cannot observe (non-pad primitives inside footprints) are listed under\n" +
-			"`unsupported` with the reason.\n\n" +
+			"so a failed read cannot be mistaken for an empty board. It also reads each placed\n" +
+			"footprint's official source for drills drawn as Multi/Hole-layer CIRCLE fills\n" +
+			"(NPTH locating pegs) into footprintHoles: board coordinates are given only when\n" +
+			"the instance pose maps every source pad onto its captured pad, else unknown\n" +
+			"(availability.footprintHoles). Other footprint-internal primitives stay\n" +
+			"unobservable and are listed under `unsupported` with the reason.\n\n" +
 			"Units are mil, y-UP. POLYGON pad shapes are absolute board coordinates; a\n" +
 			"measurable POLYGON pad gets shapeBBox plus a centered width/height envelope\n" +
 			"(extentSource). Multi-layer (layer 12) pads with drills carry holeGeometry (mil,\n" +

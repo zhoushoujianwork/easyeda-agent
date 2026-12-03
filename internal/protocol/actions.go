@@ -1878,6 +1878,14 @@ func AllActions() []ActionSpec {
 			Outputs:     []string{"fills[].primitiveId", "fills[].net", "fills[].layer", "fills[].fillMode", "fills[].lineWidth", "fills[].locked", "fills[].geometryAvailable", "fills[].source", "fills[].bbox (includeBBox)", "count"},
 		},
 		{
+			Name: "pcb.footprint.holes", Access: accessDocumentRead,
+			Domain:      DomainPcb,
+			Phase:       2,
+			NeedsWindow: true,
+			Description: "Read, once per distinct placed footprint, the official footprint source (sys_FileManager.getFootprintFileByFootprintUuid) and return its footprint-local pads and its fills on the Multi (12) / Hole (47) layer, raw. The component API exposes pads only, so drills drawn as footprint fills (NPTH locating pegs, e.g. TYPE-C-31-M-12) are otherwise unobservable. Coordinates are footprint-local mil; `pcb dump --include-copper` places them on the board (footprintHoles) only after the instance transform reproduces every captured pad. A footprint whose source cannot be read is status unknown with the reason. Read-only.",
+			Outputs:     []string{"components[].primitiveId", "components[].designator", "components[].footprintKey", "footprints[].key", "footprints[].uuid", "footprints[].libraryUuid", "footprints[].status (available|unknown)", "footprints[].reason", "footprints[].pads[] {number,x,y,layer}", "footprints[].fills[] {id,layer,path}"},
+		},
+		{
 			Name: "pcb.fill.delete", Access: accessLayoutWrite,
 			Domain:       DomainPcb,
 			Phase:        2,
