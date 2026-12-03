@@ -1180,9 +1180,22 @@ export const schematicTitleBlockModify: Handler = async (payload) => {
 	};
 };
 
-/** Create a new schematic page under a schematic document. */
+async function currentDocumentUuid(): Promise<string | undefined> {
+	try { return (await eda.dmt_SelectControl.getCurrentDocumentInfo())?.uuid; }
+	catch { return undefined; } // "No active document" is the usual fresh-window state.
+}
+
+/**
+ * Create a new schematic page under a schematic document. The host opens the
+ * new page in the foreground, so daemon autosave (bound to the page that was
+ * in front) can neither certify the call nor save the new page (#421). Save the
+ * new page while it is in front, then put the original foreground page back.
+ * The page exists once the host returns its uuid, so later failures are
+ * reported in `notApplied`, never thrown (#151).
+ */
 const schematicPageCreate: Handler = async (payload) => {
 	const schematicUuid = requireString(payload, 'schematicUuid');
+	const original = await currentDocumentUuid();
 	let uuid;
 	try {
 		uuid = await eda.dmt_Schematic.createSchematicPage(schematicUuid);
@@ -1193,7 +1206,30 @@ const schematicPageCreate: Handler = async (payload) => {
 	if (uuid === undefined) {
 		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, 'Failed to create schematic page (check schematicUuid).');
 	}
-	return { result: { pageUuid: uuid } };
+	const notApplied: Array<{ field: 'save' | 'restoreForeground'; reason: string }> = [];
+	let saved = false;
+	const foreground = await currentDocumentUuid();
+	if (foreground !== uuid) {
+		notApplied.push({ field: 'save', reason: `new page is not in the foreground (active: ${foreground ?? 'none'}); not saved, to avoid saving another document` });
+	}
+	else {
+		try {
+			saved = await eda.sch_Document.save() === true;
+			if (!saved) notApplied.push({ field: 'save', reason: 'host save returned false' });
+		}
+		catch (err) { notApplied.push({ field: 'save', reason: String(err) }); }
+	}
+	let restoredForeground: string | null = null;
+	if (original && original !== uuid && await currentDocumentUuid() === original) restoredForeground = original;
+	else if (original && original !== uuid) {
+		try {
+			await eda.dmt_EditorControl.openDocument(original);
+			if (await currentDocumentUuid() === original) restoredForeground = original;
+			else notApplied.push({ field: 'restoreForeground', reason: `original document ${original} did not become active again` });
+		}
+		catch (err) { notApplied.push({ field: 'restoreForeground', reason: String(err) }); }
+	}
+	return { result: { pageUuid: uuid, saved, restoredForeground, ...(notApplied.length ? { notApplied } : {}) } };
 };
 
 /** Rename once through the official API and require an actual name readback. */

@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { DAEMON_PORT, RESERVED_PORT_END, backoffDelayMs, parsePorts, resolvePorts } from './transport';
+import { DAEMON_PORT, RESERVED_PORT_END, backoffDelayMs, contextSig, parsePorts, resolvePorts } from './transport';
 
 // ── 默认:只试一个端口 ──────────────────────────────────────────────────
 
@@ -98,4 +98,12 @@ test('抖动有界(±25%),且不会退化成 0 或负数', () => {
 	}
 	assert.ok(backoffDelayMs(0, noJitter) > 0, '失败次数为 0/负数时不得算出 0 延迟');
 	assert.equal(backoffDelayMs(-5, noJitter), 500);
+});
+
+// #421: health kept reporting "hidden" after the window came to the foreground
+// because the heartbeat skipped context frames whose signature ignored it.
+test('context signature changes when only page visibility changes', () => {
+	const base = { type: 'context' as const, windowId: 'w', projectUuid: 'p', documentUuid: 'd', documentType: 'schematic', tabId: 'd@p' };
+	assert.notEqual(contextSig({ ...base, pageVisibility: 'hidden' }), contextSig({ ...base, pageVisibility: 'visible' }));
+	assert.equal(contextSig({ ...base, pageVisibility: 'visible' }), contextSig({ ...base, pageVisibility: 'visible' }));
 });

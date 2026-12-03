@@ -816,10 +816,11 @@ function sendRegister(): void {
 	);
 }
 
-// contextSig fingerprints the project/document fields that matter for routing,
-// so the heartbeat can skip re-sending an unchanged context.
-function contextSig(frame: ContextFrame): string {
-	return [frame.projectUuid, frame.documentUuid, frame.documentType, frame.tabId].join('|');
+// contextSig fingerprints the context fields the daemon reports, so the
+// heartbeat can skip re-sending an unchanged context. pageVisibility belongs
+// here: a window brought to the foreground must not stay "hidden" in health.
+export function contextSig(frame: ContextFrame): string {
+	return [frame.projectUuid, frame.documentUuid, frame.documentType, frame.tabId, frame.pageVisibility].join('|');
 }
 
 // sendContext pushes the current project/document context to the daemon. With

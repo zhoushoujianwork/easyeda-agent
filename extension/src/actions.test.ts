@@ -6194,3 +6194,69 @@ test('place leaves a correctly stored rotation alone (#423)', async () => {
 	}
 	finally { delete (globalThis as any).eda; }
 });
+
+// #421: the host opens a new page in the foreground; save it there and put the
+// original page back so the mutation context stays certified.
+function pageCreateHost(opts: { original?: string; save?: boolean | 'throw'; createSwitches?: boolean } = {}) {
+	let active = opts.original;
+	const savedWhileActive: Array<string | undefined> = [];
+	const opened: string[] = [];
+	(globalThis as any).eda = {
+		dmt_Project: { getCurrentProjectInfo: async () => ({ uuid: 'proj', name: 'ceshi' }) },
+		dmt_SelectControl: { getCurrentDocumentInfo: async () => { if (!active) throw new Error('No active document.'); return { uuid: active, tabId: `${active}@proj`, documentType: 1 }; } },
+		dmt_Schematic: { createSchematicPage: async () => { if (opts.createSwitches !== false) active = 'new'; return 'new'; } },
+		sch_Document: { save: async () => { savedWhileActive.push(active); if (opts.save === 'throw') throw new Error('save failed'); return opts.save ?? true; } },
+		dmt_EditorControl: { openDocument: async (uuid: string) => { opened.push(uuid); active = uuid; return true; } },
+	};
+	return { savedWhileActive, opened, active: () => active };
+}
+
+test('page-new saves the new page and restores the original foreground (#421)', async () => {
+	const host = pageCreateHost({ original: 'p1' });
+	const globals = globalThis as any, previousTypes = globals.EDMT_EditorDocumentType;
+	globals.EDMT_EditorDocumentType = { HOME: -1, BLANK: 0, SCHEMATIC_PAGE: 1, PCB: 3 };
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(res.result, { pageUuid: 'new', saved: true, restoredForeground: 'p1' });
+		assert.deepEqual(host.savedWhileActive, ['new']);
+		assert.deepEqual(host.opened, ['p1']);
+		assert.equal(res.mutationContextAvailable, true, res.mutationContextError);
+	}
+	finally {
+		delete globals.eda;
+		if (previousTypes === undefined) delete globals.EDMT_EditorDocumentType;
+		else globals.EDMT_EditorDocumentType = previousTypes;
+	}
+});
+
+test('page-new reports a failed save in notApplied instead of throwing (#421, #151)', async () => {
+	const host = pageCreateHost({ original: 'p1', save: false });
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.equal(res.result.pageUuid, 'new'); assert.equal(res.result.saved, false);
+		assert.deepEqual(res.result.notApplied.map((n: any) => n.field), ['save']);
+		assert.equal(host.active(), 'p1');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('page-new never saves another document when the host did not switch to the new page', async () => {
+	const host = pageCreateHost({ original: 'p1', createSwitches: false });
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(host.savedWhileActive, []);
+		assert.deepEqual(res.result.notApplied.map((n: any) => n.field), ['save']);
+		assert.equal(res.result.restoredForeground, 'p1'); assert.deepEqual(host.opened, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('page-new in a window without an active document leaves the new page open', async () => {
+	const host = pageCreateHost();
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(res.result, { pageUuid: 'new', saved: true, restoredForeground: null });
+		assert.equal(host.active(), 'new');
+	}
+	finally { delete (globalThis as any).eda; }
+});
