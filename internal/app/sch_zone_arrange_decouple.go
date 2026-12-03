@@ -16,6 +16,7 @@ package app
 // result pin by pin.
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -73,10 +74,18 @@ func zaWireNetNamed(net string) bool {
 // zaDecoupleWires returns the scene with every marker-less wire tree replaced by
 // net ports on its pins, and the nets it did that for. A tree with no name of
 // its own gets a generated one (zaGeneratedNet). A tree is left as it is — and
-// so still refused by the apply gate — when its wires disagree on the name,
-// when the generated name is already a net on the page, or when a stub it
-// would need touches other wiring.
+// so still refused by the apply gate — when its wires disagree on the name, or
+// when a stub it would need touches other wiring.
 func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
+	return zaDecoupleWiresIn(comps, wires, func() (map[string]bool, bool) { return nil, true })
+}
+
+// zaDecoupleWiresIn is zaDecoupleWires with the project's net names. A net port
+// joins every port of its name on every page, so a generated name must be new
+// to the whole project, not only to this page. projectNets is asked once, and
+// only when the page has an unnamed tree to name; when it cannot answer
+// (ok=false) no name is generated and those trees stay as they are.
+func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, projectNets func() (map[string]bool, bool)) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
 	roots := tidyWireRoots(wires)
 	type pinOn struct {
 		desig string
@@ -151,24 +160,50 @@ func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []
 	}
 	var cand []*tree
 	for _, t := range trees {
-		if !t.ok || len(t.pins) == 0 {
-			continue
+		if t.ok && len(t.pins) > 0 {
+			cand = append(cand, t)
 		}
-		if !zaWireNetNamed(t.net) {
-			refs := make([]string, len(t.pins))
-			for i, p := range t.pins {
-				refs[i] = p.desig + ":" + p.pin.Number
-			}
-			name := zaGeneratedNet(refs, pinCount)
-			if name == "" || taken[name] {
-				continue
-			}
-			t.net, t.gen = name, true
-			taken[name] = true
-		}
-		cand = append(cand, t)
 	}
 	sort.Slice(cand, func(i, j int) bool { return cand[i].root < cand[j].root })
+	// Name the unnamed trees, in tree order so the result does not depend on map
+	// order. A name already in use — on this page or any other — gets a numeric
+	// suffix rather than joining that net.
+	asked, known := false, true
+	named := cand[:0]
+	for _, t := range cand {
+		if zaWireNetNamed(t.net) {
+			named = append(named, t)
+			continue
+		}
+		if !asked {
+			asked = true
+			var all map[string]bool
+			if all, known = projectNets(); known {
+				for n := range all {
+					taken[n] = true
+				}
+			}
+		}
+		if !known {
+			continue
+		}
+		refs := make([]string, len(t.pins))
+		for i, p := range t.pins {
+			refs[i] = p.desig + ":" + p.pin.Number
+		}
+		base := zaGeneratedNet(refs, pinCount)
+		if base == "" {
+			continue
+		}
+		name := base
+		for n := 2; taken[name] || taken[strings.ToUpper(name)]; n++ {
+			name = fmt.Sprintf("%s_%d", base, n)
+		}
+		t.net, t.gen = name, true
+		taken[name] = true
+		named = append(named, t)
+	}
+	cand = named
 
 	build := func(use []*tree) ([]layoutComp, []schGroupWire) {
 		drop := map[int]bool{}

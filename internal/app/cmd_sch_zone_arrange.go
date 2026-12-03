@@ -371,7 +371,10 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	// 解耦在分组之后:直连是归属的最强依据,分组看真实导线;规划看解耦后的场景。
 	var decoupled []zaDecoupledNet
 	if decouple {
-		comps, wires, decoupled = zaDecoupleWires(comps, wires)
+		comps, wires, decoupled = zaDecoupleWiresIn(comps, wires, func() (map[string]bool, bool) {
+			nets, nerr := readProjectNetNames(cfg, window)
+			return nets, nerr == nil
+		})
 	}
 	pins, err := checkZoneArrangePins(pinReq, hash, zones)
 	if err != nil {

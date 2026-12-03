@@ -127,10 +127,7 @@ func TestZoneDecoupleWiresLeavesUnusableTrees(t *testing.T) {
 		want  int
 	}{
 		"有名字的直连线": {wires: []schGroupWire{wire("w1", "SIG", 150, 100, 290, 100)}, want: 1},
-		// 自动起的名字已经是本页别的网络:不处理。
-		"自动名与已有网络重名": {wires: []schGroupWire{wire("w1", "", 150, 100, 290, 100)},
-			extra: []layoutComp{{ID: "m", ComponentType: "netport", Net: "R1_2", X: 600, Y: 600, AnchorAvailable: true}}},
-		"同树两个名字": {wires: []schGroupWire{wire("w1", "A", 150, 100, 220, 100), wire("w2", "B", 220, 100, 290, 100)}},
+		"同树两个名字":  {wires: []schGroupWire{wire("w1", "A", 150, 100, 220, 100), wire("w2", "B", 220, 100, 290, 100)}},
 		"树上已有标记": {wires: []schGroupWire{wire("w1", "SIG", 150, 100, 290, 100)},
 			extra: []layoutComp{{ID: "m", ComponentType: "netport", Net: "SIG", X: 220, Y: 100, AnchorAvailable: true}}},
 		// R1 脚 2 朝右的短桩会压在另一条线上:这棵树不解耦。
@@ -164,6 +161,29 @@ func TestZoneDecoupleWiresNamesUnnamedTrees(t *testing.T) {
 		if !reflect.DeepEqual(nets, want) {
 			t.Fatalf("导线网名 %q:解耦结果 %+v", net, nets)
 		}
+	}
+	// 查重:本页已有 U3_2(一个端口),别的页有 U3_2_2 —— 自动名顺延到 U3_2_3。
+	wires := []schGroupWire{{ID: "w1", Points: []float64{150, 100, 290, 100}}}
+	withPort := append(append([]layoutComp(nil), comps...),
+		layoutComp{ID: "m", ComponentType: "netport", Net: "U3_2", X: 600, Y: 600, AnchorAvailable: true})
+	asks := 0
+	_, _, nets := zaDecoupleWiresIn(withPort, wires, func() (map[string]bool, bool) {
+		asks++
+		return map[string]bool{"U3_2_2": true, "GND": true}, true
+	})
+	if asks != 1 || len(nets) != 1 || nets[0].Net != "U3_2_3" || !nets[0].Generated {
+		t.Fatalf("跨页查重不符:问了 %d 次,得到 %+v", asks, nets)
+	}
+	// 读不到全工程网名:不起名,这条线保持原样;有名字的线不受影响,也不去读。
+	if _, vw, nets := zaDecoupleWiresIn(comps, wires, func() (map[string]bool, bool) { return nil, false }); len(nets) != 0 || len(vw) != 1 {
+		t.Fatalf("读不到全工程网名时不该起名:%+v", nets)
+	}
+	namedWire := []schGroupWire{{ID: "w1", Net: "SIG", Points: []float64{150, 100, 290, 100}}}
+	if _, _, nets := zaDecoupleWiresIn(comps, namedWire, func() (map[string]bool, bool) {
+		t.Fatal("页上没有无名直连线,不该读全工程网表")
+		return nil, false
+	}); len(nets) != 1 || nets[0].Net != "SIG" {
+		t.Fatalf("有名字的直连线:%+v", nets)
 	}
 	// 落地内核的快照按新名字判:原来在平台自动名下的两只脚改记到 U3_2,其他网不动。
 	live := map[string]map[string]bool{"$1N3": {"R1.2": true, "U3.2": true}, "GND": {"R1.1": true}}
