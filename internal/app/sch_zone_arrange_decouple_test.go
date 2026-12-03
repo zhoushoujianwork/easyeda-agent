@@ -127,9 +127,10 @@ func TestZoneDecoupleWiresLeavesUnusableTrees(t *testing.T) {
 		want  int
 	}{
 		"有名字的直连线": {wires: []schGroupWire{wire("w1", "SIG", 150, 100, 290, 100)}, want: 1},
-		"没有名字":    {wires: []schGroupWire{wire("w1", "", 150, 100, 290, 100)}},
-		"平台自动名":   {wires: []schGroupWire{wire("w1", "$1N3", 150, 100, 290, 100)}},
-		"同树两个名字":  {wires: []schGroupWire{wire("w1", "A", 150, 100, 220, 100), wire("w2", "B", 220, 100, 290, 100)}},
+		// 自动起的名字已经是本页别的网络:不处理。
+		"自动名与已有网络重名": {wires: []schGroupWire{wire("w1", "", 150, 100, 290, 100)},
+			extra: []layoutComp{{ID: "m", ComponentType: "netport", Net: "R1_2", X: 600, Y: 600, AnchorAvailable: true}}},
+		"同树两个名字": {wires: []schGroupWire{wire("w1", "A", 150, 100, 220, 100), wire("w2", "B", 220, 100, 290, 100)}},
 		"树上已有标记": {wires: []schGroupWire{wire("w1", "SIG", 150, 100, 290, 100)},
 			extra: []layoutComp{{ID: "m", ComponentType: "netport", Net: "SIG", X: 220, Y: 100, AnchorAvailable: true}}},
 		// R1 脚 2 朝右的短桩会压在另一条线上:这棵树不解耦。
@@ -144,6 +145,35 @@ func TestZoneDecoupleWiresLeavesUnusableTrees(t *testing.T) {
 		if tc.want == 0 && (len(vc) != len(in) || len(vw) != len(tc.wires)) {
 			t.Fatalf("%s:没解耦却改了场景", name)
 		}
+	}
+}
+
+// 没有网络名的直连线(含平台自动名)按所连引脚自动命名:取引脚数最多的那一件的引脚。
+func TestZoneDecoupleWiresNamesUnnamedTrees(t *testing.T) {
+	box := func(x0, y0, x1, y1 float64) *layoutBBox { return &layoutBBox{MinX: x0, MinY: y0, MaxX: x1, MaxY: y1} }
+	comps := []layoutComp{
+		{ID: "R1", Designator: "R1", ComponentType: "part", BBox: box(100, 95, 140, 105),
+			Pins: []layoutPin{{Number: "1", X: 90, Y: 100}, {Number: "2", X: 150, Y: 100}}},
+		{ID: "U3", Designator: "U3", ComponentType: "part", BBox: box(300, 60, 360, 140),
+			Pins: []layoutPin{{Number: "1", X: 290, Y: 120}, {Number: "2", X: 290, Y: 100}, {Number: "3", X: 290, Y: 80}, {Number: "4", X: 370, Y: 100}}},
+	}
+	for _, net := range []string{"", "$1N3"} {
+		wires := []schGroupWire{{ID: "w1", Net: net, Points: []float64{150, 100, 290, 100}}}
+		_, _, nets := zaDecoupleWires(comps, wires)
+		want := []zaDecoupledNet{{Net: "U3_2", Pins: []string{"R1:2", "U3:2"}, Generated: true}}
+		if !reflect.DeepEqual(nets, want) {
+			t.Fatalf("导线网名 %q:解耦结果 %+v", net, nets)
+		}
+	}
+	// 落地内核的快照按新名字判:原来在平台自动名下的两只脚改记到 U3_2,其他网不动。
+	live := map[string]map[string]bool{"$1N3": {"R1.2": true, "U3.2": true}, "GND": {"R1.1": true}}
+	got := moveKernelRenamePins(live, zaGeneratedPinNets(&zoneArrangeOut{Decoupled: []zaDecoupledNet{
+		{Net: "U3_2", Pins: []string{"R1:2", "U3:2"}, Generated: true}, {Net: "NRST", Pins: []string{"R1:1"}}}}))
+	if !reflect.DeepEqual(got, map[string]map[string]bool{"U3_2": {"R1.2": true, "U3.2": true}, "GND": {"R1.1": true}}) {
+		t.Fatalf("快照改名不符:%v", got)
+	}
+	if len(live["$1N3"]) != 2 {
+		t.Fatal("入参快照被改了")
 	}
 }
 

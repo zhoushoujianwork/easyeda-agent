@@ -595,7 +595,11 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 		fmt.Fprintf(w, "⚠ %v\n", err)
 	}
 	for _, d := range out.Decoupled {
-		fmt.Fprintf(w, "直连线 %s 改用网络端口:%s\n", d.Net, strings.Join(d.Pins, " "))
+		gen := ""
+		if d.Generated {
+			gen = "(原导线没有网络名,自动命名)"
+		}
+		fmt.Fprintf(w, "直连线 %s%s 改用网络端口:%s\n", d.Net, gen, strings.Join(d.Pins, " "))
 	}
 	fmt.Fprintf(w, "phase A 区内收敛(跟随规则 R1-R5;**域感知选形**:候选先比可排布档位、再比「几条通道装得下」,平局才回到原有紧凑序;「不得变差」门:收敛使本区排不下就保留原形)\n")
 	for _, z := range out.Zones {
@@ -788,7 +792,7 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 	c.Flags().BoolVar(&asJSON, "json", false, "emit the full two-phase plan + validation as JSON")
 	c.Flags().StringVar(&pinsPath, "pins", "", "固定区位置文件 {pageSemanticSha256, zones:{区名:{x,y}}}(区框左下角);页面版本不符即拒绝")
 	c.Flags().BoolVar(&autoGroup, "auto-group", false, "给还没入区的器件按核心器件自动分组(只读;结果标 origin=auto,不登记)")
-	c.Flags().BoolVar(&decouple, "decouple-wires", false, "把有网络名的直连导线按网络端口计入方案(每只引脚一个同名端口);落地后这些导线改为端口,连接关系不变")
+	c.Flags().BoolVar(&decouple, "decouple-wires", false, "把直连导线按网络端口计入方案(每只引脚一个同名端口;没有网络名的按所连芯片引脚自动命名,如 U2_5);落地后这些导线改为端口,连接关系不变")
 	c.Flags().StringVar(&groupsPath, "groups", "", "与 --auto-group 同用:人工归属文件 {pageSemanticSha256, groups:{外围位号:核心位号|null}, cores:[位号]};页面版本不符即拒绝")
 	c.Flags().StringVar(&planPath, "plan", "", "与 --apply 同用:按先前 --json 输出的方案落地;页面版本或重算方案不一致即拒绝,不改画布")
 	c.Flags().BoolVar(&progressJSON, "progress-json", false, "--apply 时每个阶段/每件落位向 stderr 写一行 JSON 进度事件")

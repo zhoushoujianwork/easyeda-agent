@@ -154,6 +154,12 @@ type moveKernelOpts struct {
 	// 「能自动救回」变成「N 个 pin 待手工恢复」。恢复段带来的伸展由 --apply 的
 	// 落地复判如实报出来(而不是打绿勾),这是「正确性 > 收敛性,但偏差必须可见」。
 	MaxStub float64
+	// PinNets names the net a pin must be on after the move when that differs
+	// from the netlist read before it ("DESIG:PIN" → net). zone-arrange turns an
+	// unnamed plain wire into net ports under a name it generates; the snapshot
+	// still carries the host's own name for that net, and reconcile and recovery
+	// must judge and rebuild by the new one.
+	PinNets map[string]string
 	// Placed, when set, is told each part the move step has landed or found
 	// already in place (progress only; it cannot influence the move).
 	Placed func(designator string)
@@ -291,6 +297,43 @@ func (d movePinDeficit) String() string {
 	return fmt.Sprintf("%s(快照浮空,现被灌进 %s,需 `sch disconnect --pin %s`)", d.Ref, d.GotNet, d.Ref)
 }
 
+// moveKernelRenamePins returns the netlist snapshot with each listed pin moved to
+// its new net ("DESIG:PIN" → net, case-insensitive); nets left empty are dropped.
+func moveKernelRenamePins(live map[string]map[string]bool, pinNets map[string]string) map[string]map[string]bool {
+	if len(pinNets) == 0 {
+		return live
+	}
+	want := map[string]string{}
+	for ref, net := range pinNets {
+		want[strings.ToUpper(strings.Replace(ref, ":", ".", 1))] = net
+	}
+	out := map[string]map[string]bool{}
+	add := func(net, ref string) {
+		if out[net] == nil {
+			out[net] = map[string]bool{}
+		}
+		out[net][ref] = true
+	}
+	seen := map[string]bool{}
+	for net, pins := range live {
+		for ref := range pins {
+			key := strings.ToUpper(ref)
+			if to, ok := want[key]; ok {
+				add(to, ref)
+				seen[key] = true
+				continue
+			}
+			add(net, ref)
+		}
+	}
+	for key, net := range want {
+		if !seen[key] {
+			add(net, key) // not in the netlist before (a net the host left out)
+		}
+	}
+	return out
+}
+
 // moveKernelPinDeficits 逐 pin 比对快照与当前网表,返回全部偏离 pin。
 // ref 形如 "R1.2"(netlist 口径),输出转成 "R1:2"(connect/autoconnect 口径)。
 func moveKernelPinDeficits(before, after map[string]map[string]bool) []movePinDeficit {
@@ -418,6 +461,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 	if err != nil {
 		return rep, fmt.Errorf("%s 快照读网表(重连的唯一依据):%w", label, err)
 	}
+	live = moveKernelRenamePins(live, opts.PinNets)
 	// 空画布矛盾判定:items 非空但页面器件数为 0 且网表为空 —— 操作对象根本
 	// 不在画布上(目标页多半已被重建成空页),继续走会输出虚假的断连报告。
 	partCount := 0
