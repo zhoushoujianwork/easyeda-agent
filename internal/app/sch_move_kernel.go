@@ -160,6 +160,11 @@ type moveKernelOpts struct {
 	// still carries the host's own name for that net, and reconcile and recovery
 	// must judge and rebuild by the new one.
 	PinNets map[string]string
+	// NetAlias maps a net name to the name it is judged under. Two nets joined
+	// by a short symbol are one net to the netlist, under one of the names; the
+	// sweep opens that tie until the caller reconnects the symbol, so both names
+	// are read as one throughout the move.
+	NetAlias map[string]string
 	// Placed, when set, is told each part the move step has landed or found
 	// already in place (progress only; it cannot influence the move).
 	Placed func(designator string)
@@ -334,6 +339,28 @@ func moveKernelRenamePins(live map[string]map[string]bool, pinNets map[string]st
 	return out
 }
 
+// moveKernelAliasNets returns the netlist with each aliased net folded into the
+// net it is judged under.
+func moveKernelAliasNets(live map[string]map[string]bool, alias map[string]string) map[string]map[string]bool {
+	if len(alias) == 0 {
+		return live
+	}
+	out := map[string]map[string]bool{}
+	for net, pins := range live {
+		to := net
+		if a, ok := alias[net]; ok {
+			to = a
+		}
+		if out[to] == nil {
+			out[to] = map[string]bool{}
+		}
+		for ref := range pins {
+			out[to][ref] = true
+		}
+	}
+	return out
+}
+
 // moveKernelPinDeficits 逐 pin 比对快照与当前网表,返回全部偏离 pin。
 // ref 形如 "R1.2"(netlist 口径),输出转成 "R1:2"(connect/autoconnect 口径)。
 func moveKernelPinDeficits(before, after map[string]map[string]bool) []movePinDeficit {
@@ -461,7 +488,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 	if err != nil {
 		return rep, fmt.Errorf("%s 快照读网表(重连的唯一依据):%w", label, err)
 	}
-	live = moveKernelRenamePins(live, opts.PinNets)
+	live = moveKernelAliasNets(moveKernelRenamePins(live, opts.PinNets), opts.NetAlias)
 	// 空画布矛盾判定:items 非空但页面器件数为 0 且网表为空 —— 操作对象根本
 	// 不在画布上(目标页多半已被重建成空页),继续走会输出虚假的断连报告。
 	partCount := 0
@@ -626,6 +653,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 		if lerr != nil {
 			return nil, lerr
 		}
+		cur = moveKernelAliasNets(cur, opts.NetAlias)
 		if len(cur) == 0 && len(live) > 0 {
 			return nil, fmt.Errorf("当前网表读回为空而快照有 %d 张网 —— netlist 引擎疑似被毒死/读到坏帧,本轮不采信", len(live))
 		}
@@ -1044,6 +1072,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 		if aerr != nil {
 			return nil, nil, nil, fmt.Errorf("读移动后网表(没有证明不算过):%w", aerr)
 		}
+		after = moveKernelAliasNets(after, opts.NetAlias)
 		diffs = groupRebuildNetDiff(before, groupRebuildSnapshotOf(after))
 		bridgeAfter, berr := ops.bridgeSignatures()
 		if berr != nil {
