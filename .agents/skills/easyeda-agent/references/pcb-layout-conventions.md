@@ -270,7 +270,7 @@ SENSITIVE（怕热）判定：电解/钽 C（大罐 bbox，直径 ≥150 mil）�
 
 ### 7.7 四层叠层案例与 API 边界
 - `esp32MiniRequire.md` 的四层案例采用 L1 信号+GND、L2 GND PLANE、L3 SIGNAL 电源铺铜、L4 信号+GND。此映射适用于该用例；新设计按密度、回流、阻抗与成本选层数，见 [设计取舍](design-decisions.md)。
-- **历史 API 配方**：先在信号层铺 GND → `pcb stackup set --plane 15` 翻内电层 → `pcb pour-rebuild`，该次观察到填充存活、DRC=0；反序操作曾出现落到 L1 且 netless。`pcb power-planes`（`--gnd-plane` 默认开）封装了该流程。复用时核实当前宿主和真实层 ID，重新验证结果。
+- **历史 API 配方与宿主边界**：先在信号层铺 GND → `pcb stackup set --plane 15` 翻内电层 → `pcb pour-rebuild`，该次观察到填充存活、DRC=0；反序操作曾出现落到 L1 且 netless。`pcb power-planes`（`--gnd-plane` 默认开）封装了该流程。**但 `pcb_Layer.modifyLayer` 的类型变更在部分宿主上被拒绝**（`easyeda-api-sdk#44`；4.1.100 实测 `written:false`），与铺铜、网络、可见性无关。`pcb.stackup.set` 现在按回读返回 `outcome`/`reason`/`layerTypeChangeSupport`，`power-planes` 不再把未验证的 `ok:true` 当作 PLANE；宿主拒绝时保留信号层 GND 铺铜，并用 `--allow-signal-fallback` 显式接受或 `--gnd-plane=false` 预先选择。复用时先核实当前宿主、真实层 ID 和回读，不重放历史结论。
 - PLANE/SIGNAL 是宿主表示方式，实际铜形状、网络归属和回流决定电气质量。多个电源域可通过分区铜或走线共享一层；既往孤岛故障不能推导为必须六层。
 - 天线净空按确切型号资料确定。要求全层禁铜时覆盖内电层（含 `no-inner-electrical`）；`WROOM`/`WROVER`/`ANT*` 名称不能替代天线结构判断。核对 `pcb check` 的识别与覆盖范围。
 
