@@ -581,7 +581,15 @@ func zfGenMultiPinMeasured(g zfGroup, bw, bh float64) zfPlacedGroup {
 //	         递增所有 kind —— 那一侧的标签是竖起来的,谁压谁都是真压)。
 func zfPlaceMeasuredTerms(out *zfPlacedGroup, terms []zfTerm, dirOf func(zfTerm) string) {
 	placedBySide := map[string][]layoutBBox{}
-	for _, t := range terms {
+	offs := make([]float64, len(terms))
+	sidePort := func(t zfTerm) bool {
+		d := dirOf(t)
+		return (d == "left" || d == "right") && t.Kind == "netport"
+	}
+	for i, t := range terms {
+		if sidePort(t) {
+			continue // 第二遍:等同侧的旗都落定了再放
+		}
 		dir := dirOf(t)
 		lateral := dir == "left" || dir == "right"
 		yields := zfTermYields(dir, t.Kind)
@@ -590,7 +598,7 @@ func zfPlaceMeasuredTerms(out *zfPlacedGroup, terms []zfTerm, dirOf func(zfTerm)
 		// 让位循环:撞上同侧已放的盒就沿桩线方向让开「自己这一支的占地 + gap」。
 		// 上限 32 档是防呆(每档至少让开一个盒宽,正常一两档就散开);到顶按当前
 		// 档收下,不静默循环 —— 组间重叠断言(planZoneFollow 尾)仍会兜住画布。
-		for i := 0; i < 32; i++ {
+		for n := 0; n < 32; n++ {
 			_, marker = zfTermGeom(t.PinX, t.PinY, off, dir, t.Kind, t.Net, 0)
 			if !yields || !zfOverlapsAny(marker, placedBySide[dir]) {
 				break
@@ -601,11 +609,34 @@ func zfPlaceMeasuredTerms(out *zfPlacedGroup, terms []zfTerm, dirOf func(zfTerm)
 				off += (marker.MaxY - marker.MinY) + zfFlagGap
 			}
 		}
-		zfAppendTerm(out, zfPlacedTerm{Kind: t.Kind, Net: t.Net, Dir: dir,
-			PinX: t.PinX, PinY: t.PinY, Offset: off})
+		offs[i] = off
 		if yields {
 			placedBySide[dir] = append(placedBySide[dir], marker)
 		}
+	}
+	// 侧面的 port 只对同侧的**旗**让位,一格一格往外挪到不压为止;port 之间仍互不
+	// 让位(上面那段注释的理由不变:躲相邻 port 的整条标签会把区框撑宽一大截)。
+	// 旗转到侧面后高 21,而引脚节距 10:相邻脚上一支旗一支 port,port 本体必然压住
+	// 旗 6 个单位(ceshi P1 真机 2026-12-03:U2 的 NRST port 压 GND 旗 10×6)。躲开它
+	// 只要把 port 多伸出旗体那么宽(约 10),不是整条标签。
+	for i, t := range terms {
+		if !sidePort(t) {
+			continue
+		}
+		dir := dirOf(t)
+		off := zfStub
+		for n := 0; n < 32; n++ {
+			_, marker := zfTermGeom(t.PinX, t.PinY, off, dir, t.Kind, t.Net, 0)
+			if !zfOverlapsAny(marker, placedBySide[dir]) {
+				break
+			}
+			off += schAnchorGrid
+		}
+		offs[i] = off
+	}
+	for i, t := range terms {
+		zfAppendTerm(out, zfPlacedTerm{Kind: t.Kind, Net: t.Net, Dir: dirOf(t),
+			PinX: t.PinX, PinY: t.PinY, Offset: offs[i]})
 	}
 }
 
