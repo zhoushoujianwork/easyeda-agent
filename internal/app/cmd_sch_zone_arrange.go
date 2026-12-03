@@ -371,9 +371,24 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	// 解耦在分组之后:直连是归属的最强依据,分组看真实导线;规划看解耦后的场景。
 	var decoupled []zaDecoupledNet
 	if decouple {
-		comps, wires, decoupled = zaDecoupleWiresIn(comps, wires, func() (map[string]bool, bool) {
-			nets, nerr := readProjectNetNames(cfg, window)
-			return nets, nerr == nil
+		comps, wires, decoupled = zaDecoupleWiresIn(comps, wires, zaNetSource{
+			project: func() (map[string]bool, bool) {
+				nets, nerr := readProjectNetNames(cfg, window)
+				return nets, nerr == nil
+			},
+			pinNet: func() (map[string]string, bool) {
+				live, _, nerr := readLiveNets(cfg, window)
+				if nerr != nil {
+					return nil, false
+				}
+				out := map[string]string{}
+				for net, pins := range live {
+					for ref := range pins {
+						out[strings.ToUpper(strings.Replace(ref, ".", ":", 1))] = net
+					}
+				}
+				return out, true
+			},
 		})
 	}
 	pins, err := checkZoneArrangePins(pinReq, hash, zones)
@@ -601,6 +616,9 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 		gen := ""
 		if d.Generated {
 			gen = "(原导线没有网络名,自动命名)"
+		}
+		if len(d.Aliases) > 0 {
+			gen += fmt.Sprintf("(导线上另写有 %s,网表以 %s 为准)", strings.Join(d.Aliases, "、"), d.Net)
 		}
 		fmt.Fprintf(w, "直连线 %s%s 改用网络端口:%s\n", d.Net, gen, strings.Join(d.Pins, " "))
 	}

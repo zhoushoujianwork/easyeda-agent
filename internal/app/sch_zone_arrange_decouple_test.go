@@ -127,7 +127,8 @@ func TestZoneDecoupleWiresLeavesUnusableTrees(t *testing.T) {
 		want  int
 	}{
 		"有名字的直连线": {wires: []schGroupWire{wire("w1", "SIG", 150, 100, 290, 100)}, want: 1},
-		"同树两个名字":  {wires: []schGroupWire{wire("w1", "A", 150, 100, 220, 100), wire("w2", "B", 220, 100, 290, 100)}},
+		// 没有网表可问时,两个名字的导线树不处理。
+		"同树两个名字": {wires: []schGroupWire{wire("w1", "A", 150, 100, 220, 100), wire("w2", "B", 220, 100, 290, 100)}},
 		"树上已有标记": {wires: []schGroupWire{wire("w1", "SIG", 150, 100, 290, 100)},
 			extra: []layoutComp{{ID: "m", ComponentType: "netport", Net: "SIG", X: 220, Y: 100, AnchorAvailable: true}}},
 		// R1 脚 2 朝右的短桩会压在另一条线上:这棵树不解耦。
@@ -167,23 +168,46 @@ func TestZoneDecoupleWiresNamesUnnamedTrees(t *testing.T) {
 	withPort := append(append([]layoutComp(nil), comps...),
 		layoutComp{ID: "m", ComponentType: "netport", Net: "U3_2", X: 600, Y: 600, AnchorAvailable: true})
 	asks := 0
-	_, _, nets := zaDecoupleWiresIn(withPort, wires, func() (map[string]bool, bool) {
+	noPins := func() (map[string]string, bool) { return nil, false }
+	_, _, nets := zaDecoupleWiresIn(withPort, wires, zaNetSource{pinNet: noPins, project: func() (map[string]bool, bool) {
 		asks++
 		return map[string]bool{"U3_2_2": true, "GND": true}, true
-	})
+	}})
 	if asks != 1 || len(nets) != 1 || nets[0].Net != "U3_2_3" || !nets[0].Generated {
 		t.Fatalf("跨页查重不符:问了 %d 次,得到 %+v", asks, nets)
 	}
 	// 读不到全工程网名:不起名,这条线保持原样;有名字的线不受影响,也不去读。
-	if _, vw, nets := zaDecoupleWiresIn(comps, wires, func() (map[string]bool, bool) { return nil, false }); len(nets) != 0 || len(vw) != 1 {
+	if _, vw, nets := zaDecoupleWiresIn(comps, wires, zaNetSource{pinNet: noPins, project: func() (map[string]bool, bool) { return nil, false }}); len(nets) != 0 || len(vw) != 1 {
 		t.Fatalf("读不到全工程网名时不该起名:%+v", nets)
 	}
 	namedWire := []schGroupWire{{ID: "w1", Net: "SIG", Points: []float64{150, 100, 290, 100}}}
-	if _, _, nets := zaDecoupleWiresIn(comps, namedWire, func() (map[string]bool, bool) {
+	if _, _, nets := zaDecoupleWiresIn(comps, namedWire, zaNetSource{project: func() (map[string]bool, bool) {
 		t.Fatal("页上没有无名直连线,不该读全工程网表")
 		return nil, false
-	}); len(nets) != 1 || nets[0].Net != "SIG" {
+	}, pinNet: func() (map[string]string, bool) {
+		t.Fatal("页上没有两个名字的导线树,不该读网表")
+		return nil, false
+	}}); len(nets) != 1 || nets[0].Net != "SIG" {
 		t.Fatalf("有名字的直连线:%+v", nets)
+	}
+	// 同一棵导线树上写着两个名字:以网表里引脚所在的网络为准,另一个名字记为别名。
+	two := []schGroupWire{{ID: "w1", Net: "TA", Points: []float64{150, 100, 220, 100}}, {ID: "w2", Net: "TB", Points: []float64{220, 100, 290, 100}}}
+	none := func() (map[string]bool, bool) { return nil, true }
+	for name, tc := range map[string]struct {
+		pins map[string]string
+		ok   bool
+		want []zaDecoupledNet
+	}{
+		"网表定为 TB": {pins: map[string]string{"R1:2": "TB", "U3:2": "TB"}, ok: true, want: []zaDecoupledNet{{Net: "TB", Pins: []string{"R1:2", "U3:2"}, Aliases: []string{"TA"}}}},
+		"两只脚不同网":  {pins: map[string]string{"R1:2": "TA", "U3:2": "TB"}, ok: true},
+		"网表名不在线上": {pins: map[string]string{"R1:2": "X", "U3:2": "X"}, ok: true},
+		"读不到网表":   {ok: false},
+	} {
+		tc := tc
+		_, _, got := zaDecoupleWiresIn(comps, two, zaNetSource{project: none, pinNet: func() (map[string]string, bool) { return tc.pins, tc.ok }})
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%s:%+v", name, got)
+		}
 	}
 	// 落地内核的快照按新名字判:原来在平台自动名下的两只脚改记到 U3_2,其他网不动。
 	live := map[string]map[string]bool{"$1N3": {"R1.2": true, "U3.2": true}, "GND": {"R1.1": true}}
