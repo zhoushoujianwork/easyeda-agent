@@ -506,6 +506,25 @@ func pointOnPolyline(px, py float64, pts []float64, eps float64) bool {
 	return false
 }
 
+// hasPoint reports whether the point lies on the wire. The host encodes a wire
+// as independent [x0,y0,x1,y1] records (ObservedSegments); reading that flat
+// list as one continuous polyline invents a connector from each record's end to
+// the next record's start, and a point on such a connector — or another wire
+// touching it — was taken for a connection (live ceshi P1, 2026-12-03: the +3V3
+// and GND trees came out as one tree, so every pin on either was planned onto
+// one net). Points alone is used only for a wire that carries no records.
+func (w schGroupWire) hasPoint(px, py, eps float64) bool {
+	if len(w.ObservedSegments) == 0 {
+		return pointOnPolyline(px, py, w.Points, eps)
+	}
+	for _, s := range w.ObservedSegments {
+		if pointOnSegment(px, py, s[0], s[1], s[2], s[3], eps) {
+			return true
+		}
+	}
+	return false
+}
+
 // segmentGrazesPoint reports whether (px,py) lies ON the segment's carrier LINE
 // (perpendicular distance ≤ schGroupPerpTol) while the segment's span stops
 // short of it by an along-line gap in (schGroupEps, schGroupNearTol] — the
@@ -562,12 +581,12 @@ func polylineGrazesPoint(px, py float64, pts []float64) bool {
 // merges endpoint-on-wire contact into one electrical tree).
 func wiresTouch(a, b schGroupWire, eps float64) bool {
 	for i := 0; i+1 < len(a.Points); i += 2 {
-		if pointOnPolyline(a.Points[i], a.Points[i+1], b.Points, eps) {
+		if b.hasPoint(a.Points[i], a.Points[i+1], eps) {
 			return true
 		}
 	}
 	for i := 0; i+1 < len(b.Points); i += 2 {
-		if pointOnPolyline(b.Points[i], b.Points[i+1], a.Points, eps) {
+		if a.hasPoint(b.Points[i], b.Points[i+1], eps) {
 			return true
 		}
 	}
@@ -684,7 +703,7 @@ func expandGroupAttachments(in groupExpandInput) groupExpansion {
 		member := false
 		for _, w := range tw {
 			for _, p := range in.MemberPins {
-				if pointOnPolyline(p[0], p[1], w.Points, schGroupEps) {
+				if w.hasPoint(p[0], p[1], schGroupEps) {
 					member = true
 					break
 				}
@@ -723,7 +742,7 @@ func expandGroupAttachments(in groupExpandInput) groupExpansion {
 		for _, p := range in.OtherPins {
 			touches := false
 			for _, w := range tw {
-				if pointOnPolyline(p[0], p[1], w.Points, schGroupEps) {
+				if w.hasPoint(p[0], p[1], schGroupEps) {
 					touches = true
 					break
 				}
@@ -742,7 +761,7 @@ func expandGroupAttachments(in groupExpandInput) groupExpansion {
 		}
 		for _, f := range in.Flags {
 			for _, w := range tw {
-				if pointOnPolyline(f.X, f.Y, w.Points, schGroupEps) {
+				if w.hasPoint(f.X, f.Y, schGroupEps) {
 					out.FlagIDs = append(out.FlagIDs, f.ID)
 					break
 				}
