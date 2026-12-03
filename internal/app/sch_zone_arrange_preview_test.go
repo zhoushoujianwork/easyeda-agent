@@ -204,3 +204,27 @@ func TestZoneArrangeOutputCarriesPreviewGeometry(t *testing.T) {
 		}
 	}
 }
+
+// 页上有不属于任何功能区的器件时:规划照出并点名,落地在动画布之前拒绝。
+// 2026-12-02 真机(ceshi P1):1 区只认领 4/17 件,页级清扫后 +5V/GND 短路。
+func TestZoneArrangeRefusesApplyWithUnzonedParts(t *testing.T) {
+	opts := defaultPartitionOpts()
+	comps, wires, _ := zfPinsScene(true)
+	out := zfPinsPlanPage(t, comps, wires, opts)
+	if len(out.Unzoned) != 0 {
+		t.Fatalf("全员入区的页不该有区外器件:%v", out.Unzoned)
+	}
+	if err := zaUnzonedRefusal(out.Unzoned); err != nil {
+		t.Fatalf("全员入区的页不该被拒:%v", err)
+	}
+	stray := layoutBBox{MinX: 900, MinY: 600, MaxX: 940, MaxY: 620}
+	comps = append(comps, layoutComp{ID: "pid-R99", Designator: "R99", ComponentType: "part", BBox: &stray})
+	got := zaUnzonedParts(out.Zones, comps)
+	if len(got) != 1 || got[0] != "R99" {
+		t.Fatalf("区外器件应只有 R99,得到 %v", got)
+	}
+	err := zaUnzonedRefusal(got)
+	if err == nil || !strings.Contains(err.Error(), "R99") || !strings.Contains(err.Error(), "画布零改动") {
+		t.Fatalf("拒绝文案应点名 R99 并说明未改画布:%v", err)
+	}
+}

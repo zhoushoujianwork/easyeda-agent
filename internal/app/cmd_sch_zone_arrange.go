@@ -83,6 +83,41 @@ type zoneArrangeOut struct {
 	// 通道对无框页拒写)—— 唯一修复是**人工**在 EasyEDA UI 给该页重放图框。
 	// 假定必须在输出里可见,不许静默。
 	SheetAssumed bool `json:"sheetAssumed,omitempty"`
+	// Unzoned 是本页上不属于任何已规划功能区的器件位号。--apply 的页级清扫会
+	// 删掉整页导线再重连,而这些件的连线不在计划里 —— 有它们就拒绝落地
+	// (2026-12-02 真机:P1 只有 1 区认领 4/17 件,落地后 +5V/GND 短路)。
+	// 规划照出,预览宿主据此禁用「应用」并点名。
+	Unzoned []string `json:"unzoned,omitempty"`
+}
+
+// zaUnzonedParts 列出场景里不在任何规划组中的器件位号(排序,纯函数)。
+func zaUnzonedParts(zones []zoneArrangeZoneOut, comps []layoutComp) []string {
+	planned := map[string]bool{}
+	for _, z := range zones {
+		for _, g := range z.Groups {
+			planned[strings.ToUpper(g.Designator)] = true
+		}
+	}
+	var out []string
+	for _, c := range comps {
+		if c.ComponentType != "part" && c.ComponentType != "" {
+			continue
+		}
+		if d := label(c); !planned[strings.ToUpper(d)] {
+			out = append(out, d)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// zaUnzonedRefusal 是「页上有区外器件」的拒绝文案;没有则返回 nil。
+func zaUnzonedRefusal(unzoned []string) error {
+	if len(unzoned) == 0 {
+		return nil
+	}
+	return fmt.Errorf("本页有 %d 个器件不属于任何功能区:%s —— 落地会清扫整页导线,这些件的连线不在计划里,拒绝执行,画布零改动。先把它们归入功能区(`sch zones set` / `sch group create`)再规划",
+		len(unzoned), strings.Join(unzoned, " "))
 }
 
 // zoneArrangeRawFrame 是 phase A 的**现状口径框**尺寸(L1 全图元并集 + pad +
@@ -432,6 +467,7 @@ func planZoneArrangeScenePinned(zones map[string]*schZoneClaim, comps []layoutCo
 	if len(zaZones) == 0 {
 		return nil, fmt.Errorf("no zone resolved any parts on this page — 认领的件不在本页(place / `doc switch`)")
 	}
+	out.Unzoned = zaUnzonedParts(out.Zones, comps)
 	out.Arrange = zonesArrange(zaZones, *sheet, keepout, opts)
 	if out.Arrange.OK {
 		v := zaValidate(out.Arrange, *sheet, keepout, opts)
@@ -450,6 +486,9 @@ func planZoneArrangeScenePinned(zones map[string]*schZoneClaim, comps []layoutCo
 func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 	if out.SheetAssumed {
 		fmt.Fprintf(w, "⚠ 本页没有图框图元 —— 按 A4-only 域界假定 1170×825 + 标准图签角规划;图框需人工在 EasyEDA UI 重放(平台无重建 API)\n")
+	}
+	if err := zaUnzonedRefusal(out.Unzoned); err != nil {
+		fmt.Fprintf(w, "⚠ %v\n", err)
 	}
 	fmt.Fprintf(w, "phase A 区内收敛(跟随规则 R1-R5;**域感知选形**:候选先比可排布档位、再比「几条通道装得下」,平局才回到原有紧凑序;「不得变差」门:收敛使本区排不下就保留原形)\n")
 	for _, z := range out.Zones {
