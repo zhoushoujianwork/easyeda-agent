@@ -171,6 +171,17 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 		}
 		return silkAlignmentError(action, envelope.Result)
 	}
+	if action == "schematic.component.place" {
+		var envelope struct {
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal(respBody, &envelope); err != nil {
+			return errActionFailed
+		}
+		if err := schPlaceResultError(envelope.Result); err != nil {
+			return err
+		}
+	}
 	if isVerifiedLibraryWrite(action) {
 		var envelope struct {
 			Result map[string]any `json:"result"`
@@ -1511,4 +1522,15 @@ func serviceName(body []byte) string {
 		return ""
 	}
 	return payload.Service
+}
+
+// schPlaceResultError turns a placement whose stored state differs from the
+// request (#423: rotation stored mirrored and not correctable) into a failing
+// exit. The part stays on the canvas (#151); the result names what to fix.
+func schPlaceResultError(result map[string]any) error {
+	na, _ := result["notApplied"].([]any)
+	if len(na) == 0 {
+		return nil
+	}
+	return fmt.Errorf("partial apply: placed %v but not as requested (notApplied: %v); the part is on the canvas — fix it with `sch modify` and re-read", result["primitiveId"], na)
 }
