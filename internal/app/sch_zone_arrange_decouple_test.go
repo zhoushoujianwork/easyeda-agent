@@ -45,7 +45,41 @@ func TestZoneDecoupleWiresCeshiP1(t *testing.T) {
 			if term.Kind == "net_port_bi" {
 				got[m.Desig+":"+term.Pin] = term.Net
 			}
+			// 端子横着引出而引脚朝上/下(或反过来)时必须带拐点,否则连接器的几何门拒绝;
+			// 顺着引脚引出的不带。
+			vertical := func(d string) bool { return d == "up" || d == "down" }
+			if term.Jog != "" && vertical(term.Jog) == vertical(term.Dir) {
+				t.Fatalf("%s:%s 的拐点方向 %s 与引出方向 %s 同轴", m.Desig, term.Pin, term.Jog, term.Dir)
+			}
+			if m.Desig == "U2" && term.Jog != "" {
+				t.Fatalf("U2:%s 引脚本来就朝左右,不该带拐点", term.Pin)
+			}
+			if m.Desig == "C10" && term.Net == "NRST" && term.Dir == "right" && term.Jog == "" {
+				t.Fatal("C10 的 NRST 端口横着引出,引脚朝上下,应带拐点")
+			}
 		}
+	}
+	// 端子不许朝本体里引:U2 左侧引脚的端子朝左,右侧的朝右(总线上的引脚也一样)。
+	var u2 layoutComp
+	for _, c := range vc {
+		if c.Designator == "U2" {
+			u2 = c
+		}
+	}
+	for _, m := range execs {
+		if m.Desig != "U2" {
+			continue
+		}
+		for _, term := range m.Terms {
+			for _, p := range u2.Pins {
+				if p.Number == term.Pin && zfPointSideOf(*u2.BBox, p.X, p.Y) != term.Dir {
+					t.Fatalf("U2:%s 在本体%s侧,端子却朝 %s", term.Pin, zfPointSideOf(*u2.BBox, p.X, p.Y), term.Dir)
+				}
+			}
+		}
+	}
+	if zaaJog("up", "right") != "up" || zaaJog("left", "right") != "" || zaaJog("up", "up") != "" || zaaJog("", "right") != "" {
+		t.Fatal("拐点判定不符")
 	}
 	for _, n := range want {
 		for _, p := range n.Pins {

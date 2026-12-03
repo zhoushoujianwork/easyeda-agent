@@ -67,7 +67,15 @@ type moveConnTerm struct {
 	Direction string  // up | down | left | right
 	Rotation  float64 // 文字 rotation(调用方从 tidyLabelRotation 校准表取)
 	Offset    float64 // 桩长;0 = connect_pin 默认
+	// Jog 是引脚朝外的方向,只在它与 Direction 垂直时填:桩线先沿它走
+	// moveConnJog,再按 Direction 引出(connect_pin 的 via 拐点)。连接器的几何门
+	// 要求桩线首段沿引脚朝外;竖脚上横着读的 netport 不拐这一下就在写入前被拒
+	// (ceshi P1 真机 2026-12-03:11 处计划端子重连失败)。
+	Jog string
 }
+
+// moveConnJog 是拐点离引脚的距离:一个连接网格,不超过规划的落地余量。
+const moveConnJog = 5.0
 
 // moveItem 是内核输入的一件刚体成员(primitiveId 由内核从快照解析,调用方
 // 只报位号 —— 快照与执行用同一份场景,不会拿 stale id 去 mutate)。
@@ -1257,6 +1265,10 @@ func (o *daemonMoveOps) connectPin(pinX, pinY float64, t moveConnTerm) error {
 	}
 	if t.Offset > 0 {
 		payload["offset"] = t.Offset
+	}
+	if t.Jog != "" {
+		vx, vy := endpointFor(pinX, pinY, moveConnJog, t.Jog)
+		payload["via"] = []float64{vx, vy}
 	}
 	_, err := requestAutolayoutAction(o.cfg, "schematic.power.connect_pin", o.win, payload, o.docUUID, "move-kernel 重连")
 	return err
