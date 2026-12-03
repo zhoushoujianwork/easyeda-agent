@@ -641,15 +641,9 @@ func renderZoneArrange(out *zoneArrangeOut, w io.Writer) {
 	fmt.Fprintf(w, "verdict: %s\n", out.Verdict)
 }
 
-// registerZoneArrangeAutoGroups 把刚落地的方案里的自动分组登记为本页的虚拟组。
+// registerZoneArrangeAutoGroups 把刚落地的方案里的自动分组登记为本页的虚拟组,
+// 并把落地过的组记为按标签连接(Group.LabelJoined)。
 func registerZoneArrangeAutoGroups(cfg *appConfig, win, docUUID string, out *zoneArrangeOut, stdout io.Writer) error {
-	auto := false
-	for _, z := range out.Zones {
-		auto = auto || z.Origin == zaOriginAuto
-	}
-	if !auto {
-		return nil
-	}
 	project, err := resolveStageProject(cfg, win)
 	if err != nil {
 		return err
@@ -662,7 +656,9 @@ func registerZoneArrangeAutoGroups(cfg *appConfig, win, docUUID string, out *zon
 	if err := savePcbStageState(st); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "已登记 %d 个自动分组为功能区:%s\n", len(names), strings.Join(names, " "))
+	if len(names) > 0 {
+		fmt.Fprintf(stdout, "已登记 %d 个自动分组为功能区:%s\n", len(names), strings.Join(names, " "))
+	}
 	return nil
 }
 
