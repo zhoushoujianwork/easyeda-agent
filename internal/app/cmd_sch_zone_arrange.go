@@ -92,6 +92,11 @@ type zoneArrangeOut struct {
 	// (2026-12-02 真机:P1 只有 1 区认领 4/17 件,落地后 +5V/GND 短路)。
 	// 规划照出,预览宿主据此禁用「应用」并点名。
 	Unzoned []string `json:"unzoned,omitempty"`
+	// ApplyRefusal 是落地硬门(断言①:删除集=重建集、pin 级覆盖)对这份方案的
+	// 预判:非空 = --apply 会在动画布之前以这句话拒绝(例如引脚经普通导线直连,
+	// 重建指令盖不住)。纯算术,与 --apply 走同一个 zaaBuildExec;预览宿主据此
+	// 提前禁用「应用」并说明原因,不必等人点了才知道。
+	ApplyRefusal string `json:"applyRefusal,omitempty"`
 }
 
 // zaUnzonedParts 列出场景里不在任何规划组中的器件位号(排序,纯函数)。
@@ -377,7 +382,13 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 		}
 	}
 	out.WireRead = wireRead
-	return out, &zaScene{comps: comps, wires: wires}, nil
+	scene := &zaScene{comps: comps, wires: wires}
+	if out.Verdict == "pass" {
+		if _, _, gerr := zaaBuildExec(out, scene, opts); gerr != nil {
+			out.ApplyRefusal = gerr.Error()
+		}
+	}
+	return out, scene, nil
 }
 
 // planZoneArrangeScene 是 zone-arrange 规划的**纯函数核心**:一份场景快照
