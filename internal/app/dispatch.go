@@ -189,6 +189,15 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 		}
 		return routeDeleteResultError(action, envelope.Result)
 	}
+	if action == "pcb.track.lock" {
+		var envelope struct {
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal(respBody, &envelope); err != nil {
+			return errActionFailed
+		}
+		return trackLockResultError(action, envelope.Result)
+	}
 	switch action {
 	case "schematic.save", "pcb.save":
 		if parsed.Result.Saved != true || parsed.Result.Partial {
@@ -211,6 +220,7 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 			return fmt.Errorf("%s: page rename not verified; preserve this response and read the current page name before any retry", action)
 		}
 	case "schematic.netflag.create", "schematic.power.connect_pin", "pcb.region.create", "pcb.add_component",
+		"pcb.via.modify",
 		"schematic.primitives.delete", "schematic.component.delete", "schematic.pin.disconnect",
 		"board.delete", "pcb.document.delete", "board.new", "pcb.model3d.set_transform", "pcb.model3d.bind":
 		if parsed.Result.Partial || (parsed.Result.Verified != nil && !*parsed.Result.Verified) {

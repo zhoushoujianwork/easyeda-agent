@@ -64,7 +64,15 @@
 | 逐焊盘铜路径核查 | `pcb net-path --from REF.PAD [--through REF.PAD] --to REF.PAD [--layer 1]` | 只读按支持的原始 pad shape + track/arc/via 构图；`--layer` 在受限图求路并排除物理过孔，回报 requestedLayer/连续路径/层/线宽/过孔数；未知焊盘几何、缺失 arc 回读或 ordered proof 的重叠铜返回 unknown/error，同网名不等于连通，铺铜/PLANE 明确排除 |
 | 外部自动布线 | `pcb export-dsn` / `import-autoroute` / `pcb autoroute` | Specctra DSN 往返(带禁布区注入),Freerouting 兜底;稠密板默认交编辑器原生自动布线 |
 | 拆线 | `pcb rip-up` | 按网/按范围拆 |
-| 锁定 | `pcb track-lock` | 手布关键线锁死,防被自动布线/pour-rebuild 冲掉 |
+| 锁定 | `pcb track-lock` | 手布关键线锁死,防被自动布线/pour-rebuild 冲掉；只改锁定位，不改尺寸 |
+
+`pcb track-lock` 先用 `toAsync()` + `reset()` 取精确几何，再把精确字段与 `primitiveLock` 一起传给
+官方 `pcb_Primitive*.modify`；只传锁位会被宿主按 0.1 mil 写回，无精确预读时拒绝写锁。写后新鲜回读
+锁状态，并对比 `holeDiameter`/`diameter`、线宽与端点；`geometryChanged` 或 `failures` 非空时退出非零，
+`unverified` 表示宿主无法提供精确回读。`pcb via-list` 默认逐孔精确回读（`--fast` 才接受 SDK 的
+0.1 mil 显示取整），`pcb dump --include-copper` 也请求精确回读；无法精确时 dump 的 `notes` 会明确标注。
+已被旧锁定写坏的孔用 `pcb via-modify --id <pid> --hole <精确值> --diameter <精确值>` 修复。
+不要把 24/12 当作 24.0199/12.01 的真实落盘尺寸。
 
 二层请求可在 `layout.groups[]` 中添加 `translationSearch: {"step":10,"maxDistance":80}`（mil）；
 这会按实际冲突动态搜索让位位置，旧 `offsets` 继续兼容。自动移动组的全部外部网络必须由

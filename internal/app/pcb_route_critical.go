@@ -503,6 +503,9 @@ with --spec stackup.layers refuses before routing; no default layer count is ass
 				if err != nil {
 					fmt.Fprintf(stderr, "warning: lock step failed: %v — lock by hand: pcb track-lock --net %s\n", err, strings.Join(dedupeStrings(lockNets), ","))
 					out["lock"] = "FAILED: " + err.Error()
+				} else if lerr := trackLockResultError("pcb.track.lock", lres.Result); lerr != nil {
+					fmt.Fprintf(stderr, "warning: lock step failed: %v — lock by hand: pcb track-lock --net %s\n", lerr, strings.Join(dedupeStrings(lockNets), ","))
+					out["lock"] = "FAILED: " + lerr.Error()
 				} else {
 					out["lock"] = lres.Result
 					out["lockedNets"] = dedupeStrings(lockNets)

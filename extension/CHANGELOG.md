@@ -11,7 +11,14 @@
   - `--pins <file>`：固定指定区的区框左下角，其余区围绕它求解；文件绑定页面版本，不一致、区名不在本页、固定位置越出纸面或与图签/其他固定区重叠时拒绝或 `blocked` 并点名。
   - `--apply --plan <file>`：按先前 `--json` 的方案落地；重读页面后版本或重算方案与文件不一致即拒绝，不改画布。
   - `--progress-json`：`--apply` 时逐阶段与逐件落位向 stderr 写 JSON 进度事件。
-- 连接器运行时有变化（新增 `schematic.wire.list`），需更新连接器后预览宿主才能拿到 `wireRead: typed`。
+- PCB 锁定与过孔精度（#403）：
+  - `pcb.track.lock` 先用 `toAsync()+reset()` 取精确几何，再把精确字段与 `primitiveLock` 一起显式传给官方 `pcb_Primitive*.modify`；不再 `setState_PrimitiveLock()+done()` 全量回写，也不再只传锁位（现场确认宿主会把未指定几何按 0.1 mil 写回：`24.0199/12.01 → 24/12`）。无精确预读时拒绝写锁。写后用新鲜 `get()` 回读锁状态，并对比精确几何；`geometryChanged` 或 `failures` 非空时 CLI 退出非零，`unverified` 表示宿主无法精确回读。
+  - 新增 `pcb.via.modify`（`easyeda pcb via-modify`）：按 primitiveId 精确修改孔径/外径/网络/锁并逐字段回读，作为已取整过孔的修复路径。
+  - `pcb.via.list` 新增 `precise`；`easyeda pcb via-list` 默认逐孔精确回读（`--fast` 才接受 SDK 的 0.1 mil 显示取整）。`pcb.line.list` 同样支持 `precise`，`pcb dump --include-copper` 固定请求精确 tracks/vias，无法精确时在 dump `notes` 标注。`24/12` 不再被当作 `24.02/12.01` 的真实落盘尺寸。
+  - 自动测试覆盖：连接器模拟“bulk 读取整、modify 掉写、modify 改几何、reset 不可用”四种宿主，并回归 349 项 `actions.test.ts` / 1454 项完整连接器测试；Go 覆盖锁结果的非零退出。
+  - 现场验证（2026-12-02，EasyEDA 4.1.105 / `ceshi` PCB）：旧版只传锁位的 `modify` 把 `24.0199/12.01` 写成 `24/12`；修复版加锁 → `pcb.save` → `doc reload` → 新 `precise` 回读仍为 `24.0199/12.01` 且 `locked:true`，解锁保存重载后尺寸不变。`pcb.via.modify` 也在同一现场用本分支 daemon/CLI 验证（同尺寸写回 `verified:true`）；被旧路径写坏的孔已按原坐标/网络/尺寸删除重建恢复。
+  - 旧 `pcb dump` 的 `semanticSha256` 会因精确尺寸变化而变化：已有请求/计划须重新取 fresh dump 基线，不能沿用旧的显示取整哈希。
+- 连接器运行时有变化（新增 `schematic.wire.list`、PCB 锁定写入与精确回读），需更新连接器后预览宿主才能拿到 `wireRead: typed`。
 
 ## [1.23.0] - 2026-12-02
 

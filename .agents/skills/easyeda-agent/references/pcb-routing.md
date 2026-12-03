@@ -120,8 +120,14 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 `--board` 的语义哈希，否则拒绝；折线拆成逐段走线，过孔取报告里的孔径，缺失时用板子实测过孔规则。
 扇出网络上不能已有走线、圆弧或过孔（dump 与实时板都检查），已有铜时拒绝并提示先 `pcb rip-up --net`，
 因为写入沿用 `plan-apply` 的替换语义。写入后按 `plan-apply` 回读对账，过孔大小另行核对；通过后用
-`pcb.track.lock` 只锁新建图元，锁定失败保留报告并退出非零。命令不保存、不重铺、不跑 DRC，之后必须
-`pcb save` → `doc reload` → 新 `pcb dump --include-copper`，再 `pcb autoroute`。
+`pcb.track.lock` 只锁新建图元，锁定失败保留报告并退出非零。锁定先用 `toAsync()` + `reset()` 取精确几何，
+再把精确字段与 `primitiveLock` 一起传给 `pcb_Primitive*.modify`；只传锁位会被宿主按 0.1 mil 写回，
+无精确预读时拒绝写锁。写后新鲜回读锁状态并对比精确几何；`geometryChanged` 或 `failures` 非空即失败。
+`pcb via-list` 默认逐孔精确回读（`--fast` 才接受 SDK 的 0.1 mil 显示取整），`pcb dump --include-copper`
+也请求精确回读；`24/12` 不等于 `24.0199/12.01`。已被旧锁定写坏的孔用 `pcb via-modify --id <pid>
+--hole <exact> --diameter <exact>` 修复。
+命令不保存、不重铺、不跑 DRC，之后必须 `pcb save` → `doc reload` → 新
+`pcb dump --include-copper`，再 `pcb autoroute`。
 
 `pcb route-diagnose --board board.json --drc drc.json [--net N] [--out report.json]` 只读。未通网络只取
 `pcb drc --json` 中 `Connection Error` 行的网络，不自行重建连通性。每个未通网络的网络级结论：
