@@ -1214,6 +1214,7 @@ func zaaLandedRecheck(cfg *appConfig, win, docUUID string, out *zoneArrangeOut,
 	if werr != nil {
 		return nil, fmt.Errorf("读导线:%w", werr)
 	}
+	comps, wires = zaWithoutLooseShorts(comps, wires)
 	clusters, _ := buildSchClusters(comps, wires)
 	byDesig := map[string]schCluster{}
 	for _, c := range clusters {
