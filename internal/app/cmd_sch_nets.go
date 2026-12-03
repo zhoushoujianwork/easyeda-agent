@@ -170,19 +170,37 @@ func parseSchNetlistNets(raw []byte) ([]schNetInfo, error) {
 	return out, nil
 }
 
-func runSchNets(cfg *appConfig, window string, strict, asJSON, listAll bool, stdout, stderr io.Writer) error {
+// readProjectNets exports the whole project's netlist and returns its nets.
+func readProjectNets(cfg *appConfig, window string) ([]schNetInfo, error) {
 	res, err := requestActionTimed(cfg, "schematic.export.netlist", window, map[string]any{}, schNetsTimeout)
 	if err != nil {
-		return fmt.Errorf("导出全工程网表: %w", err)
+		return nil, fmt.Errorf("导出全工程网表: %w", err)
 	}
 	if len(res.Artifacts) == 0 || res.Artifacts[0].Path == "" {
-		return fmt.Errorf("网表导出没有落盘产物 —— 无法审计网名")
+		return nil, fmt.Errorf("网表导出没有落盘产物 —— 无法审计网名")
 	}
 	raw, rerr := os.ReadFile(res.Artifacts[0].Path)
 	if rerr != nil {
-		return fmt.Errorf("读网表导出 %s: %w", res.Artifacts[0].Path, rerr)
+		return nil, fmt.Errorf("读网表导出 %s: %w", res.Artifacts[0].Path, rerr)
 	}
-	nets, perr := parseSchNetlistNets(raw)
+	return parseSchNetlistNets(raw)
+}
+
+// readProjectNetNames is the set of net names in use on any page of the project.
+func readProjectNetNames(cfg *appConfig, window string) (map[string]bool, error) {
+	nets, err := readProjectNets(cfg, window)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, n := range nets {
+		out[n.Name] = true
+	}
+	return out, nil
+}
+
+func runSchNets(cfg *appConfig, window string, strict, asJSON, listAll bool, stdout, stderr io.Writer) error {
+	nets, perr := readProjectNets(cfg, window)
 	if perr != nil {
 		return perr
 	}
