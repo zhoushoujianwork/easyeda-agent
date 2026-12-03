@@ -70,6 +70,11 @@ func TestZoneAutoGroupCoversCeshiP1(t *testing.T) {
 	if out.Verdict != "pass" || len(out.Unzoned) != 0 {
 		t.Fatalf("verdict=%s unzoned=%v", out.Verdict, out.Unzoned)
 	}
+	// P1 上 U2 与晶振、复位等是导线直连:落地硬门会拒绝,规划要把这句话带出来。
+	_, _, gerr := zaaBuildExec(out, &zaScene{comps: comps, wires: wires}, defaultPartitionOpts())
+	if gerr == nil || !strings.Contains(gerr.Error(), "普通导线直连") {
+		t.Fatalf("P1 的直连线应被断言①拒绝:%v", gerr)
+	}
 }
 
 // 合成页:两颗芯片 + 外围,验证归属规则与人工修改。
