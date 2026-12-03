@@ -100,7 +100,7 @@ func zaPinNetKey(p layoutPin, wires []schGroupWire, roots []int, markers []layou
 	}
 	root := -1
 	for i, w := range wires {
-		if pointOnPolyline(p.X, p.Y, w.Points, schGroupEps) && (root < 0 || roots[i] < root) {
+		if w.hasPoint(p.X, p.Y, schGroupEps) && (root < 0 || roots[i] < root) {
 			root = roots[i]
 		}
 	}

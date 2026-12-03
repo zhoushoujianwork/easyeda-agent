@@ -56,6 +56,18 @@ type zaaTermExec struct {
 	LabelRot            float64
 	Offset              float64 // 计划桩长(多旗垂直梯次靠它错开;0 = connect_pin 默认)
 	ExpectUpper         bool    // 转竖件消解用:该端子在计划里位于本体上方
+	// Jog:引脚朝外方向与 Dir 垂直时的朝外方向(见 moveConnTerm.Jog);否则为空。
+	Jog string
+}
+
+// zaaJog 返回端子需要的拐点方向:引脚朝外方向 outward 与端子引出方向 dir 垂直时
+// 是 outward,否则为空。
+func zaaJog(outward, dir string) string {
+	vertical := func(d string) bool { return d == "up" || d == "down" }
+	if outward == "" || dir == "" || vertical(outward) == vertical(dir) {
+		return ""
+	}
+	return outward
 }
 
 // zaaMemberExec 是一件的执行指令。
@@ -117,7 +129,7 @@ func zaaGatePinCoverage(desig string, pre []zaaPinSnap, terms []zfPlacedTerm) er
 	var preNets, planNets []string
 	for _, p := range pre {
 		if p.Wired {
-			return fmt.Errorf("断言①红:%s pin%s 经普通导线直连(树上无标记)—— apply 的重建指令盖不住它,拒绝(先手工梳理或 `sch group-move`)", desig, p.Pin)
+			return fmt.Errorf("断言①红:%s pin%s 经普通导线直连(树上无标记)—— apply 的重建指令盖不住它,拒绝(有网络名的直连线加 --decouple-wires 改用网络端口;没有网络名的先命名)", desig, p.Pin)
 		}
 		if p.Kind == "" {
 			return fmt.Errorf("断言①红:%s pin%s 的连接类型无法经 connect_pin 重建(netlabel 类)—— 拒绝", desig, p.Pin)
@@ -317,12 +329,36 @@ func zaaPadTermsToPins(terms []zfPlacedTerm, pre []zaaPinSnap, pageNets map[stri
 // 按 pin 号顺序乱配,同网多脚的桩几何当场互换 → 原形保留的区照样变形。
 func zaaMapTerms(pre []zaaPinSnap, terms []zfPlacedTerm, pinSide map[string]string,
 	termUpper func(zfPlacedTerm) bool) ([]zaaTermExec, error) {
+	return zaaMapTermsAt(pre, terms, pinSide, termUpper, nil)
+}
+
+// zaaMapTermsAt 同 zaaMapTerms,另带第 ⓪ 轮:samePin 非空时,先按「计划端子就是从
+// 这只引脚折出来的」配(网名相同 + 引脚在本体上的位置相同)。计划端子逐引脚折出时
+// 带着引脚坐标,这是最硬的对应;后四轮靠桩方向猜,而接在总线上的引脚,桩方向量到的
+// 是远处那面旗的方位,与引脚在哪一侧无关 —— ceshi P1 真机(2026-12-03):U2 左侧的
+// +3V3/GND 引脚配到了朝右的端子,桩线钻进本体,写入前被几何门拒绝。
+func zaaMapTermsAt(pre []zaaPinSnap, terms []zfPlacedTerm, pinSide map[string]string,
+	termUpper func(zfPlacedTerm) bool, samePin func(zfPlacedTerm, zaaPinSnap) bool) ([]zaaTermExec, error) {
 	used := map[int]bool{}
 	sorted := append([]zaaPinSnap(nil), pre...)
 	sort.SliceStable(sorted, func(i, j int) bool { return tidyDesignatorLess(sorted[i].Pin, sorted[j].Pin) })
-	var out []zaaTermExec
-	for _, t := range terms {
-		pick := -1
+	out := make([]zaaTermExec, len(terms))
+	picked := make([]int, len(terms))
+	for ti := range picked {
+		picked[ti] = -1
+	}
+	if samePin != nil {
+		for ti, t := range terms {
+			for i, p := range sorted {
+				if !used[i] && p.Net == t.Net && samePin(t, p) {
+					picked[ti], used[i] = i, true
+					break
+				}
+			}
+		}
+	}
+	for ti, t := range terms {
+		pick := picked[ti]
 		for pass := 0; pass < 4 && pick < 0; pass++ {
 			for i, p := range sorted {
 				if used[i] || p.Net != t.Net {
@@ -354,8 +390,8 @@ func zaaMapTerms(pre []zaaPinSnap, terms []zfPlacedTerm, pinSide map[string]stri
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, zaaTermExec{Pin: sorted[pick].Pin, Kind: zaaConnectKind(t), Net: t.Net,
-			Dir: t.Dir, LabelRot: rot, Offset: t.Offset, ExpectUpper: termUpper(t)})
+		out[ti] = zaaTermExec{Pin: sorted[pick].Pin, Kind: zaaConnectKind(t), Net: t.Net,
+			Dir: t.Dir, LabelRot: rot, Offset: t.Offset, ExpectUpper: termUpper(t)}
 	}
 	return out, nil
 }
@@ -448,11 +484,38 @@ func zaaBuildExec(out *zoneArrangeOut, scene *zaScene, opts partitionOpts) ([]za
 				return nil, nil, err
 			}
 			gcy := (g.Body.MinY + g.Body.MaxY) / 2
-			terms, err := zaaMapTerms(snaps, gTerms, pinSide, func(t zfPlacedTerm) bool {
+			var samePin func(zfPlacedTerm, zaaPinSnap) bool
+			if !g.Rotated {
+				body, liveBody := g.Body, *live.BBox
+				samePin = func(t zfPlacedTerm, p zaaPinSnap) bool {
+					return math.Abs((t.PinX-body.MinX)-(p.PinX-liveBody.MinX)) <= 0.5 &&
+						math.Abs((t.PinY-body.MinY)-(p.PinY-liveBody.MinY)) <= 0.5
+				}
+			}
+			terms, err := zaaMapTermsAt(snaps, gTerms, pinSide, func(t zfPlacedTerm) bool {
 				return (t.BBox.MinY+t.BBox.MaxY)/2 > gcy
-			})
+			}, samePin)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", g.Designator, err)
+			}
+			// 引脚朝外方向:不转的件按实测引脚相对本体的那条边(平移不变);转竖的件
+			// 转完两脚必在上下两端,按计划里端子在本体上方还是下方定。
+			for i := range terms {
+				outward := ""
+				if g.Rotated {
+					outward = "down"
+					if terms[i].ExpectUpper {
+						outward = "up"
+					}
+				} else {
+					for _, sn := range snaps {
+						if sn.Pin == terms[i].Pin {
+							outward = zfPointSideOf(*live.BBox, sn.PinX, sn.PinY)
+							break
+						}
+					}
+				}
+				terms[i].Jog = zaaJog(outward, terms[i].Dir)
 			}
 			rot := 0.0
 			if live.Rotation != nil {
@@ -629,7 +692,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 			out := make([]moveConnTerm, 0, len(m.Terms))
 			for _, t := range m.Terms {
 				out = append(out, moveConnTerm{Pin: t.Pin, Kind: t.Kind, Net: t.Net,
-					Direction: t.Dir, Rotation: t.LabelRot, Offset: t.Offset})
+					Direction: t.Dir, Rotation: t.LabelRot, Offset: t.Offset, Jog: t.Jog})
 			}
 			return out, nil
 		}
@@ -684,6 +747,10 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 				"direction": t.Dir, "rotation": t.LabelRot}
 			if t.Offset > 0 {
 				payload["offset"] = t.Offset
+			}
+			if t.Jog != "" {
+				vx, vy := endpointFor(px, py, moveConnJog, t.Jog)
+				payload["via"] = []float64{vx, vy}
 			}
 			// A failed write may still land later (#206/#208). Stop this run,
 			// including the outer repair rounds; rollback wording is not proof

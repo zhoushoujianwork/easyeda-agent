@@ -73,6 +73,9 @@ func zoneArrangeSceneHash(zones map[string]*schZoneClaim, comps []layoutComp, wi
 	})
 	ws := make([]schGroupWire, len(wires))
 	copy(ws, wires)
+	for i := range ws {
+		ws[i].Net = "" // the hash predates wire net names; geometry alone versions the page
+	}
 	sort.SliceStable(ws, func(a, b int) bool { return ws[a].ID < ws[b].ID })
 	blob, err := json.Marshal(struct {
 		Schema string

@@ -176,11 +176,9 @@ func TestZoneArrangeOutputCarriesPreviewGeometry(t *testing.T) {
 	comps, wires, _ := zfPinsScene(true)
 	claims := zfMCUIOZoneClaims()
 	opts := defaultPartitionOpts()
-	notes := map[string]zoneNoteSize{}
-	for name := range claims {
-		notes[name] = zoneNoteSize{W: 200, H: 80} // a registered note widens this zone's band
-		break
-	}
+	// A registered note widens this zone's band. The zone is named: picking one
+	// by map order made the plan blocked whenever it landed on wroom-core.
+	notes := map[string]zoneNoteSize{"led_indicator_gpio(LED1)": {W: 200, H: 80}}
 	out, err := planZoneArrangeScene(claims, comps, wires, notes, opts)
 	if err != nil || out.Verdict != "pass" {
 		t.Fatalf("plan: %v %+v", err, out)
