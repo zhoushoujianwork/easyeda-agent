@@ -10,9 +10,9 @@ const layers = (type15 = 'SIGNAL') => [
 	{ id: 16, name: 'Inner2', type: 'SIGNAL' },
 ];
 
-async function withLayerHost(options: { count?: number; modify?: boolean; modifyType?: boolean; modifyName?: boolean; apply?: boolean; applyType?: boolean; applyName?: boolean; initialType?: string; hostVersion?: string }, run: (host: any) => Promise<void>) {
+async function withLayerHost(options: { count?: number; modify?: boolean; modifyType?: boolean; modifyName?: boolean; apply?: boolean; applyType?: boolean; applyName?: boolean; initialType?: string; hostVersion?: string; locked?: number[] }, run: (host: any) => Promise<void>) {
 	let count = options.count ?? 2;
-	let current = layers(options.initialType);
+	let current: Array<Record<string, unknown>> = layers(options.initialType).map(v => ({ ...v, locked: (options.locked ?? []).includes(v.id) }));
 	const host = { countWrites: 0, layerWrites: 0 };
 	(globalThis as any).eda = {
 		sys_Environment: { getEditorCurrentVersion: () => options.hostVersion ?? '4.1.100' },
@@ -102,4 +102,28 @@ test('stackup result carries the host version used to explain a rejected type ch
 	assert.equal(result.layerTypeChangeSupport.hostVersion, '4.1.100');
 	assert.match(response.warnings![0], /4\.1\.100/);
 	assert.match(response.warnings![0], /easyeda-api-sdk#44/);
+}));
+
+// #151: a handler must not throw once the canvas changed. Every entry problem
+// that can be seen from the payload and target count is refused before the
+// first write; a layer-table problem after a count change is reported, not thrown.
+test('invalid entries are refused before the count write', async () => withLayerHost({}, async host => {
+	await assert.rejects(pcbStackupSet({ count: 4, layers: [{ id: 15, type: 'plane' }, { id: 17, type: 'plane' }] }), /not an inner layer of a 4-layer stackup/);
+	await assert.rejects(pcbStackupSet({ count: 4, layers: [{ id: 15, type: 'plane' }, { id: 15, type: 'bogus' }] }), /signal\|plane/);
+	await assert.rejects(pcbStackupSet({ count: 4, layers: [{ id: 45, type: 'plane' }] }), /inner layers 15\.\.44/);
+	assert.equal(host.countWrites, 0); assert.equal(host.layerWrites, 0);
+}));
+
+test('a locked layer without a count change is refused before any layer write', async () => withLayerHost({ count: 4, locked: [16] }, async host => {
+	await assert.rejects(pcbStackupSet({ layers: [{ id: 15, type: 'plane' }, { id: 16, name: 'GND' }] }), /layer 16 is locked/);
+	assert.equal(host.layerWrites, 0);
+}));
+
+test('a layer refused after the count change is reported, not thrown', async () => withLayerHost({ locked: [16] }, async host => {
+	const result = (await pcbStackupSet({ count: 4, layers: [{ id: 15, type: 'plane' }, { id: 16, name: 'GND' }] })).result as any;
+	assert.equal(host.countWrites, 1); assert.equal(host.layerWrites, 1);
+	assert.equal(result.modified[0].outcome, 'verified');
+	assert.equal(result.modified[1].outcome, 'refused');
+	assert.match(result.modified[1].refused, /layer 16 is locked/);
+	assert.equal(result.verified, false); assert.equal(result.partial, true);
 }));

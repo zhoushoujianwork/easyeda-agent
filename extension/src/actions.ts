@@ -9896,7 +9896,7 @@ const STACKUP_LAYER_TYPE: Record<string, string> = {
 // write was verified, rejected, or accepted-but-not-applied.
 const STACKUP_UPSTREAM_ISSUE = 'easyeda/easyeda-api-sdk#44';
 const INNER_LAYER_MIN = 15;
-const INNER_LAYER_MAX = 46;
+const INNER_LAYER_MAX = 44; // EPCB_LayerId.INNER_30
 
 type StackupOpOutcome = 'verified' | 'already-matches' | 'host-rejected' | 'host-noop' | 'verification-failed';
 type StackupOp = {
@@ -9942,6 +9942,67 @@ export const pcbStackupSet: Handler = async (payload) => {
 		if (!allowed.includes(count)) {
 			throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `count must be an even number 2..32, got ${count}`);
 		}
+	}
+
+	// Validate every layers[] entry BEFORE the first write. A handler must not
+	// throw once the canvas has changed (#151: the daemon only autosaves an
+	// ok:true result), so everything that can be checked from the payload and
+	// the target layer count is refused here, while nothing has been written.
+	type StackupEntry = { id: number; ops: StackupOp[] };
+	const entries: StackupEntry[] = [];
+	const layers = payload.layers;
+	const targetCount = count ?? beforeCount;
+	const lastInner = INNER_LAYER_MIN + Math.max(0, Number(targetCount) - 2) - 1;
+	if (Array.isArray(layers)) {
+		for (const spec of layers) {
+			if (!spec || typeof spec !== 'object') {
+				continue;
+			}
+			const s = spec as Record<string, unknown>;
+			const id = (s.id ?? s.layer) as number;
+			if (typeof id !== 'number' || !Number.isInteger(id)) {
+				throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, 'each layers[] entry needs an integer numeric id/layer');
+			}
+			if (id < INNER_LAYER_MIN || id > INNER_LAYER_MAX) {
+				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is not an inner layer; only inner layers ${INNER_LAYER_MIN}..${INNER_LAYER_MAX} accept a type/name change`);
+			}
+			if (id > lastInner) {
+				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is not an inner layer of a ${targetCount}-layer stackup (inner layers ${INNER_LAYER_MIN}..${lastInner})`);
+			}
+			const ops: StackupOp[] = [];
+			if (typeof s.type === 'string') {
+				const mapped = STACKUP_LAYER_TYPE[s.type.trim().toLowerCase()];
+				if (!mapped) {
+					throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `layer type must be signal|plane, got "${String(s.type)}"`);
+				}
+				ops.push({ field: 'type', requested: mapped, before: null, written: null });
+			}
+			if (typeof s.name === 'string') {
+				ops.push({ field: 'name', requested: s.name, before: null, written: null });
+			}
+			if (ops.length === 0) {
+				throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `layer ${id} entry needs type and/or name`);
+			}
+			entries.push({ id, ops });
+		}
+	}
+	// With no count change, the layer table checks below also run before any
+	// write and may still refuse outright.
+	const layerIssue = (layerTable: Array<unknown>, id: number): string | null => {
+		const before = layerTable.find(layer => Number((layer as any).id) === id);
+		if (!before) return `layer ${id} is not present in the current stackup`;
+		if (Number((before as any).layerStatus) === 0) return `layer ${id} is not enabled in this stackup (layerStatus=0); enable the layer first`;
+		if ((before as any).locked === true) return `layer ${id} is locked; unlock it before changing its type or name`;
+		return null;
+	};
+	const countWillChange = count != null && beforeCount !== count;
+	if (!countWillChange) {
+		for (const entry of entries) {
+			const issue = layerIssue(initialLayers, entry.id);
+			if (issue) throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, issue);
+		}
+	}
+	if (count != null) {
 		try {
 			if (beforeCount !== count) {
 				setCount = await eda.pcb_Layer.setTheNumberOfCopperLayers(count as 2 | 4 | 6 | 8 | 10 | 12 | 14 | 16);
@@ -9959,71 +10020,41 @@ export const pcbStackupSet: Handler = async (payload) => {
 		? await eda.pcb_Layer.getAllLayers()
 		: initialLayers;
 
-	// Optional per-inner-layer type/name changes. Each entry: {id|layer, type?, name?}.
-	// Type and name are separate host calls: a host that rejects the type change
-	// must not prevent an independent name change from being applied and reported.
+	// Per-inner-layer type/name changes. Type and name are separate host calls:
+	// a host that rejects the type change must not prevent an independent name
+	// change from being applied and reported. After a count change the layer
+	// table is new; an entry it cannot take is reported as refused, never thrown.
 	const modified: Array<Record<string, unknown>> = [];
-	const layers = payload.layers;
-	if (Array.isArray(layers)) {
-		for (const spec of layers) {
-			if (!spec || typeof spec !== 'object') {
+	for (const { id, ops } of entries) {
+		const before = workingLayers.find(layer => Number(layer.id) === id) ?? null;
+		const requested = {
+			...(ops.some(op => op.field === 'type') ? { type: ops.find(op => op.field === 'type')!.requested } : {}),
+			...(ops.some(op => op.field === 'name') ? { name: ops.find(op => op.field === 'name')!.requested } : {}),
+		};
+		const issue = layerIssue(workingLayers, id);
+		if (issue) {
+			modified.push({ layer: id, before, ...requested, requested, operations: [], refused: issue });
+			continue;
+		}
+		for (const op of ops) {
+			op.before = (before as any)?.[op.field] ?? null;
+			if (op.before === op.requested) {
+				op.outcome = 'already-matches';
 				continue;
 			}
-			const s = spec as Record<string, unknown>;
-			const id = (s.id ?? s.layer) as number;
-			if (typeof id !== 'number' || !Number.isInteger(id)) {
-				throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, 'each layers[] entry needs an integer numeric id/layer');
+			try {
+				op.written = await eda.pcb_Layer.modifyLayer(
+					id as unknown as TPCB_LayersInTheSelectable,
+					{ [op.field]: op.requested } as { type?: TPCB_LayerTypesOfInnerLayer; name?: string },
+				);
 			}
-			if (id < INNER_LAYER_MIN || id > INNER_LAYER_MAX) {
-				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is not an inner layer; only inner layers ${INNER_LAYER_MIN}..${INNER_LAYER_MAX} accept a type/name change`);
+			catch (err) {
+				op.error = describeThrown(err);
 			}
-			const before = workingLayers.find(layer => Number(layer.id) === id);
-			if (!before) {
-				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is not present in the current stackup`);
-			}
-			if (Number((before as any).layerStatus) === 0) {
-				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is not enabled in this stackup (layerStatus=0); enable the layer first`);
-			}
-			if ((before as any).locked === true) {
-				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is locked; unlock it before changing its type or name`);
-			}
-			const ops: StackupOp[] = [];
-			if (typeof s.type === 'string') {
-				const mapped = STACKUP_LAYER_TYPE[s.type.trim().toLowerCase()];
-				if (!mapped) {
-					throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `layer type must be signal|plane, got "${String(s.type)}"`);
-				}
-				ops.push({ field: 'type', requested: mapped, before: (before as any).type ?? null, written: null });
-			}
-			if (typeof s.name === 'string') {
-				ops.push({ field: 'name', requested: s.name, before: (before as any).name ?? null, written: null });
-			}
-			if (ops.length === 0) {
-				throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `layer ${id} entry needs type and/or name`);
-			}
-			for (const op of ops) {
-				if (op.before === op.requested) {
-					op.outcome = 'already-matches';
-					continue;
-				}
-				try {
-					op.written = await eda.pcb_Layer.modifyLayer(
-						id as unknown as TPCB_LayersInTheSelectable,
-						{ [op.field]: op.requested } as { type?: TPCB_LayerTypesOfInnerLayer; name?: string },
-					);
-				}
-				catch (err) {
-					op.error = describeThrown(err);
-				}
-			}
-			const requested = {
-				...(ops.some(op => op.field === 'type') ? { type: ops.find(op => op.field === 'type')!.requested } : {}),
-				...(ops.some(op => op.field === 'name') ? { name: ops.find(op => op.field === 'name')!.requested } : {}),
-			};
-			// Keep the original top-level type/name fields for callers that read
-			// modified[] directly; `requested` and `operations` add the new detail.
-			modified.push({ layer: id, before, ...requested, requested, operations: ops });
 		}
+		// Keep the original top-level type/name fields for callers that read
+		// modified[] directly; `requested` and `operations` add the new detail.
+		modified.push({ layer: id, before, ...requested, requested, operations: ops });
 	}
 
 	const allLayers = await eda.pcb_Layer.getAllLayers();
@@ -10032,6 +10063,10 @@ export const pcbStackupSet: Handler = async (payload) => {
 	for (const item of modified) {
 		const actual = allLayers.find(layer => Number(layer.id) === item.layer) ?? null;
 		item.actual = actual;
+		if (typeof item.refused === 'string') {
+			Object.assign(item, { verified: false, changed: false, written: null, outcome: 'refused', reason: 'LAYER_REFUSED_AFTER_COUNT_CHANGE' });
+			continue;
+		}
 		const ops = item.operations as StackupOp[];
 		for (const op of ops) {
 			op.actual = actual ? (actual as any)[op.field] ?? null : null;

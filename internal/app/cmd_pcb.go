@@ -48,6 +48,7 @@ func checkPcbStackupResponse(data []byte) error {
 				Layer   int    `json:"layer"`
 				Outcome string `json:"outcome"`
 				Reason  string `json:"reason"`
+				Refused string `json:"refused"`
 				Actual  struct {
 					Type string `json:"type"`
 					Name string `json:"name"`
@@ -69,6 +70,9 @@ func checkPcbStackupResponse(data []byte) error {
 		detail := fmt.Sprintf("layer %d: outcome=%s", item.Layer, item.Outcome)
 		if item.Reason != "" {
 			detail += " reason=" + item.Reason
+		}
+		if item.Refused != "" {
+			detail += " (" + item.Refused + ")"
 		}
 		if item.Actual.Type != "" {
 			detail += " actual.type=" + item.Actual.Type
