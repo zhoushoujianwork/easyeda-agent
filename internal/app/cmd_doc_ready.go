@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -16,15 +17,47 @@ import (
 const documentReadyBudget = 10 * time.Second
 
 type documentReadyObservation struct {
-	Ready           bool           `json:"ready"`
-	Scope           string         `json:"scope"`
-	Active          *actionContext `json:"active"`
-	ComponentCount  int            `json:"componentCount"`
-	ComponentSHA256 string         `json:"componentSha256"`
-	Samples         int            `json:"samples"`
-	StableSamples   int            `json:"stableSamples"`
-	RequestIDs      []string       `json:"requestIds"`
-	ObservedAt      string         `json:"observedAt"`
+	Ready           bool                `json:"ready"`
+	Scope           string              `json:"scope"`
+	Active          *actionContext      `json:"active"`
+	ComponentCount  int                 `json:"componentCount"`
+	ComponentSHA256 string              `json:"componentSha256"`
+	Samples         int                 `json:"samples"`
+	StableSamples   int                 `json:"stableSamples"`
+	RequestIDs      []string            `json:"requestIds"`
+	Reads           []documentReadyRead `json:"reads,omitempty"`
+	ObservedAt      string              `json:"observedAt"`
+}
+
+// documentReadyRead is timing evidence for one readiness read: which action,
+// the per-read timeout it was given, how long it took and how it failed. It lets
+// a reload that failed at the ready stage show whether the connector answered
+// slowly, timed out early or returned a drifting context (EdaDesk #116).
+type documentReadyRead struct {
+	Action    string `json:"action"`
+	RequestID string `json:"requestId,omitempty"`
+	TimeoutMs int64  `json:"timeoutMs"`
+	ElapsedMs int64  `json:"elapsedMs"`
+	Error     string `json:"error,omitempty"`
+}
+
+// documentReadyError keeps the readiness failure text unchanged and carries the
+// reads made before it, so callers can record them without a partial observation.
+type documentReadyError struct {
+	err   error
+	Reads []documentReadyRead
+}
+
+func (e *documentReadyError) Error() string { return e.err.Error() }
+func (e *documentReadyError) Unwrap() error { return e.err }
+
+// documentReadyReads returns the read trace carried by a readiness error, if any.
+func documentReadyReads(err error) []documentReadyRead {
+	var ready *documentReadyError
+	if errors.As(err, &ready) {
+		return ready.Reads
+	}
+	return nil
 }
 
 func newDocReadyCmd(cfg *appConfig, window *string, stdout io.Writer) *cobra.Command {
@@ -90,6 +123,16 @@ obtain separate full readbacks and a successful save/reload cycle for acceptance
 // deadline includes all reads and polling delays. It proves the currently
 // observed inventory, never completion of a previous abandoned handler.
 func verifyDocumentReady(cfg *appConfig, window, target string, budget time.Duration) (*documentReadyObservation, error) {
+	reads := []documentReadyRead{}
+	observation, err := verifyDocumentReadyTraced(cfg, window, target, budget, &reads)
+	if err != nil {
+		return nil, &documentReadyError{err: err, Reads: reads}
+	}
+	observation.Reads = reads
+	return observation, nil
+}
+
+func verifyDocumentReadyTraced(cfg *appConfig, window, target string, budget time.Duration, reads *[]documentReadyRead) (*documentReadyObservation, error) {
 	if budget <= 0 {
 		return nil, fmt.Errorf("document readiness requires a positive deadline")
 	}
@@ -105,7 +148,16 @@ func verifyDocumentReady(cfg *appConfig, window, target string, budget time.Dura
 		if remaining > 5*time.Second {
 			remaining = 5 * time.Second
 		}
+		started := time.Now()
 		result, err := requestActionOnce(&readCfg, action, window, nil, remaining)
+		trace := documentReadyRead{Action: action, TimeoutMs: remaining.Milliseconds(), ElapsedMs: time.Since(started).Milliseconds()}
+		if result != nil {
+			trace.RequestID = result.ID
+		}
+		if err != nil {
+			trace.Error = truncateReadyError(err.Error())
+		}
+		*reads = append(*reads, trace)
 		if err != nil {
 			return nil, fmt.Errorf("document readiness %s failed: %w", action, err)
 		}
@@ -283,4 +335,12 @@ func readyCaptureComplete(record map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// truncateReadyError bounds a connector error kept as evidence in a receipt.
+func truncateReadyError(s string) string {
+	if len(s) > 300 {
+		return s[:300] + "…"
+	}
+	return s
 }

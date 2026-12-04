@@ -16,6 +16,8 @@ type documentReloadStep struct {
 	Context           *actionContext `json:"context,omitempty"`
 	OK                bool           `json:"ok"`
 	Error             string         `json:"error,omitempty"`
+	// Reads is the ready stage's per-read timing evidence, success or failure.
+	Reads []documentReadyRead `json:"reads,omitempty"`
 }
 
 type documentReloadReceipt struct {
@@ -69,9 +71,10 @@ func (r *documentReloadReceipt) observeReady(cfg *appConfig, win, target string)
 	step.CompletedAt, step.OK = reloadNow(), err == nil
 	if err != nil {
 		step.Error = err.Error()
+		step.Reads = documentReadyReads(err)
 	}
 	if ready != nil {
-		r.Readiness, step.Context = ready, ready.Active
+		r.Readiness, step.Context, step.Reads = ready, ready.Active, ready.Reads
 	}
 	r.Steps = append(r.Steps, step)
 	return ready, err
