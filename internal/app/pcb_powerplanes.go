@@ -319,22 +319,41 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 			}
 			fmt.Fprintf(stderr, "power-planes: host did not apply layer %d PLANE (status=%s)\n", gndLayer, gndPlaneReason)
 		}
-		if !planeFlipped {
-			fallbackNote := ""
-			if allowSignalFallback {
-				fallbackNote = " (explicit fallback accepted)"
-			}
-			warnings = append(warnings, fmt.Sprintf(
-				"requested GND 内电层/PLANE on layer %d but the host did not verify it (%s); the poured GND remains a signal-layer pour%s",
-				gndLayer, gndPlaneReason, fallbackNote,
-			))
-		}
 	}
 
 	// 5. Rebuild all pours so they reflow around the vias/obstacles (and settle the
 	//    GND layer as a proper inner plane after the type flip).
 	if _, err := requestAction(cfg, "pcb.pour.rebuild", window, nil); err != nil {
 		fmt.Fprintf(stderr, "power-planes: pour rebuild failed: %v\n", err)
+	}
+
+	// 5a. Independent readback after the rebuild. The stackup.set envelope's
+	//     per-layer `actual` is the same call's own view; the verdict below rests
+	//     on a fresh pcb.layers.list (and, for the signal fallback, pcb.pour.list)
+	//     so neither PLANE success nor the degraded result is claimed blind.
+	var gndReadback *gndPlaneReadback
+	hostVersion := stackupHostVersion(gndPlaneResult)
+	if gndAsPlane {
+		gndReadback = readGndPlaneEvidence(cfg, window, gndLayer, plan)
+		if planeFlipped && gndReadback.LayerType != "PLANE" {
+			planeFlipped = false
+			gndPlaneStatus = "unsupported"
+			gndPlaneReason = "PLANE_READBACK_MISMATCH"
+			if gndReadback.LayerType == "" {
+				gndPlaneReason = "PLANE_READBACK_UNAVAILABLE"
+			}
+			fmt.Fprintf(stderr, "power-planes: layer %d readback is %q after the PLANE flip (status=%s)\n", gndLayer, gndReadback.LayerType, gndPlaneReason)
+		}
+		if !planeFlipped {
+			fallbackNote := ""
+			if allowSignalFallback {
+				fallbackNote = " (explicit fallback accepted)"
+			}
+			warnings = append(warnings, fmt.Sprintf(
+				"requested GND 内电层/PLANE on layer %s but host %s did not verify it (%s); the poured GND remains a signal-layer pour%s",
+				gndReadback.label(gndLayer), hostVersion, gndPlaneReason, fallbackNote,
+			))
+		}
 	}
 
 	// 6. Publish two verdicts to the project's workflow state so the
@@ -370,6 +389,10 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	if gndPlaneResult != nil {
 		out["gndPlaneResult"] = gndPlaneResult
 	}
+	if gndAsPlane {
+		out["gndPlaneHostVersion"] = hostVersion
+		out["gndReadback"] = gndReadback
+	}
 	if gndAsPlane && !planeFlipped {
 		out["partial"] = true
 		if !allowSignalFallback {
@@ -379,7 +402,18 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 			if err := enc.Encode(out); err != nil {
 				return err
 			}
-			return fmt.Errorf("power-planes: requested GND 内电层/PLANE on layer %d but the host did not apply it (%s); copper remains a signal-layer GND pour. Re-run with --gnd-plane=false or --allow-signal-fallback to accept that explicitly", gndLayer, gndPlaneReason)
+			return fmt.Errorf("power-planes: requested GND 内电层/PLANE on layer %s but host %s did not apply it (%s); copper remains a signal-layer GND pour. Re-run with --gnd-plane=false or --allow-signal-fallback to accept that explicitly", gndReadback.label(gndLayer), hostVersion, gndPlaneReason)
+		}
+		// The degraded result is only acceptable when the readback shows what it
+		// claims: the GND layer is still SIGNAL and carries the GND pour.
+		if gndReadback.LayerType != "SIGNAL" || gndReadback.GndPours == 0 {
+			out["ok"] = false
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(out); err != nil {
+				return err
+			}
+			return fmt.Errorf("power-planes: --allow-signal-fallback could not verify the degraded result on layer %s (host %s): readback type=%q, GND pours on layer=%d", gndReadback.label(gndLayer), hostVersion, gndReadback.LayerType, gndReadback.GndPours)
 		}
 		out["degraded"] = true
 	}
@@ -526,4 +560,73 @@ func outlineRect(cfg *appConfig, window string, inset float64) ([4]float64, erro
 	maxX, _ := asFloatOK(bb["maxX"])
 	maxY, _ := asFloatOK(bb["maxY"])
 	return [4]float64{minX + inset, minY + inset, maxX - inset, maxY - inset}, nil
+}
+
+// gndPlaneReadback is the independent post-rebuild evidence for the GND layer.
+type gndPlaneReadback struct {
+	Layer     int    `json:"layer"`
+	Name      string `json:"name,omitempty"`
+	LayerType string `json:"type,omitempty"`
+	LayerErr  string `json:"layerError,omitempty"`
+	GndPours  int    `json:"gndPours"`
+	PourErr   string `json:"pourError,omitempty"`
+}
+
+func (r *gndPlaneReadback) label(layer int) string {
+	if r != nil && r.Name != "" {
+		return fmt.Sprintf("%d (%s)", layer, r.Name)
+	}
+	return fmt.Sprintf("%d", layer)
+}
+
+// readGndPlaneEvidence re-reads the stackup and the pours after the rebuild.
+// GndPours counts pours on gndLayer whose net was poured there by this run.
+// A PLANE-layer pour may be invisible to pour.list (#110); callers only rely on
+// GndPours for the SIGNAL fallback.
+func readGndPlaneEvidence(cfg *appConfig, window string, gndLayer int, plan []ppNet) *gndPlaneReadback {
+	rb := &gndPlaneReadback{Layer: gndLayer}
+	if res, err := requestReadAfterWrite(cfg, "pcb.layers.list", window, nil,
+		"power-planes 写后回读:GND 层类型"); err != nil {
+		rb.LayerErr = err.Error()
+	} else {
+		for _, raw := range mnavSlice(res.Result, "layers") {
+			lm, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, ok := asFloatOK(lm["id"]); ok && int(id) == gndLayer {
+				rb.Name, _ = lm["name"].(string)
+				typ, _ := lm["type"].(string)
+				rb.LayerType = strings.ToUpper(typ)
+				break
+			}
+		}
+	}
+	nets := map[string]bool{}
+	for _, p := range plan {
+		if p.Layer == gndLayer {
+			nets[p.Net] = true
+		}
+	}
+	if pours, err := fetchPcbPours(cfg, window); err != nil {
+		rb.PourErr = err.Error()
+	} else {
+		for _, p := range pours {
+			if p.Layer == gndLayer && nets[p.Net] {
+				rb.GndPours++
+			}
+		}
+	}
+	return rb
+}
+
+// stackupHostVersion pulls the host version out of a pcb.stackup.set result.
+func stackupHostVersion(result map[string]any) string {
+	if v, ok := result["hostVersion"].(string); ok && v != "" {
+		return v
+	}
+	if v, ok := mnav(result, "layerTypeChangeSupport", "hostVersion").(string); ok && v != "" {
+		return v
+	}
+	return "unknown"
 }
