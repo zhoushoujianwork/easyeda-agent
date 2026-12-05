@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import JSZip from 'jszip';
 
-import { parseFootprintSourceHoles, readFootprintLibrarySourceArchive, readProjectFootprintSourceArchive } from './native-footprint-source';
+import { FootprintSourceError, parseFootprintSourceHoles, projectFootprintSourceByUuid, readFootprintLibrarySourceArchive, readProjectFootprintSourceArchive } from './native-footprint-source';
 import { projectFootprintSourceInventory, readNativeFootprintSource } from './util';
 
 const pageUuid = '1234567890abcdef';
@@ -102,4 +102,74 @@ test('footprint library archive: other documents and malformed sources are refus
 	assert.throws(() => parseFootprintSourceHoles(usbcFootprint.replace('"num":"A1B12"', '"num":7'), usbcUuid), /lacks number/);
 	await assert.rejects(readFootprintLibrarySourceArchive(await archive({ 'a.elibu': usbcFootprint, 'b.elibu': usbcFootprint })), /2 root \.elibu files/);
 	await assert.rejects(readFootprintLibrarySourceArchive(await archive({ 'dir/a.elibu': usbcFootprint })), /0 root \.elibu files/);
+});
+
+// #448: system libraries may only expose the V2 elibz array log. That must be
+// reported as a format mismatch (so the caller can fall back to an elibz2 or
+// project source), never as an opaque "Unexpected end of JSON input".
+test('footprint library archive: V2 array source is an explicit unsupported format', () => {
+	const v2 = [
+		'["DOCTYPE","FOOTPRINT","1.7"]',
+		'["CANVAS",0,0,"mm",5,5,5,5,5,5,2,0,5]',
+		'["PAD","e2",0,"",1,"1",0,0,0,null,["ELLIPSE",39.3701,39.3701],[],0,0,null,1,1,19.685,2,-1000,-1000,0,null,null,null,null,[]]',
+	].join('\n');
+	assert.throws(() => parseFootprintSourceHoles(v2, 'mark-point'), (err: unknown) => {
+		assert.ok(err instanceof FootprintSourceError);
+		assert.equal(err.code, 'unsupported-format');
+		assert.equal(err.message.includes('V2 array log'), true);
+		return true;
+	});
+});
+
+test('footprint library archive: an empty source is distinguished from corrupt JSON', () => {
+	assert.throws(() => parseFootprintSourceHoles(' \r\n\t', usbcUuid), (err: unknown) => {
+		assert.ok(err instanceof FootprintSourceError);
+		assert.equal(err.code, 'empty-source');
+		return true;
+	});
+});
+
+test('footprint library archive: unrelated records are not decoded as hole geometry', () => {
+	// BLOB and ATTR payloads are intentionally not JSON here. Only DOCHEAD, PAD
+	// and FILL matter for drills; a truncated unrelated record must not fail the
+	// whole footprint source (the Mark-Point-1mm report, #448).
+	const noisy = usbcFootprint.replace('\n', '\n{"type":"BLOB"}||not-json|\n{"type":"ATTR"}||also-not-json|\n');
+	const parsed = parseFootprintSourceHoles(noisy, usbcUuid);
+	assert.equal(parsed.pads.length, 16);
+	assert.equal(parsed.fills.length, 2);
+});
+
+test('footprint library archive: malformed PAD/FILL payloads still fail with a row reason', () => {
+	assert.throws(
+		() => parseFootprintSourceHoles(usbcFootprint.replace('{"type":"PAD","ticket":153,"id":"e27"}||{', '{"type":"PAD","ticket":153,"id":"e27"}||{bad'), usbcUuid),
+		(err: unknown) => {
+			assert.ok(err instanceof FootprintSourceError);
+			assert.equal(err.code, 'malformed-payload');
+			assert.equal(err.message.includes('PAD'), true);
+			return true;
+		},
+	);
+});
+
+// The project export is the fallback for a library source the host cannot
+// return in V3. It must preserve the whole FOOTPRINT document (pads and fills),
+// including an irrelevant malformed record.
+test('project footprint source: extracts one complete FOOTPRINT document by UUID', () => {
+	const markUuid = '73fd41b301874c8da0eb9ddda973ba19';
+	const project = [
+		'{"type":"DOCHEAD"}||{"docType":"PCB","uuid":"pcb"}|',
+		`{"type":"DOCHEAD"}||{"docType":"FOOTPRINT","uuid":"${markUuid}"}|`,
+		'{"type":"PAD","ticket":1,"id":"e2"}||{"num":"1","centerX":0,"centerY":0,"layerId":1}|',
+		'{"type":"ATTR","ticket":2,"id":"e0"}||not-json|',
+		'{"type":"DOCHEAD"}||{"docType":"FOOTPRINT","uuid":"other"}|',
+		'{"type":"PAD","ticket":3,"id":"e3"}||{"num":"1","centerX":1,"centerY":2,"layerId":1}|',
+	].join('\n');
+	const parsed = parseFootprintSourceHoles(projectFootprintSourceByUuid(project, markUuid), markUuid);
+	assert.deepEqual(parsed.pads, [{ number: '1', x: 0, y: 0, layer: 1 }]);
+	assert.deepEqual(parsed.fills, []);
+	assert.throws(() => projectFootprintSourceByUuid(project, 'missing'), (err: unknown) => {
+		assert.ok(err instanceof FootprintSourceError);
+		assert.equal(err.code, 'missing-dochead');
+		return true;
+	});
 });

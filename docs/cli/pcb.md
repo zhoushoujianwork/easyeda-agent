@@ -18,7 +18,7 @@
 | 网表同步 | `pcb import-changes` | 原理图 → PCB 增量同步(平台对 API 新增器件是 no-op,首次同步前放完整电路) |
 | 单件补挂 | `pcb add-component` | 往已有 PCB 加单个器件并连接焊盘网络(绕过失效的增量同步) |
 | 文档/视图 | `doc reload` / `pcb snapshot` / `pcb view-mode` 相关 | 写后读取会标注 stale 风险；权威批次以 save → reload → readback 收尾 |
-| 只读快照 | `pcb dump` | 器件、焊盘、板框、丝印、规则一次落盘；`--include-copper` 再加走线、过孔、铺铜、区域，并从官方封装源读取封装内画成 Multi/Hole 层圆形填充的 NPTH 孔（`footprintHoles`）：只有封装源焊盘经实例位姿换算后与回读焊盘逐个吻合，才给出板上坐标，否则为 unknown；其他封装内图元仍不可见(`unsupported.footprintNonPadPrimitives`) |
+| 只读快照 | `pcb dump` | 器件、焊盘、板框、丝印、规则一次落盘；`--include-copper` 再加走线、过孔、铺铜、区域，并从官方封装源读取封装内画成 Multi/Hole 层圆形填充的 NPTH 孔（`footprintHoles`）：只有封装源焊盘经实例位姿换算后与回读焊盘逐个吻合，才给出板上坐标，否则为 unknown；其他封装内图元仍不可见(`unsupported.footprintNonPadPrimitives`)；封装源先按 `elibz2` 请求，系统库只给 V2 或读取失败时回退当前工程的同名原生 FOOTPRINT 文档，V2/空源/相关行损坏分别给出原因码，无关记录不再中断解析（#448） |
 
 ### 2. 布局
 
