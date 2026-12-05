@@ -30,7 +30,7 @@ import { documentTypeLabel, mutationContextError, pageVisibility, readResponseCo
 import { getSchematicNetlistFile, NetlistContextError } from './schematic-netlist-file';
 import { renameSchematicPage } from './schematic-page-rename';
 import { assertSchematicReadinessContext, captureSchematicReadiness, SchematicReadinessError, SchematicReadinessToken, waitForSchematicReady } from './schematic-readiness';
-import { parseFootprintSourceHoles, readFootprintLibrarySourceArchive, readProjectNativeSourceArchive } from './native-footprint-source';
+import { FootprintSourceError, parseFootprintSourceHoles, projectFootprintSourceByUuid, readFootprintLibrarySourceArchive, readProjectNativeSourceArchive } from './native-footprint-source';
 import { projectDeviceSourceInventory, readNativeDeviceSource, type NativeDeviceSourceEntry } from './native-device-source';
 import { proveNativePlacedDevice, type NativePlacedFootprintSource } from './placed-device-identity';
 import {
@@ -15436,12 +15436,25 @@ const pcbFillCreate: Handler = async (payload) => {
 	}
 };
 
+function footprintSourceFailure(err: unknown): { code: string; detail: string } {
+	return err instanceof FootprintSourceError
+		? { code: err.code, detail: err.message }
+		: { code: 'read-failed', detail: describeThrown(err) };
+}
+
 // pcb.footprint.holes reads, per distinct placed footprint, the official
 // footprint source (sys_FileManager.getFootprintFileByFootprintUuid accepts the
 // instance's footprint ref) and returns its local pads and Multi/Hole-layer
 // fills raw. The component API exposes pads only, so footprint NPTH holes
 // (#406) are otherwise invisible. Board placement is done by the CLI, which
 // checks the transform against the captured pads before trusting it.
+//
+// The library archive is requested as elibz2 (#448: system libraries may only
+// expose a V2 elibz when the format is left to the host). If that read or parse
+// fails, the current project's native V3 export is used as a read-only
+// fallback; a footprint with no fill then yields an explicit empty result
+// instead of degrading the whole board. The 5s + 10s budgets stay inside the
+// action's 20s dispatch timeout.
 const pcbFootprintHoles: Handler = async () => {
 	let components;
 	try {
@@ -15452,6 +15465,19 @@ const pcbFootprintHoles: Handler = async () => {
 	}
 	const footprints = new Map<string, Record<string, unknown>>();
 	const placed: Array<Record<string, unknown>> = [];
+	let projectSource: Promise<string> | undefined;
+	const readProjectSource = (): Promise<string> => {
+		projectSource ??= (async () => {
+			if (typeof eda.sys_FileManager?.getProjectFile !== 'function') {
+				throw new Error('official project source export is unavailable');
+			}
+			const file = await withTimeout(eda.sys_FileManager.getProjectFile('easyeda-agent-footprint-holes.epro2', undefined, 'epro2'), 10000,
+				'footprint hole project source timed out after 10000ms');
+			if (!file) throw new Error('official project source export returned nothing');
+			return readProjectNativeSourceArchive(file);
+		})();
+		return projectSource;
+	};
 	for (const component of components ?? []) {
 		const ref = readDeviceFootprint({ footprint: component.getState_Footprint() });
 		const key = ref.uuid && ref.libraryUuid ? `${ref.uuid}|${ref.libraryUuid}` : '';
@@ -15459,15 +15485,32 @@ const pcbFootprintHoles: Handler = async () => {
 		if (!key || footprints.has(key)) continue;
 		const entry: Record<string, unknown> = { key, uuid: ref.uuid, libraryUuid: ref.libraryUuid, name: ref.name || null };
 		footprints.set(key, entry);
+		let libraryFailure: unknown;
 		try {
-			const file = await withTimeout(eda.sys_FileManager.getFootprintFileByFootprintUuid(ref.uuid, ref.libraryUuid), 7000,
-				`getFootprintFileByFootprintUuid ${ref.uuid} timed out after 7000ms`);
+			const file = await withTimeout(eda.sys_FileManager.getFootprintFileByFootprintUuid(ref.uuid, ref.libraryUuid, 'elibz2'), 5000,
+				`getFootprintFileByFootprintUuid ${ref.uuid} (elibz2) timed out after 5000ms`);
 			if (!file) throw new Error('official footprint file read returned nothing');
 			const parsed = parseFootprintSourceHoles(await readFootprintLibrarySourceArchive(file), ref.uuid);
-			Object.assign(entry, { status: 'available', pads: parsed.pads, fills: parsed.fills });
+			Object.assign(entry, { status: 'available', sourceKind: 'library', fileType: 'elibz2', pads: parsed.pads, fills: parsed.fills });
 		}
 		catch (err) {
-			Object.assign(entry, { status: 'unknown', reason: describeThrown(err) });
+			libraryFailure = err;
+		}
+		if (entry.status === 'available') continue;
+		const library = footprintSourceFailure(libraryFailure);
+		try {
+			const parsed = parseFootprintSourceHoles(projectFootprintSourceByUuid(await readProjectSource(), ref.uuid), ref.uuid);
+			Object.assign(entry, {
+				status: 'available', sourceKind: 'project-epro2', fileType: 'epro2', pads: parsed.pads, fills: parsed.fills,
+				fallbackReasonCode: library.code, fallbackReason: library.detail,
+			});
+		}
+		catch (projectError) {
+			const project = footprintSourceFailure(projectError);
+			Object.assign(entry, {
+				status: 'unknown', reasonCode: library.code,
+				reason: `library ${library.code}: ${library.detail}; project ${project.code}: ${project.detail}`,
+			});
 		}
 	}
 	return { result: { components: placed, footprints: [...footprints.values()] } };

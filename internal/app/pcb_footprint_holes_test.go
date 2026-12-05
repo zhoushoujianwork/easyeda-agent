@@ -117,6 +117,13 @@ func TestFootprintHolesReportsUnreadableAndUndecodedSources(t *testing.T) {
 		t.Fatalf("unreadable source: holes=%+v problems=%v", holes, problems)
 	}
 
+	unreadable["reasonCode"] = "unsupported-format"
+	unreadable["reason"] = "system library returned a V2 array log"
+	_, problems = parseFootprintHoles(footprintHolesResult(comp, unreadable), []boardComp{comp})
+	if len(problems) != 1 || !strings.Contains(problems[0], "unsupported-format") {
+		t.Fatalf("reason code must identify the failure kind: %v", problems)
+	}
+
 	src["fills"] = []any{map[string]any{"id": "e9", "layer": 12.0, "path": []any{[]any{0.0, 0.0, "L", 10.0, 0.0, 10.0, 10.0}}}}
 	holes, problems = parseFootprintHoles(footprintHolesResult(comp, src), []boardComp{comp})
 	if len(problems) != 0 || len(holes) != 1 || holes[0].Status != "unknown" || !strings.Contains(holes[0].Reason, "only a CIRCLE") {
@@ -128,6 +135,25 @@ func TestFootprintHolesReportsUnreadableAndUndecodedSources(t *testing.T) {
 	_, problems = parseFootprintHoles(footprintHolesResult(comp, src), []boardComp{comp, other})
 	if len(problems) != 1 || !strings.Contains(problems[0], "J2") {
 		t.Fatalf("component missing from inventory must be reported: %v", problems)
+	}
+}
+
+// #448: a standard optical mark point is one SMD pad and no footprint fill.
+// A readable empty source must stay a clean zero-hole conclusion, not a
+// board-wide unknown caused only by the source's format/version.
+func TestFootprintHolesNoFillFootprintIsNotAProblem(t *testing.T) {
+	comp, _ := usbcFootprintHoleFixture(t)
+	comp.Pads = []boardPad{{Number: "1", X: comp.X, Y: comp.Y, Layer: 1}}
+	comp.Layer, comp.Rotation = 1, 0
+	src := map[string]any{
+		"key": "73fd41b301874c8da0eb9ddda973ba19|0819f05c4eef4c71ace90d822a990e87",
+		"status": "available", "sourceKind": "project-epro2",
+		"pads":  []any{map[string]any{"number": "1", "x": 0.0, "y": 0.0, "layer": 1.0}},
+		"fills": []any{},
+	}
+	holes, problems := parseFootprintHoles(footprintHolesResult(comp, src), []boardComp{comp})
+	if len(holes) != 0 || len(problems) != 0 {
+		t.Fatalf("zero-hole footprint: holes=%+v problems=%v", holes, problems)
 	}
 }
 
