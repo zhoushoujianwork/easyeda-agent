@@ -35,9 +35,9 @@ type pcbFootprintSourcePad struct {
 }
 
 type pcbFootprintSource struct {
-	Status, Reason string
-	Pads           []pcbFootprintSourcePad
-	Fills          []map[string]any
+	Status, Reason, ReasonCode string
+	Pads                       []pcbFootprintSourcePad
+	Fills                      []map[string]any
 }
 
 // parseFootprintHoles places every Multi/Hole-layer footprint fill of the
@@ -58,9 +58,10 @@ func parseFootprintHoles(result map[string]any, comps []boardComp) (holes []boar
 		src := pcbFootprintSource{}
 		src.Status, _ = m["status"].(string)
 		src.Reason, _ = m["reason"].(string)
+		src.ReasonCode, _ = m["reasonCode"].(string)
 		if src.Status == "available" {
 			if err := parseFootprintSourceRecord(m, &src); err != nil {
-				src.Status, src.Reason = "unknown", err.Error()
+				src.Status, src.Reason, src.ReasonCode = "unknown", err.Error(), "malformed-source"
 			}
 		}
 		sources[key] = src
@@ -89,7 +90,11 @@ func parseFootprintHoles(result map[string]any, comps []boardComp) (holes []boar
 			problems = append(problems, designator+": footprint source missing from the response")
 			continue
 		case src.Status != "available":
-			problems = append(problems, fmt.Sprintf("%s: footprint source unreadable (%s)", designator, src.Reason))
+			detail := src.Reason
+			if src.ReasonCode != "" {
+				detail = src.ReasonCode + ": " + detail
+			}
+			problems = append(problems, fmt.Sprintf("%s: footprint source unreadable (%s)", designator, detail))
 			continue
 		case len(src.Fills) == 0:
 			continue

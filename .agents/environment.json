@@ -1,0 +1,3 @@
+{
+  "install": "set -euo pipefail && go mod download && npm ci --ignore-scripts --no-audit --no-fund && npm --prefix extension ci --ignore-scripts --no-audit --no-fund && npm --prefix mcp ci --ignore-scripts --no-audit --no-fund && make build && (sed -i '/case \\$- in/,/esac/d' \"$HOME/.bashrc\" 2>/dev/null || true) && export_line=\"export PATH=\\\"$(pwd)/bin:\\$PATH\\\"\" && (grep -qxF \"$export_line\" \"$HOME/.bashrc\" 2>/dev/null || echo \"$export_line\" >> \"$HOME/.bashrc\")"
+}

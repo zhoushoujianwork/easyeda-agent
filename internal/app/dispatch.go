@@ -182,6 +182,17 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 			return err
 		}
 	}
+	if action == "schematic.page.create" {
+		var envelope struct {
+			Result map[string]any `json:"result"`
+		}
+		if err := json.Unmarshal(respBody, &envelope); err != nil {
+			return errActionFailed
+		}
+		if err := schPageCreateResultError(envelope.Result); err != nil {
+			return err
+		}
+	}
 	if isVerifiedLibraryWrite(action) {
 		var envelope struct {
 			Result map[string]any `json:"result"`
@@ -1522,6 +1533,16 @@ func serviceName(body []byte) string {
 		return ""
 	}
 	return payload.Service
+}
+
+// schPageCreateResultError fails a page that was created but not saved or not
+// switched back (#421). The page exists (#151); the result names what is left.
+func schPageCreateResultError(result map[string]any) error {
+	na, _ := result["notApplied"].([]any)
+	if len(na) == 0 {
+		return nil
+	}
+	return fmt.Errorf("partial apply: created page %v but not all follow-up steps applied (notApplied: %v); the page exists — save it with `sch save --doc %v` or switch back as needed", result["pageUuid"], na, result["pageUuid"])
 }
 
 // schPlaceResultError turns a placement whose stored state differs from the

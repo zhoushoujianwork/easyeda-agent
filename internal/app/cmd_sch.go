@@ -344,8 +344,16 @@ and Size / Width / Height / "Page Size" are not title-block items. Run
 	{
 		var schUuid string
 		c := &cobra.Command{
-			Use:     "page-new",
-			Short:   "Create a new schematic page under a schematic document",
+			Use:   "page-new",
+			Short: "Create a new schematic page under a schematic document",
+			Long: `Create a new schematic page under a schematic document.
+
+The host opens the new page in the foreground. The connector saves the new page
+right away, then switches back to the page that was in front, so the result
+carries pageUuid, saved and restoredForeground. A page that was created but not
+saved or not switched back is listed in notApplied and the command exits
+non-zero; the page still exists — run 'sch save --doc <pageUuid>' or
+'doc switch' as named there.`,
 			Args:    cobra.NoArgs,
 			Example: `  easyeda sch page-new --schematic <schematicUuid>`,
 			RunE: func(cmd *cobra.Command, args []string) error {

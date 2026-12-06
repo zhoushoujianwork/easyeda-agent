@@ -1,13 +1,21 @@
 /// <reference types="@jlceda/pro-api-types" />
 import { armDeadline } from './deadlines';
+import { pageVisibility } from './eda-context';
 import { ActionError, ErrorCodes } from './protocol';
 
 type Observation = { status: 'matched' | 'different' | 'missing' | 'ambiguous' | 'unavailable'; name?: string; error?: string };
 type PageInventory = Awaited<ReturnType<typeof eda.dmt_Schematic.getAllSchematicPagesInfo>>;
 type Recovery = { reason: 'host-refused-before-second-page-loaded'; opened: string[]; restored: string | null; error?: string };
 type Tab = { tabId: string; title?: string; documentType?: unknown };
-/** A known refusal the #55 page-loading recovery cannot address (#421). */
-type Refusal = { reason: 'host-refused-with-schematic-pages-open'; openPages: string[] };
+/**
+ * Known refusals the #55 page-loading recovery cannot address (#421): the host
+ * refuses every page rename while the editor page is hidden (live, 4.1.117)
+ * and accepts it once the editor is in the foreground; with two pages already
+ * open, loading another page is all the recovery would do.
+ */
+type Refusal =
+	| { reason: 'host-refused-while-editor-hidden'; pageVisibility: 'hidden' }
+	| { reason: 'host-refused-with-schematic-pages-open'; openPages: string[] };
 /**
  * Redacted host state captured at each known refusal, so a rejection that the
  * recovery did not cure can be compared with one it did. Fields the official
@@ -16,6 +24,7 @@ type Refusal = { reason: 'host-refused-with-schematic-pages-open'; openPages: st
 type HostState = {
 	stage: 'first-refusal' | 'after-recovery';
 	msSinceConnectorLoad: number;
+	pageVisibility: string | { unavailable: string };
 	foreground: { uuid?: string; documentType?: unknown; isTarget: boolean; inTargetSchematic: boolean } | { unavailable: string };
 	openTabs: Array<Tab & { isTarget: boolean; inTargetSchematic: boolean }> | { unavailable: string };
 	target: { parentSchematicUuid?: string; schematicPageCount: number } | { unavailable: string };
@@ -86,6 +95,7 @@ async function captureHostState(stage: HostState['stage'], pageUuid: string, pag
 	};
 	const state: HostState = {
 		stage, msSinceConnectorLoad: Date.now() - CONNECTOR_LOADED_AT,
+		pageVisibility: pageVisibility() ?? { unavailable: 'document.visibilityState is not readable' },
 		foreground: { unavailable: 'not read' }, openTabs: { unavailable: 'not read' },
 		target: target ? { parentSchematicUuid: target.parentSchematicUuid, schematicPageCount: schematicPages.size } : { unavailable: 'target page not in the last inventory' },
 		unsaved: { unavailable: 'no official API reports unsaved document state' },
@@ -177,7 +187,8 @@ export async function renameSchematicPage(pageUuid: string, name: string) {
 		const firstRefusal = await captureHostState('first-refusal', pageUuid, lastInventory);
 		hostStates.push(firstRefusal);
 		const openPages = openSchematicPages(firstRefusal);
-		if (openPages.length >= 2) refusal = { reason: 'host-refused-with-schematic-pages-open', openPages };
+		if (firstRefusal.pageVisibility === 'hidden') refusal = { reason: 'host-refused-while-editor-hidden', pageVisibility: 'hidden' };
+		else if (openPages.length >= 2) refusal = { reason: 'host-refused-with-schematic-pages-open', openPages };
 		else recovery = await loadPagesForRename(pageUuid, lastInventory);
 		if (recovery && !recovery.error) {
 			try { hostAccepted = await eda.dmt_Schematic.modifySchematicPageName(pageUuid, name); }
@@ -194,7 +205,8 @@ export async function renameSchematicPage(pageUuid: string, name: string) {
 		}));
 	};
 	if (callError !== undefined) fail('Schematic page rename call failed; write outcome is unknown. Inspect fresh state before any retry.');
-	if (refusal) fail(`Host refused the schematic page rename although ${refusal.openPages.length} pages of this schematic are already open, so loading another page cannot help and the call was not retried. Inspect the returned host state; the page keeps its name.`);
+	if (refusal?.reason === 'host-refused-while-editor-hidden') fail('Host refused the schematic page rename while the EasyEDA editor page is in the background (document.visibilityState=hidden); it renames pages once the editor is in the foreground. Bring the editor tab/window to the foreground and rename again. The call was not retried; the page keeps its name.');
+	if (refusal?.reason === 'host-refused-with-schematic-pages-open') fail(`Host refused the schematic page rename although ${refusal.openPages.length} pages of this schematic are already open, so loading another page cannot help and the call was not retried. Inspect the returned host state; the page keeps its name.`);
 	if (hostAccepted !== true) fail('Host did not confirm schematic page rename. No mutation was retried; inspect the returned readback.');
 	for (const delay of [0, 120, 250, 500]) {
 		if (delay > 0) {
