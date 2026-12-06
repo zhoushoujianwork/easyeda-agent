@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.25.0] - 2026-12-06
+
+- `pcb.footprint.holes`：封装源优先按 `elibz2` 读取；系统库只返回 V2 数组日志、空源或相关记录损坏时给出 `reasonCode`，无关记录不再中断解析；库源不可用时回退当前工程原生导出的同名 `FOOTPRINT` 文档（`sourceKind: project-epro2`，并带 `fallbackReasonCode`），避免 Mark-Point-1mm 这类无孔封装把整板 `availability.footprintHoles` 降级为 `unknown`（#448）。
+- `sch page-new`：宿主把新页切到前台后，连接器立即保存新页再切回原前台页，回执带 `saved` 与 `restoredForeground`；没保存或没切回的列入 `notApplied`，CLI 非零退出并说明补救命令（#421）。
+- `sch page-rename`：编辑器页面在后台（hidden）时宿主拒绝改名，首次拒绝即报 `refusal.reason=host-refused-while-editor-hidden` 并提示切到前台重试，不再做加载恢复或重试（#421）。
+- 连接器心跳的上下文签名纳入 `pageVisibility`，窗口回到前台后 `health` 不再停留在 hidden。
+- `doc ready` 与 `doc reload` 的 ready 阶段记录每次读取的 `action`、`requestId`、`timeoutMs`、`elapsedMs` 与限长的 `error`（输出 `reads`），用于区分超时过早、响应慢与上下文漂移。
+- 新增连接器行为，需要更新连接器才能使用，按中版本发布。
+
 ## [1.24.0] - 2026-12-03
 
 - 原理图布局（`sch zone-arrange`）能在没有登记功能区、器件之间用导线直连的页面上规划并落地：
@@ -13,7 +22,6 @@
 - 导线连通按真实线段判断：宿主把一根导线编码成若干独立线段记录，旧判断当成连续折线，会在记录之间凭空连出斜线（两条总线被并成一棵导线树）。
 - `sch place`：放置后重读实际存储的旋转角，宿主存反时改正，改不正就列入 `notApplied` 并非零退出（#423）。
 - `sch page-rename`：同一原理图已打开两页及以上时被宿主拒绝，如实报告 `refusal`，不再做无效恢复（#421）。
-- `pcb.footprint.holes`：封装源优先按 `elibz2` 读取；系统库只返回 V2 数组日志、空源或相关记录损坏时给出 `reasonCode`，无关记录不再中断解析；库源不可用时回退当前工程原生导出的同名 `FOOTPRINT` 文档，避免 Mark-Point-1mm 这类无孔封装把整板 `availability.footprintHoles` 降级为 `unknown`（#448）。
 - `pcb dump --include-copper`：从封装源读出封装内 NPTH 定位孔 `footprintHoles`（新增只读动作 `pcb.footprint.holes`，#406）；SMD 焊盘不再带钻孔（#406）。
 - 网络角色按电源旗识别（#424）；`pcb check` 摘要、DRC 上下文与 BOM 拒绝、散热辐条下的布线求解、一键布局最小改进门槛等修复（#404、#405、#407、#409、#411、#412）。
 
