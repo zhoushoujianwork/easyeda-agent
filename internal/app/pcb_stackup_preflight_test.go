@@ -244,13 +244,15 @@ func TestPcbPowerPlanesStackupPreflightCLI(t *testing.T) {
 // pcb.pour.list reflect earlier stackup/pour writes, so the command's
 // post-rebuild readback sees what the host would actually report.
 type stackupBoardFixture struct {
-	mu          sync.Mutex
-	count       int
-	types       map[int]string
-	pours       []map[string]any
-	rejectPlane bool // 4.1.100: modifyLayer refuses the inner-layer type change
-	liePlane    bool // envelope claims PLANE but the layer stays SIGNAL
-	dropPours   bool // pour.list cannot see the poured copper
+	mu              sync.Mutex
+	count           int
+	types           map[int]string
+	pours           []map[string]any
+	rejectPlane     bool // 4.1.100: modifyLayer refuses the inner-layer type change
+	liePlane        bool // envelope claims PLANE but the layer stays SIGNAL
+	dropPours       bool // pour.list cannot see the poured copper
+	readbackPours   []map[string]any
+	rebuildResponse string
 }
 
 func newStackupBoardFixture(count int, rejectPlane bool) *stackupBoardFixture {
@@ -298,12 +300,18 @@ func (f *stackupBoardFixture) respond(c autolayoutTestCall) string {
 		}
 		return fmt.Sprintf(`{"ok":true,"result":{"verified":true,"partial":false,"hostVersion":"4.1.117","modified":[{"layer":%d,"written":true,"verified":true,"outcome":"verified","actual":{"type":%q}}]}}`, int(id), want)
 	case "pcb.pour.create":
-		f.pours = append(f.pours, map[string]any{"primitiveId": fmt.Sprintf("p%d", len(f.pours)), "net": c.Payload["net"], "layer": c.Payload["layer"]})
-		return `{"ok":true,"result":{"primitiveId":"fixture-pour","verified":true,"poured":true}}`
+		id := fmt.Sprintf("p%d", len(f.pours))
+		f.pours = append(f.pours, map[string]any{"primitiveId": id, "net": c.Payload["net"], "layer": c.Payload["layer"]})
+		return fmt.Sprintf(`{"ok":true,"result":{"primitiveId":%q,"verified":true,"poured":true}}`, id)
+	case "pcb.pour.rebuild":
+		if f.rebuildResponse != "" {
+			return f.rebuildResponse
+		}
+		return fmt.Sprintf(`{"ok":true,"result":{"pours":%d,"rebuilt":%d}}`, len(f.pours), len(f.pours))
 	case "pcb.pour.list":
 		pours := f.pours
 		if f.dropPours {
-			pours = nil
+			pours = f.readbackPours
 		}
 		b, _ := json.Marshal(map[string]any{"ok": true, "result": map[string]any{"pours": pours, "count": len(pours)}})
 		return string(b)
@@ -410,20 +418,69 @@ func TestPcbPowerPlanesExplicitSignalFallbackSucceeds(t *testing.T) {
 		t.Fatalf("fallback must read back GND copper on a SIGNAL Inner1: %v", rb)
 	}
 	warnings, _ := json.Marshal(result["warnings"])
-	if !strings.Contains(string(warnings), "explicit fallback accepted") || !strings.Contains(string(warnings), "4.1.100") {
+	if !strings.Contains(string(warnings), "Explicit fallback accepted") || !strings.Contains(string(warnings), "4.1.100") {
 		t.Fatalf("fallback must be stated with host: %s", warnings)
 	}
 }
 
 func TestPcbPowerPlanesSignalFallbackNeedsGndCopperReadback(t *testing.T) {
-	board := newStackupBoardFixture(4, true)
-	board.dropPours = true
-	result, err, _ := runPowerPlanesFixture(t, board, "--allow-signal-fallback")
-	if err == nil || !strings.Contains(err.Error(), "could not verify the degraded result") {
-		t.Fatalf("fallback without GND copper readback must fail, got %v; %v", err, result)
+	for _, tc := range []struct {
+		name  string
+		pours []map[string]any
+	}{
+		{name: "absent"},
+		{name: "previous-pour", pours: []map[string]any{{"primitiveId": "old", "net": "GND", "layer": 15}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			board := newStackupBoardFixture(4, true)
+			board.dropPours = true
+			board.readbackPours = tc.pours
+			result, err, _ := runPowerPlanesFixture(t, board, "--allow-signal-fallback")
+			if err == nil || !strings.Contains(err.Error(), "could not verify the degraded result") {
+				t.Fatalf("fallback without this run's GND pour must fail, got %v; %v", err, result)
+			}
+			if result["ok"] != false || result["degraded"] != nil {
+				t.Fatalf("unverified fallback reported success: %v", result)
+			}
+			warnings := fmt.Sprint(result["warnings"])
+			if strings.Contains(warnings, "fallback accepted") || strings.Contains(warnings, "remains a signal-layer pour") {
+				t.Fatalf("failure claimed a verified fallback: %v", result)
+			}
+		})
 	}
-	if result["ok"] != false {
-		t.Fatalf("unverified fallback reported ok: %v", result)
+}
+
+func TestPcbPowerPlanesRequiresCompleteRebuild(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply, wantError string
+		rejectPlane            bool
+		args                   []string
+	}{
+		{name: "action-error", reply: `{"ok":false,"error":{"code":"EDA_API_ERROR","message":"rebuild unavailable"}}`, wantError: "rebuild unavailable"},
+		{name: "partial-plane", reply: `{"ok":true,"result":{"pours":2,"rebuilt":1}}`, wantError: "rebuilt 1 of 2"},
+		{name: "empty-inventory", reply: `{"ok":true,"result":{"pours":0,"rebuilt":0}}`, wantError: "rebuilt 0 of 0"},
+		{name: "missing-counts", reply: `{"ok":true,"result":{}}`, wantError: "invalid counts"},
+		{name: "fallback", reply: `{"ok":true,"result":{"pours":1,"rebuilt":0}}`, wantError: "rebuilt 0 of 1", rejectPlane: true, args: []string{"--allow-signal-fallback"}},
+		{name: "signal-only", reply: `{"ok":true,"result":{"pours":1,"rebuilt":0}}`, wantError: "rebuilt 0 of 1", args: []string{"--gnd-plane=false"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			board := newStackupBoardFixture(4, tc.rejectPlane)
+			board.rebuildResponse = tc.reply
+			result, err, _ := runPowerPlanesFixture(t, board, tc.args...)
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) || !strings.Contains(asString(result["pourRebuildError"]), tc.wantError) {
+				t.Fatalf("want rebuild failure %q in error and JSON, got %v; %v", tc.wantError, err, result)
+			}
+			if result["ok"] != false || result["partial"] != true || result["degraded"] != nil ||
+				strings.Contains(fmt.Sprint(result["warnings"]), "fallback accepted") {
+				t.Fatalf("failed rebuild reported success: %v", result)
+			}
+			if tc.name == "partial-plane" {
+				rebuild, _ := result["pourRebuild"].(map[string]any)
+				if rebuild["pours"] != float64(2) || rebuild["rebuilt"] != float64(1) || result["gndPlaneFlipped"] != true {
+					t.Fatalf("missing partial-write evidence: %v", result)
+				}
+			}
+		})
 	}
 }
 
