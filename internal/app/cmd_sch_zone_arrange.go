@@ -364,6 +364,45 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 	// 的实际渲染高度**算 —— 两套带账。按常量带收紧出来的框,画完再放 note 就装不下,
 	// 说明探出框外(9ee3e13 自己挂的那笔账)。尺寸只由内容+字号推导,与落点无关。
 	noteSizes := zoneNoteSizes(zones, fetchZoneNoteTexts(cfg, window, docUUID, zones))
+	return planZoneArrangeInput(zaInput{project: project, zones: zones, comps: comps, wires: wires, wireRead: wireRead, noteSizes: noteSizes,
+		nets: zaNetSource{
+			project: func() (map[string]bool, bool) {
+				nets, nerr := readProjectNetNames(cfg, window)
+				return nets, nerr == nil
+			},
+			pinNet: func() (map[string]string, bool) {
+				live, _, nerr := readLiveNets(cfg, window)
+				if nerr != nil {
+					return nil, false
+				}
+				out := map[string]string{}
+				for net, pins := range live {
+					for ref := range pins {
+						out[strings.ToUpper(strings.Replace(ref, ".", ":", 1))] = net
+					}
+				}
+				return out, true
+			},
+		}}, opts, pinReq, auto, decouple)
+}
+
+// zaInput is everything a plan is computed from: one page as it was read (from
+// the live editor, or from a scene file) and how to answer the two net questions
+// decoupling asks. Planning itself touches nothing else.
+type zaInput struct {
+	project   string
+	zones     map[string]*schZoneClaim
+	comps     []layoutComp
+	wires     []schGroupWire
+	wireRead  string
+	noteSizes map[string]zoneNoteSize
+	nets      zaNetSource
+}
+
+// planZoneArrangeInput 是规划本身:输入一页的读数,输出两段规划。不读不写任何东西。
+func planZoneArrangeInput(in zaInput, opts partitionOpts, pinReq *zoneArrangePins, auto zaAutoReq, decouple bool) (*zoneArrangeOut, *zaScene, error) {
+	zones, comps, wires, wireRead, noteSizes, project := in.zones, in.comps, in.wires, in.wireRead, in.noteSizes, in.project
+	var err error
 	// 页面版本只看页面读数与**已登记**的认领;自动分组是规划的产物,不进哈希。
 	hash := zoneArrangeSceneHash(zones, comps, wires, noteSizes)
 	var autoMeta map[string]zaGroupMeta
@@ -392,25 +431,7 @@ func computeZoneArrange(cfg *appConfig, window, docUUID string, opts partitionOp
 			comps = zaShortsAsParts(comps, placedShorts)
 		}
 		if decouple {
-			comps, wires, decoupled = zaDecoupleWiresIn(comps, wires, zaNetSource{
-				project: func() (map[string]bool, bool) {
-					nets, nerr := readProjectNetNames(cfg, window)
-					return nets, nerr == nil
-				},
-				pinNet: func() (map[string]string, bool) {
-					live, _, nerr := readLiveNets(cfg, window)
-					if nerr != nil {
-						return nil, false
-					}
-					out := map[string]string{}
-					for net, pins := range live {
-						for ref := range pins {
-							out[strings.ToUpper(strings.Replace(ref, ".", ":", 1))] = net
-						}
-					}
-					return out, true
-				},
-			})
+			comps, wires, decoupled = zaDecoupleWiresIn(comps, wires, in.nets)
 		}
 		pins, err := checkZoneArrangePins(pinReq, hash, zones)
 		if err != nil {
@@ -749,7 +770,7 @@ func registerZoneArrangeAutoGroups(cfg *appConfig, win, docUUID string, out *zon
 // newSchZoneArrangeCmd 注册 `sch zone-arrange`。
 func newSchZoneArrangeCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
 	var asJSON, apply, progressJSON bool
-	var pinsPath, planPath, groupsPath string
+	var pinsPath, planPath, groupsPath, scenePath string
 	var autoGroup, decouple bool
 	var margin, gutter, titleBand float64
 	c := &cobra.Command{
@@ -768,7 +789,8 @@ func newSchZoneArrangeCmd(cfg *appConfig, window *string, stdout, stderr io.Writ
 A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议换纸。
 默认 dry-run 纯规划零改动;--apply 走 ADR-0004 move 内核落地(页级 sweep →
 落位重连 → 电气对账,失败自动恢复,救不回的 pin 以 REF→期望网清单退出)。`,
-		Example: `  easyeda sch zone-arrange --project ceshi --doc P3_USB_DEBUG --json`,
+		Example: `  easyeda sch zone-arrange --project ceshi --doc P3_USB_DEBUG --json
+  easyeda sch zone-arrange --scene scene.json --auto-group --decouple-wires --json   # 离线,不连 daemon`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// ADR-0004 Decision 4(dry-run 纯计算铁律)在此仍**有意不接**
 			// setDispatchDryRun:导线读已有 typed 只读动作 schematic.wire.list,
@@ -784,11 +806,57 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			if planPath != "" && pinsPath != "" {
 				return fmt.Errorf("--plan 自带固定区,不能再给 --pins")
 			}
+			if scenePath != "" && (apply || planPath != "") {
+				return fmt.Errorf("--scene 只做离线规划,不能与 --apply / --plan 同用(场景文件不是画布,没有可落地的对象)")
+			}
+			if scenePath != "" && !autoGroup {
+				return fmt.Errorf("--scene 要同时带 --auto-group(场景文件不带已登记的功能区)")
+			}
+			opts := partitionOptsFrom(margin, gutter, titleBand)
+			if scenePath != "" {
+				// 离线:只读场景文件,不连 daemon,不看也不碰画布。
+				in, err := readZoneArrangeScene(scenePath)
+				if err != nil {
+					return err
+				}
+				var pinReq *zoneArrangePins
+				if pinsPath != "" {
+					if pinReq, err = readZoneArrangePins(pinsPath); err != nil {
+						return err
+					}
+				}
+				auto := zaAutoReq{On: true}
+				if groupsPath != "" {
+					if auto.Groups, err = readZoneArrangeGroups(groupsPath); err != nil {
+						return err
+					}
+				}
+				out, _, err := planZoneArrangeInput(in, opts, pinReq, auto, decouple)
+				if err != nil {
+					var pa *zoneArrangePhaseAError
+					if errors.As(err, &pa) && asJSON {
+						if werr := pa.writeJSON(stdout); werr != nil {
+							return werr
+						}
+						return fmt.Errorf("%v", pa)
+					}
+					return err
+				}
+				if asJSON {
+					enc := json.NewEncoder(stdout)
+					enc.SetIndent("", "  ")
+					return enc.Encode(out)
+				}
+				renderZoneArrange(out, stdout)
+				if out.Verdict != "pass" {
+					return fmt.Errorf("zone-arrange: %s", out.Verdict)
+				}
+				return nil
+			}
 			pinnedCfg, win, docUUID, err := pinZonePage(cfg, *window)
 			if err != nil {
 				return err
 			}
-			opts := partitionOptsFrom(margin, gutter, titleBand)
 			var pinReq *zoneArrangePins
 			var previewed *zoneArrangeOut
 			if pinsPath != "" {
@@ -875,6 +943,7 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 	c.Flags().BoolVar(&decouple, "decouple-wires", false, "把直连导线按网络端口计入方案(每只引脚一个同名端口;没有网络名的按所连芯片引脚自动命名,如 U2_5);落地后这些导线改为端口,连接关系不变")
 	c.Flags().StringVar(&groupsPath, "groups", "", "与 --auto-group 同用:人工归属文件 {pageSemanticSha256, groups:{外围位号:核心位号|null}, cores:[位号]};页面版本不符即拒绝")
 	c.Flags().StringVar(&planPath, "plan", "", "与 --apply 同用:按先前 --json 输出的方案落地;页面版本或重算方案不一致即拒绝,不改画布")
+	c.Flags().StringVar(&scenePath, "scene", "", "离线规划:读一份场景文件 "+zoneArrangeSceneFileSchema+"(components 同 schematic.components.list,wires 同 schematic.wire.list),不连 daemon、不读写画布;须同时带 --auto-group,不能 --apply")
 	c.Flags().BoolVar(&progressJSON, "progress-json", false, "--apply 时每个阶段/每件落位向 stderr 写一行 JSON 进度事件")
 	c.Flags().BoolVar(&apply, "apply", false, "落地执行:断言①(删除集=重建集) → 页级深度清扫 → 逐件落位重连 → 断言②(曾连接 pin 仍连接) → layout-lint+bridge-check → save;任一红逐步回滚")
 	def := defaultPartitionOpts()
