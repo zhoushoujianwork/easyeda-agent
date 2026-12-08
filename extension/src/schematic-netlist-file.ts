@@ -22,7 +22,8 @@ export async function getSchematicNetlistFile(fileName?: string, type?: ESYS_Net
 	if (!before?.uuid || !before.tabId) throw new NetlistContextError('Netlist export requires an identifiable active schematic tab.');
 	// The host exports the netlist of the active schematic only. With a PCB (or any other document) in front, it
 	// fails deep inside with "Active schematic document instance is unavailable"; say what to do instead.
-	const schematicType = (globalThis as { EDMT_EditorDocumentType?: { SCHEMATIC_PAGE?: number } }).EDMT_EditorDocumentType?.SCHEMATIC_PAGE;
+	// The host declares the enum as a script-scope global, not a globalThis property: read it bare, like documentTypeLabel.
+	const schematicType = typeof EDMT_EditorDocumentType === 'undefined' ? undefined : EDMT_EditorDocumentType.SCHEMATIC_PAGE;
 	const activeType = (before as { documentType?: number }).documentType;
 	if (schematicType !== undefined && activeType !== undefined && activeType !== schematicType) {
 		throw new NetlistContextError(`Netlist export needs an active schematic page, but the active document is ${documentTypeLabel(activeType) ?? `type ${activeType}`} (${before.uuid}). `
