@@ -234,7 +234,7 @@ func TestExplicitSaveHTTPInFlightKeepsNewMutationPending(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("explicit save did not reach connector")
 	}
-	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: "pcb.component.modify"}, testAutosaveResponse(target), time.Now())
+	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: "pcb.component.modify"}, testAutosaveResponse(target), s.autosave.mark())
 	current := testAutosaveTicket(t, s.autosave, target)
 	if current.generation == old.generation {
 		t.Fatal("new mutation reused the old generation")
@@ -394,7 +394,7 @@ func TestAutosaveDispatchOldCompletionKeepsNewMutationPending(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("background save did not dispatch")
 			}
-			s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: "pcb.component.modify"}, testAutosaveResponse(target), time.Now())
+			s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: "pcb.component.modify"}, testAutosaveResponse(target), s.autosave.mark())
 			current := testAutosaveTicket(t, s.autosave, target)
 			if current.generation == old.generation {
 				t.Fatal("new mutation reused in-flight generation")
@@ -565,7 +565,7 @@ func TestAutosaveSystemHealthMirrorsTargetEvidence(t *testing.T) {
 			s.autosave.finish(testAutosaveTicket(t, s.autosave, target), state, "")
 		}
 	}
-	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "unknown-health-target"}, Action: "pcb.component.modify"}, &protocol.Response{OK: true}, time.Now())
+	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "unknown-health-target"}, Action: "pcb.component.modify"}, &protocol.Response{OK: true}, s.autosave.mark())
 	want := getHealth(t, base).Autosave
 	resp := postAction(t, base, `{"action":"system.health"}`)
 	if !resp.OK {
