@@ -29,7 +29,9 @@
 
 ## 验证状态
 
-`offline-verified`，仅覆盖：live dump → `pcbmodel.Board` 的转换确定性、单 demand 求解基线、独立 `pcbsolve.Check`。**不是 `live-verified`**：未做 DRC、保存重载回读、切边/孔位、真实铜完整性或整板可布通性验收。
+`offline-verified`，仅覆盖：live dump → `pcbmodel.Board` 的转换确定性、单 demand 求解基线、独立 `pcbsolve.Check`，以及当前 `dev` 的 `pcb layout eval` 兼容性。**不是 `live-verified`**：未做 DRC、保存重载回读、切边/孔位、真实铜完整性或整板可布通性验收。
+
+`pcb layout eval --cases pkg/pcbsolve/testdata --case public-board-easyduck` 实测 `pass`（1/1 case）：1 个候选、生产独立 `Check` 通过、3 个搜索状态、33 ms、约 16.5 MB 分配。本目录没有 `witness.json`，因此 eval 不做独立 witness 判定；这不是 A1 witness 级验证。
 
 ## 需求与基线
 
@@ -43,6 +45,7 @@
 # Go 侧：live dump → fixture，并跑独立检查
 go test ./internal/app -run 'TestPublicBoardRawDumpConvertsExactly|TestPublicBoardToSolverFixture|TestLegacyPublicDumpStaysRefused' -count=1 -v
 go test ./pkg/pcbsolve -run TestFileCases/public-board-easyduck -count=1 -v
+go run ./cmd/easyeda pcb layout eval --cases pkg/pcbsolve/testdata --case public-board-easyduck --out artifacts/easyduck-eval.json
 
 # 连接器侧：唯一闭合环选择（含 EasyDuck 的真实 8 条 source）
 cd extension && npm test -- --test-name-pattern 'EasyDuck|selectBoardOutlineSources'
