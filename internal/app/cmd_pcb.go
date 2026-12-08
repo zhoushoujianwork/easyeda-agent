@@ -40,17 +40,71 @@ func checkPcbStackupResponse(data []byte) error {
 	var response struct {
 		OK     bool `json:"ok"`
 		Result struct {
-			Verified bool `json:"verified"`
-			Partial  bool `json:"partial"`
+			Verified    bool   `json:"verified"`
+			Partial     bool   `json:"partial"`
+			HostVersion string `json:"hostVersion"`
+			Reason      string `json:"reason"`
+			Modified    []struct {
+				Layer   int    `json:"layer"`
+				Outcome string `json:"outcome"`
+				Reason  string `json:"reason"`
+				Refused string `json:"refused"`
+				Actual  struct {
+					Type string `json:"type"`
+					Name string `json:"name"`
+				} `json:"actual"`
+			} `json:"modified"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return fmt.Errorf("decode PCB stackup readback: %w", err)
 	}
-	if !response.OK || !response.Result.Verified || response.Result.Partial {
-		return fmt.Errorf("PCB stackup was not fully applied; inspect written and actual layer fields before retrying")
+	if response.OK && response.Result.Verified && !response.Result.Partial {
+		return nil
 	}
-	return nil
+	var details []string
+	for _, item := range response.Result.Modified {
+		if item.Outcome == "verified" || item.Outcome == "already-matches" {
+			continue
+		}
+		detail := fmt.Sprintf("layer %d: outcome=%s", item.Layer, item.Outcome)
+		if item.Reason != "" {
+			detail += " reason=" + item.Reason
+		}
+		if item.Refused != "" {
+			detail += " (" + item.Refused + ")"
+		}
+		if item.Actual.Type != "" {
+			detail += " actual.type=" + item.Actual.Type
+		}
+		if item.Actual.Name != "" {
+			detail += " actual.name=" + item.Actual.Name
+		}
+		details = append(details, detail)
+	}
+	reason := response.Result.Reason
+	if reason == "" {
+		for _, item := range response.Result.Modified {
+			if item.Reason != "" {
+				reason = item.Reason
+				break
+			}
+		}
+	}
+	message := "PCB stackup was not fully applied"
+	if reason != "" {
+		message += " (" + reason + ")"
+	}
+	if response.Result.HostVersion != "" {
+		message += " on host " + response.Result.HostVersion
+	}
+	if len(details) > 0 {
+		message += "; " + strings.Join(details, ", ")
+	}
+	if reason == "HOST_MODIFY_LAYER_REJECTED" || reason == "HOST_MODIFY_LAYER_TRUE_NOOP" {
+		message += "; the host rejected pcb_Layer.modifyLayer inner-layer type changes (easyeda-api-sdk#44) — use a signal-layer pour or upgrade the host"
+	}
+	return fmt.Errorf("%s", message)
 }
 
 // PCB DRC's native verdict is independent of a successful action round-trip.
@@ -506,7 +560,9 @@ piles another recompute onto the webview and makes it worse).
 
 Both output modes exit non-zero when the native verdict is false or unavailable,
 with the result preserved on stdout. --json also retains the original result in
-nativeResult so unrecognized native detail is not silently discarded. Action or
+nativeResult so unrecognized native detail is not silently discarded, and keeps
+the response context (projectUuid, documentUuid, windowId, createdAt) so the
+report alone identifies the board it judged. Action or
 response-shape failures preserve the original response instead of a flat report.`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb drc
@@ -530,7 +586,10 @@ response-shape failures preserve the original response instead of a flat report.
 					return drcTimeoutHint(err, stderr)
 				}
 				var envelope struct {
-					Result map[string]any `json:"result"`
+					Result    map[string]any `json:"result"`
+					Context   *actionContext `json:"context"`
+					WindowID  string         `json:"windowId"`
+					CreatedAt string         `json:"createdAt"`
 				}
 				if err := json.Unmarshal(response.Bytes(), &envelope); err != nil {
 					if flatJSON {
@@ -543,10 +602,15 @@ response-shape failures preserve the original response instead of a flat report.
 				if !flatJSON {
 					return pcbDrcVerdictError(envelope.Result)
 				}
+				// Keep the document identity so drc.json alone says which board
+				// it judged (#407).
 				report := struct {
+					Context   *actionContext `json:"context,omitempty"`
+					WindowID  string         `json:"windowId,omitempty"`
+					CreatedAt string         `json:"createdAt,omitempty"`
 					drcFlatReport
 					NativeResult map[string]any `json:"nativeResult"`
-				}{flattenDrcResult(envelope.Result), envelope.Result}
+				}{envelope.Context, envelope.WindowID, envelope.CreatedAt, flattenDrcResult(envelope.Result), envelope.Result}
 				out, err := json.MarshalIndent(report, "", "  ")
 				if err != nil {
 					return err
@@ -1801,6 +1865,69 @@ pours reflow under the new clearance.`,
 		c.Flags().StringVar(&net, "net", "", "net name to bind the via to")
 		pcb.AddCommand(c)
 	}
+	{
+		var id, net string
+		var x, y, hole, diameter float64
+		var lock, unlock bool
+		c := &cobra.Command{
+			Use:   "via-modify",
+			Short: "Modify one via by primitiveId (exact sizes, net or lock) with precise readback",
+			Long: `Modify one via by primitiveId and verify the requested fields against a fresh
+toAsync()+reset() readback.
+
+The host rounds unspecified via geometry to a 0.1 mil display grid when it
+applies modify(), so a lock-only write can turn 24.0199/12.01 into 24/12
+(#403). Pass the exact --hole/--diameter values to restore them; this command
+is also the repair path for a via that was already rounded by an older lock.`,
+			Args: cobra.NoArgs,
+			Example: `  easyeda pcb via-modify --id <pid> --hole 12.01 --diameter 24.0199
+  easyeda pcb via-modify --id <pid> --lock
+  easyeda pcb via-modify --id <pid> --unlock`,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if id == "" {
+					return fmt.Errorf("--id is required")
+				}
+				if lock && unlock {
+					return fmt.Errorf("--lock and --unlock are mutually exclusive")
+				}
+				payload := map[string]any{"primitiveId": id}
+				if cmd.Flags().Changed("x") {
+					payload["x"] = x
+				}
+				if cmd.Flags().Changed("y") {
+					payload["y"] = y
+				}
+				if cmd.Flags().Changed("hole") {
+					payload["holeDiameter"] = hole
+				}
+				if cmd.Flags().Changed("diameter") {
+					payload["diameter"] = diameter
+				}
+				if net != "" {
+					payload["net"] = net
+				}
+				if lock {
+					payload["primitiveLock"] = true
+				}
+				if unlock {
+					payload["primitiveLock"] = false
+				}
+				if len(payload) == 1 {
+					return fmt.Errorf("provide at least one of --net/--x/--y/--hole/--diameter/--lock/--unlock")
+				}
+				return dispatch(cfg, "pcb.via.modify", window, payload, stdout, stderr)
+			},
+		}
+		c.Flags().StringVar(&id, "id", "", "via primitiveId (required)")
+		c.Flags().Float64Var(&x, "x", 0, "via center X (mil)")
+		c.Flags().Float64Var(&y, "y", 0, "via center Y (mil)")
+		c.Flags().Float64Var(&hole, "hole", 0, "exact hole (drill) diameter (mil)")
+		c.Flags().Float64Var(&diameter, "diameter", 0, "exact outer diameter (mil)")
+		c.Flags().StringVar(&net, "net", "", "net name to bind")
+		c.Flags().BoolVar(&lock, "lock", false, "set the primitive lock")
+		c.Flags().BoolVar(&unlock, "unlock", false, "clear the primitive lock")
+		pcb.AddCommand(c)
+	}
 
 	// ── save ───────────────────────────────────────────────────────────────
 	// pcb.save — PCB counterpart to `sch save`. PCB edits are in-memory until
@@ -1818,11 +1945,13 @@ pours reflow under the new clearance.`,
 	{
 		var net string
 		var layer int
+		var precise bool
 		c := &cobra.Command{
-			Use:     "track-list",
-			Short:   "List copper tracks (导线), optionally by net/layer",
-			Args:    cobra.NoArgs,
-			Example: `  easyeda pcb track-list --net GND`,
+			Use:   "track-list",
+			Short: "List copper tracks (导线), optionally by net/layer",
+			Args:  cobra.NoArgs,
+			Example: `  easyeda pcb track-list --net GND
+  easyeda pcb track-list --net RF --precise   # exact width/endpoints (slower)`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				payload := map[string]any{}
 				if net != "" {
@@ -1831,29 +1960,44 @@ pours reflow under the new clearance.`,
 				if cmd.Flags().Changed("layer") {
 					payload["layer"] = layer
 				}
+				if precise {
+					payload["precise"] = true
+				}
 				return dispatch(cfg, "pcb.line.list", window, payload, stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "", "filter by net name")
 		c.Flags().IntVar(&layer, "layer", 0, "filter by copper layer id (TOP=1, BOTTOM=2)")
+		c.Flags().BoolVar(&precise, "precise", false, "read exact width/endpoints per primitive (slower; default sizes are display-rounded to 0.1 mil)")
 		pcb.AddCommand(c)
 	}
 	{
 		var net string
+		var fast bool
 		c := &cobra.Command{
-			Use:     "via-list",
-			Short:   "List vias (过孔), optionally by net",
-			Args:    cobra.NoArgs,
-			Example: `  easyeda pcb via-list --net GND`,
+			Use:   "via-list",
+			Short: "List vias (过孔) with exact drill/outer diameters, optionally by net",
+			Long: `List vias (过孔) with exact drill/outer diameters.
+
+The SDK's bulk read rounds via sizes to a 0.1 mil display grid (24.02/12.01
+reads as 24/12), so each via is refreshed with toAsync()+reset() by default.
+Pass --fast for a plain bulk read when IDs are all you need.`,
+			Args: cobra.NoArgs,
+			Example: `  easyeda pcb via-list --net GND
+  easyeda pcb via-list --net GND --fast   # display-rounded 0.1 mil sizes`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				payload := map[string]any{}
 				if net != "" {
 					payload["net"] = net
 				}
+				if !fast {
+					payload["precise"] = true
+				}
 				return dispatch(cfg, "pcb.via.list", window, payload, stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "", "filter by net name")
+		c.Flags().BoolVar(&fast, "fast", false, "plain bulk read (sizes display-rounded to 0.1 mil)")
 		pcb.AddCommand(c)
 	}
 
@@ -4205,7 +4349,10 @@ so it can gate the flow. Arcs are out of scope for v1 (line/via/pad only).`,
 inner layer. A PLANE (内电层) inner layer is a solid negative plane, the clean way
 to distribute GND + power on 4+ layer boards: each gets a dedicated plane instead
 of two power nets fighting over one layer (the 2-layer pour conflict). Read the
-current stackup with 'pcb layers' (copperLayerCount + each layer's type).`,
+current stackup with 'pcb layers' (copperLayerCount + each layer's type).
+Some EasyEDA hosts reject pcb_Layer.modifyLayer type changes (4.1.100 is tracked
+in easyeda-api-sdk#44); the result then reports the per-layer outcome/reason and
+leaves the layer unchanged — use a signal-layer pour instead of retrying.`,
 		}
 		{
 			c := &cobra.Command{
@@ -4273,7 +4420,7 @@ current stackup with 'pcb layers' (copperLayerCount + each layer's type).`,
 	// ceshi: DRC No-Connection → 0. Core in pcb_powerplanes.go.
 	{
 		var gndLayer, powerLayer int
-		var dryRun, gndPlane, allowStackupChange bool
+		var dryRun, gndPlane, allowSignalFallback, allowStackupChange bool
 		c := &cobra.Command{
 			Use:   "power-planes",
 			Short: "4-layer power distribution: GND 内电层 + power inner plane + via-stitch (fixes 2-layer pour conflict)",
@@ -4289,11 +4436,15 @@ stranded 5 of ceshi's 3V3 pads). This:
   4. pours each net on its inner layer,
   5. flips the GND inner layer to 内电层/PLANE (--gnd-plane, default on), then rebuilds.
 
-Step 5 uses the verified pour-while-SIGNAL → flip-type → rebuild recipe: the net-bound
-GND fill survives the flip and DRC stays clean (0 Plane-Zone/via clashes). The power
-layer stays 信号层 so its net pour is an ordinary positive plane — matching the common
-customer stackup (GND=内电层, VCC/3V3=信号层). Pass --gnd-plane=false to keep GND as a
-plain signal-layer pour.
+Step 5 uses the pour-while-SIGNAL → flip-type → rebuild recipe when the host actually
+applies the type change: the net-bound GND fill survives the flip and DRC stays clean
+(0 Plane-Zone/via clashes). The power layer stays 信号层 so its net pour is an ordinary
+positive plane — matching the common customer stackup (GND=内电层, VCC/3V3=信号层).
+Hosts whose pcb_Layer.modifyLayer rejects the type change (e.g. 4.1.100, tracked in
+easyeda-api-sdk#44) leave GND on a signal layer. The command fails by default.
+Use --gnd-plane=false to choose a signal layer up front. With --allow-signal-fallback,
+success requires a fresh readback of the SIGNAL layer and the GND pours made by
+this run. In every mode the host must report rebuilding all pours it listed.
 
 Validated on ceshi: DRC 31 → 0, No-Connection → 0. Run AFTER auto-place + outline-fit
 + route-short (signals). Two power nets sharing one plane layer re-create the conflict
@@ -4304,14 +4455,19 @@ current/target layer counts without mutation. Missing layer evidence always refu
 			Example: `  easyeda pcb power-planes
   easyeda pcb power-planes --gnd-layer 15 --power-layer 16
   easyeda pcb power-planes --gnd-plane=false   # keep GND as a signal-layer pour
+  easyeda pcb power-planes --allow-signal-fallback  # explicit degraded result if the host rejects PLANE
   easyeda pcb power-planes --dry-run`,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return runPowerPlanes(cfg, window, gndLayer, powerLayer, gndPlane, dryRun, allowStackupChange, stdout, stderr)
+				return runPowerPlanes(cfg, window, gndLayer, powerLayer, gndPlane, allowSignalFallback, dryRun, allowStackupChange, stdout, stderr)
 			},
 		}
 		c.Flags().IntVar(&gndLayer, "gnd-layer", 15, "inner layer id for the GND plane (15=Inner1)")
 		c.Flags().IntVar(&powerLayer, "power-layer", 16, "inner layer id for the power plane (16=Inner2)")
 		c.Flags().BoolVar(&gndPlane, "gnd-plane", true, "flip the GND inner layer to 内电层/PLANE after pouring (customer-stackup correct)")
+		c.Flags().BoolVar(&allowSignalFallback, "allow-signal-fallback", false,
+			"accept a host that rejects the PLANE type change after verifying the SIGNAL layer, GND pours and rebuild. "+
+				"Returns degraded=true on verified fallback. Use --gnd-plane=false to choose a signal layer up front. "+
+				"Tracked host limitation: easyeda-api-sdk#44")
 		c.Flags().BoolVar(&dryRun, "dry-run", false, "print the plan (nets→layers, pad counts) without mutating")
 		c.Flags().BoolVar(&allowStackupChange, "allow-stackup-change", false,
 			"permit step 1 to CHANGE the board's copper layer count (pcb stackup set --layers 4). "+

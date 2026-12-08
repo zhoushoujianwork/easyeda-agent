@@ -32,6 +32,16 @@ func TestPeripheralDirectFindingCatchesLabelOnlyModules(t *testing.T) {
 	if len(got) == 0 || got[0].Type != "peripheral-not-direct" || !strings.Contains(got[0].Message, "MCU") || got[0].Designator != "U1" {
 		t.Fatalf("label-only MCU module must be flagged with U1 as core, got %+v", got)
 	}
+	// A person chose net ports for the MCU module: that module is not reported, the others still are.
+	joined := []*schGroup{
+		{ID: "g1", Name: "MCU", Members: groups[0].Members, LabelJoined: true},
+		groups[1], groups[2],
+	}
+	for _, f := range peripheralDirectFindingsFor(load("labels-only.json"), joined) {
+		if strings.Contains(f.Message, "模块 MCU") {
+			t.Fatalf("label-joined module must not be reported, got %+v", f)
+		}
+	}
 	if got := peripheralDirectFindingsFor(load("composed.json"), groups); len(got) != 0 {
 		t.Fatalf("composed page passes compose's own ruler, got %+v", got)
 	}

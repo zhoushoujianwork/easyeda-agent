@@ -344,8 +344,16 @@ and Size / Width / Height / "Page Size" are not title-block items. Run
 	{
 		var schUuid string
 		c := &cobra.Command{
-			Use:     "page-new",
-			Short:   "Create a new schematic page under a schematic document",
+			Use:   "page-new",
+			Short: "Create a new schematic page under a schematic document",
+			Long: `Create a new schematic page under a schematic document.
+
+The host opens the new page in the foreground. The connector saves the new page
+right away, then switches back to the page that was in front, so the result
+carries pageUuid, saved and restoredForeground. A page that was created but not
+saved or not switched back is listed in notApplied and the command exits
+non-zero; the page still exists — run 'sch save --doc <pageUuid>' or
+'doc switch' as named there.`,
 			Args:    cobra.NoArgs,
 			Example: `  easyeda sch page-new --schematic <schematicUuid>`,
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -711,7 +719,12 @@ the same --unique-id — a non-empty value you choose that no other part in the
 project uses. The shared uniqueId is what marks the units as one physical part;
 without it each unit is placed with an empty uniqueId. Unit names are the
 device's subPartName values, shown by ` + "`easyeda sch list`" + ` on a placed unit
-(normally <MPN>.1, <MPN>.2, …). --sub-part omitted places the first unit.`,
+(normally <MPN>.1, <MPN>.2, …). --sub-part omitted places the first unit.
+
+--rotation is checked against a fresh read of the placed part. Some host builds
+store 90 as 270; the connector then rewrites the rotation and reports
+` + "`rotationCorrected`" + `. If it still cannot be stored as requested, the part stays on
+the canvas, the result lists it under ` + "`notApplied`" + `, and the command exits non-zero.`,
 			Example: `  easyeda sch place --lib <libraryUuid> --uuid <deviceUuid> --x 100 --y 200
   easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --rotation 90 --mirror
   easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --designator R12

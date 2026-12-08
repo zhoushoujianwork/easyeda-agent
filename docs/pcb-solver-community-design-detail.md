@@ -65,6 +65,8 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 
 验收：参照不能调用生产 `Solve`，并用可人工审查的独立路径集合或独立几何判定避免同源缺陷；只有完整穷举才能标模型内最优/无解。受限的预定义路径集合只证明该集合，超时保持未知。用参照核对生产候选的合法性和质量差距，已知可行但当前漏解的案例单列为挑战集，不能伪造生产通过断言。默认四包测试无需外部求解器；可选离线实验若用其他语言/求解器，依赖和复现入口另列。
 
+**已落地的统一评价入口（离线，`offline-verified`）**：`pcb layout eval --cases <目录> --out <报告.json>`（`make pcb-solver-eval`）逐例输出 solve 状态、生产 `pcbsolve.Check` 结论、不调用生产求解器的 witness 判定、质量向量与状态/耗时/内存；`pkg/pcbsolve/evalcheck` 仅覆盖单层零过孔的独立几何判定，多层/过孔/平面/差分等明确列为 `unsupported` 且不记为通过。这只是一个可比较入口，不代表 A1 的完整穷举参照已经完成，也不把离线通过写成现场验收。
+
 ## A2：同层多候选路线与搜索预算改进
 
 **建议 Issue 标题**：`feat(pcb): explore bounded alternative routes on the same copper layer`

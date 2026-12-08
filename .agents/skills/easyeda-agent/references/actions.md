@@ -229,7 +229,15 @@ EasyEDA 交互界面兜底。能力边界与未来 typed 验收见 [project-impo
 - `pcb.document.delete` — 删除一份**未绑定**的 PCB 文档（**需确认**，无 undo）：按精确 `--uuid` + `--expected-name` 预检，仍被 Board 绑定则拒绝（改用 `board.delete`，或 `--keep-documents` 先解绑），删后回读确认不再列出；复用模块 PCB 连带删除的文档列在 `alsoDeleted`。CLI：`easyeda pcb doc-delete --uuid <pcbUuid> --expected-name <名称> [--dry-run] [--no-tree-refresh]`；工程树刷新同 `board.delete`。
 - `pcb.components.list` — PCB 上的封装/器件；`includePads:true` 回传 pad 的原始
   `shape` / `rotation` / `specialPad`，支持形状另带旋转后 bbox `width/height`
-- `pcb.line.list` — 铜线与圆弧；`arcsAvailable:true` 才能证明空 `arcs` 确实表示没有圆弧
+- `pcb.line.list` — 铜线与圆弧；`arcsAvailable:true` 才能证明空 `arcs` 确实表示没有圆弧；
+  `precise:true` 逐图元 `toAsync()+reset()` 精确回读线宽/端点，结果带 `precision: exact|mixed|display`
+- `pcb.via.list` — 过孔列表；SDK bulk 读取会把孔径/外径按 0.1 mil 显示取整（`24.02/12.01 → 24/12`），
+  `precise:true` 逐孔精确回读，`preciseFallbacks` 点名宿主无法精确读取的孔
+- `pcb.track.lock` — 锁定/解锁 tracks/arcs/vias/net-bound fills；先用 `toAsync()+reset()` 取精确几何，
+  再把精确字段与 `primitiveLock` 一起传给 `pcb_Primitive*.modify`。只传锁位会被宿主按 0.1 mil 写回
+  （现场 `24.0199/12.01 → 24/12`）；无精确预读时拒绝写锁。写后回读锁态并对比精确几何，不按整对象 `done()` 回写
+- `pcb.via.modify` — 按 primitiveId 精确修改过孔的孔径/外径/网络/锁，逐字段用精确回读验证；
+  用于修复已被旧锁定写坏的孔
 - `pcb net-path` — 用 fresh pads/tracks/arcs/vias 证明有序焊盘拓扑、层与过孔；长度累计实际
   经过的 track 子段和 arc 子弧，分叉落在图元中段时不把整图元或圆弧弦长计入结果。
 - `pcb.layers.list` — PCB 层列表 + 当前层 + 铜层数（会先激活 PCB tab 保证 `currentLayer` 可读回；无当前层时附带 `visibleLayers` 作为显示状态证据）→ `easyeda pcb layers`
@@ -247,7 +255,8 @@ EasyEDA 交互界面兜底。能力边界与未来 typed 验收见 [project-impo
   PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令；参考图片的回读不证明制造几何。
 - `pcb dump --include-copper --out board.json` — 生成自包含快照；焊盘保留原始 shape、旋转和
   specialPad，铜按 routing/vias/pours/poured/regions/fills 分别标记 available/unknown，
-  `semanticSha256` 排除采集时间与自身哈希后用于执行前 stale 检查。
+  `semanticSha256` 排除采集时间与自身哈希后用于执行前 stale 检查。tracks/vias 固定请求
+  `precise:true`；宿主无法精确回读时在 `notes` 标注显示取整，不能把 `24/12` 当真实落盘尺寸。
 - `pcb.poured.list` / `pcb poured-list` — 读取 `pour-rebuild` 后的实际铜岛，不等同于
   `pcb.pour.list` 的可编辑边界；complex polygon 的孔洞与已验证 ARC 原样保留，任一 fill
   几何读取失败则整个 action 失败。宿主 poured fill 的坐标和 `lineWidth` 为 0.1mil，typed

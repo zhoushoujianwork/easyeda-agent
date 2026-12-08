@@ -1503,6 +1503,14 @@ func (r *applyRunner) runAction(action string, payload map[string]any, timeout t
 	if err := routeDeleteResultError(action, parsed.Result); err != nil {
 		return anyResult(parsed.Result), err
 	}
+	if err := trackLockResultError(action, parsed.Result); err != nil {
+		return anyResult(parsed.Result), err
+	}
+	if action == "pcb.via.modify" {
+		if verified, ok := parsed.Result["verified"].(bool); !ok || !verified {
+			return anyResult(parsed.Result), fmt.Errorf("%s: write not fully verified (notApplied: %v)", action, parsed.Result["notApplied"])
+		}
+	}
 	if parsed.Result != nil {
 		partial, _ := parsed.Result["partial"].(bool)
 		na, _ := parsed.Result["notApplied"].([]any)

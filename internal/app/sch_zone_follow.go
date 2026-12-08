@@ -581,7 +581,15 @@ func zfGenMultiPinMeasured(g zfGroup, bw, bh float64) zfPlacedGroup {
 //	         递增所有 kind —— 那一侧的标签是竖起来的,谁压谁都是真压)。
 func zfPlaceMeasuredTerms(out *zfPlacedGroup, terms []zfTerm, dirOf func(zfTerm) string) {
 	placedBySide := map[string][]layoutBBox{}
-	for _, t := range terms {
+	offs := make([]float64, len(terms))
+	sidePort := func(t zfTerm) bool {
+		d := dirOf(t)
+		return (d == "left" || d == "right") && t.Kind == "netport"
+	}
+	for i, t := range terms {
+		if sidePort(t) {
+			continue // 第二遍:等同侧的旗都落定了再放
+		}
 		dir := dirOf(t)
 		lateral := dir == "left" || dir == "right"
 		yields := zfTermYields(dir, t.Kind)
@@ -590,7 +598,7 @@ func zfPlaceMeasuredTerms(out *zfPlacedGroup, terms []zfTerm, dirOf func(zfTerm)
 		// 让位循环:撞上同侧已放的盒就沿桩线方向让开「自己这一支的占地 + gap」。
 		// 上限 32 档是防呆(每档至少让开一个盒宽,正常一两档就散开);到顶按当前
 		// 档收下,不静默循环 —— 组间重叠断言(planZoneFollow 尾)仍会兜住画布。
-		for i := 0; i < 32; i++ {
+		for n := 0; n < 32; n++ {
 			_, marker = zfTermGeom(t.PinX, t.PinY, off, dir, t.Kind, t.Net, 0)
 			if !yields || !zfOverlapsAny(marker, placedBySide[dir]) {
 				break
@@ -601,11 +609,34 @@ func zfPlaceMeasuredTerms(out *zfPlacedGroup, terms []zfTerm, dirOf func(zfTerm)
 				off += (marker.MaxY - marker.MinY) + zfFlagGap
 			}
 		}
-		zfAppendTerm(out, zfPlacedTerm{Kind: t.Kind, Net: t.Net, Dir: dir,
-			PinX: t.PinX, PinY: t.PinY, Offset: off})
+		offs[i] = off
 		if yields {
 			placedBySide[dir] = append(placedBySide[dir], marker)
 		}
+	}
+	// 侧面的 port 只对同侧的**旗**让位,一格一格往外挪到不压为止;port 之间仍互不
+	// 让位(上面那段注释的理由不变:躲相邻 port 的整条标签会把区框撑宽一大截)。
+	// 旗转到侧面后高 21,而引脚节距 10:相邻脚上一支旗一支 port,port 本体必然压住
+	// 旗 6 个单位(ceshi P1 真机 2026-12-03:U2 的 NRST port 压 GND 旗 10×6)。躲开它
+	// 只要把 port 多伸出旗体那么宽(约 10),不是整条标签。
+	for i, t := range terms {
+		if !sidePort(t) {
+			continue
+		}
+		dir := dirOf(t)
+		off := zfStub
+		for n := 0; n < 32; n++ {
+			_, marker := zfTermGeom(t.PinX, t.PinY, off, dir, t.Kind, t.Net, 0)
+			if !zfOverlapsAny(marker, placedBySide[dir]) {
+				break
+			}
+			off += schAnchorGrid
+		}
+		offs[i] = off
+	}
+	for i, t := range terms {
+		zfAppendTerm(out, zfPlacedTerm{Kind: t.Kind, Net: t.Net, Dir: dirOf(t),
+			PinX: t.PinX, PinY: t.PinY, Offset: offs[i]})
 	}
 }
 
@@ -1116,6 +1147,16 @@ func zfPickShape(cands []zfShapeCand, dom zfDomain) (int, string) {
 // 纯函数;输入顺序无关(内部按位号自然序全序排序);dom 是本页可行域
 // (zfDomainFor,与 phase B 同源)—— **零值 = 域未知**,此时退回原有偏好。
 func planZoneFollow(zone string, groups []zfGroup, opts partitionOpts, dom zfDomain) (zfZonePlan, error) {
+	plan, _, err := planZoneFollowAlt(zone, groups, opts, dom, 0)
+	return plan, err
+}
+
+// planZoneFollowAlt 同 planZoneFollow,alt > 0 时改取本区**第 alt 个更紧凑的备选
+// 形态**(除首选外的候选按框面积从小到大排)。选形是逐区做的,看的是空页;几个区
+// 的首选形态合在一起排不下时(ceshi P1:主控区的卫星排成一排 1100 宽,单独看
+// 装得进上通道,和电源区放一起就没有位置),phase B 拿它逐个换形重试。
+// 第二返回值 false = 没有第 alt 个备选。
+func planZoneFollowAlt(zone string, groups []zfGroup, opts partitionOpts, dom zfDomain, alt int) (zfZonePlan, bool, error) {
 	gs := append([]zfGroup(nil), groups...)
 	sort.SliceStable(gs, func(i, j int) bool { return tidyDesignatorLess(gs[i].Designator, gs[j].Designator) })
 
@@ -1123,7 +1164,7 @@ func planZoneFollow(zone string, groups []zfGroup, opts partitionOpts, dom zfDom
 	for _, g := range gs {
 		pg, err := zfGenGroup(g)
 		if err != nil {
-			return zfZonePlan{}, err
+			return zfZonePlan{}, false, err
 		}
 		gen = append(gen, zfGenned{pg, zfGroupBBox(pg), g.MultiPin})
 	}
@@ -1135,6 +1176,22 @@ func planZoneFollow(zone string, groups []zfGroup, opts partitionOpts, dom zfDom
 		}
 	}
 	pick, why := zfPickShape(cands, dom)
+	if alt > 0 {
+		var rest []int
+		for i := range cands {
+			if i != pick {
+				rest = append(rest, i)
+			}
+		}
+		sort.SliceStable(rest, func(a, b int) bool {
+			return cands[rest[a]].w*cands[rest[a]].h < cands[rest[b]].w*cands[rest[b]].h
+		})
+		if alt > len(rest) {
+			return zfZonePlan{}, false, nil
+		}
+		pick = rest[alt-1]
+		why = fmt.Sprintf(" · 整页适配:首选形态与其他区合在一起排不下,改用更紧凑的备选(%d 候选中面积第 %d 小)", len(cands), alt)
+	}
 	c := cands[pick]
 
 	plan := zfZonePlan{Zone: zone, Mode: c.mode, Groups: c.groups, Content: c.content}
@@ -1143,7 +1200,7 @@ func planZoneFollow(zone string, groups []zfGroup, opts partitionOpts, dom zfDom
 	for i := 0; i < len(plan.Groups); i++ {
 		for j := i + 1; j < len(plan.Groups); j++ {
 			if boxesOverlap(zfGroupBBox(plan.Groups[i]), zfGroupBBox(plan.Groups[j])) {
-				return zfZonePlan{}, fmt.Errorf("%s: 组 %s 与 %s 布置后重叠 —— 规划器缺陷",
+				return zfZonePlan{}, false, fmt.Errorf("%s: 组 %s 与 %s 布置后重叠 —— 规划器缺陷",
 					zone, plan.Groups[i].Designator, plan.Groups[j].Designator)
 			}
 		}
@@ -1158,7 +1215,7 @@ func planZoneFollow(zone string, groups []zfGroup, opts partitionOpts, dom zfDom
 	// 就在账里,收紧完再画框 —— 而不是「按常量带收紧 → 画框 → 再放 note 装不下」。
 	// opts.NoteBand 由调用方按本区已登记说明的渲染高度预置(schZoneNoteBandHeight)。
 	plan.FrameW, plan.FrameH = c.w, c.h
-	return plan, nil
+	return plan, true, nil
 }
 
 // ── 「不得变差」门:收敛只有在确实变好时才采纳(2026-08-20 真机取证)──────────

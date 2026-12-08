@@ -16,8 +16,10 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 )
@@ -28,6 +30,7 @@ type ppNet struct {
 	Pads   [][2]float64 `json:"-"`
 	Vias   int          `json:"viasPlaced"`
 	Poured bool         `json:"poured"`
+	pourID string
 }
 
 // runPowerPlanes orchestrates the 4-layer power-plane build. gndLayer/powerLayer are
@@ -38,7 +41,7 @@ type ppNet struct {
 // allowStackupChange gates step 3: without it a board with fewer than 4 copper
 // layers is REFUSED rather than re-stacked (T-11). A board that already has 4+
 // copper layers never triggers the gate, since nothing needs changing.
-func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gndAsPlane, dryRun, allowStackupChange bool, stdout, stderr io.Writer) error {
+func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gndAsPlane, allowSignalFallback, dryRun, allowStackupChange bool, stdout, stderr io.Writer) error {
 	// ADR-0004 Decision 4: dry-run 必须纯计算 —— 机械保证,Mutates 派发直接被拒。
 	if dryRun {
 		defer setDispatchDryRun(true)()
@@ -136,7 +139,11 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	if dryRun {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(map[string]any{"dryRun": true, "plan": plan, "routeAsTracks": routeAsTracks, "warnings": warnings, "pourRect": rect, "gndAsPlane": gndAsPlane, "gndLayer": gndLayer, "stackup": stackupPlan})
+		gndPlanePlan := "signal-pour"
+		if gndAsPlane {
+			gndPlanePlan = "attempt-plane"
+		}
+		return enc.Encode(map[string]any{"dryRun": true, "plan": plan, "routeAsTracks": routeAsTracks, "warnings": warnings, "pourRect": rect, "gndAsPlane": gndAsPlane, "gndPlanePlan": gndPlanePlan, "signalFallbackAllowed": allowSignalFallback, "gndLayer": gndLayer, "stackup": stackupPlan})
 	}
 
 	// Only the explicit, preflighted upgrade may change the copper-layer count.
@@ -156,10 +163,14 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	if planes, perr := fetchPcbPlaneLayers(staleReadOptIn(cfg, "power-planes 写后回读:stackup.set 之后确认 GND 层当前类型"), window); perr == nil {
 		for _, pl := range planes {
 			if pl.Layer == gndLayer {
-				if _, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
+				res, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
 					"layers": []map[string]any{{"id": gndLayer, "type": "signal"}},
-				}); err != nil {
-					fmt.Fprintf(stderr, "power-planes: could not flip layer %d back to SIGNAL before pouring: %v\n", gndLayer, err)
+				})
+				if err != nil {
+					return fmt.Errorf("flip layer %d from PLANE back to SIGNAL before pouring: %w", gndLayer, err)
+				}
+				if !stackupLayerTypeVerified(res, gndLayer, "SIGNAL") {
+					return fmt.Errorf("layer %d is already PLANE and the host did not apply the SIGNAL flip before pouring; refusing the known netless-pour path (see easyeda-api-sdk#44)", gndLayer)
 				}
 				break
 			}
@@ -202,10 +213,9 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 			}
 			return fmt.Errorf("power-planes: stopped before further routing, layer conversion or rebuild: %w", perr)
 		}
-		if perr == nil && pres != nil {
-			if b, ok := mnav(pres.Result, "poured").(bool); ok {
-				p.Poured = b
-			}
+		if pres != nil {
+			p.Poured, _ = pres.Result["poured"].(bool)
+			p.pourID, _ = pres.Result["primitiveId"].(string)
 		}
 	}
 
@@ -273,25 +283,84 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 		routedTrackNets = map[string]any{"nets": routeAsTracks, "tracks": drawn, "vias": viasDrawn}
 	}
 
-	// 4b. Flip the GND inner layer to 内电层/PLANE. The verified recipe is pour-while-
+	// 4b. Flip the GND inner layer to 内电层/PLANE. The supported recipe is pour-while-
 	//     SIGNAL (done above) → flip type → rebuild; the net-bound fill survives and
 	//     DRC stays clean. The power layer stays SIGNAL so its net pour behaves as an
 	//     ordinary positive plane (matches the customer stackup: GND=内电层, VCC=信号层).
+	//
+	//     Do NOT treat the action envelope's ok:true as a successful flip: the host
+	//     can return ok:true with written:false / verified:false (EasyEDA 4.1.100,
+	//     easyeda-api-sdk#44). Verify the per-layer readback, otherwise the command
+	//     would claim a PLANE that does not exist.
 	planeFlipped := false
+	gndPlaneStatus := "signal-pour"
+	gndPlaneReason := ""
+	var gndPlaneResult map[string]any
 	if gndAsPlane {
-		if _, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
+		res, err := requestAction(cfg, "pcb.stackup.set", window, map[string]any{
 			"layers": []map[string]any{{"id": gndLayer, "type": "plane"}},
-		}); err != nil {
+		})
+		if res != nil {
+			gndPlaneResult = res.Result
+		}
+		if err != nil {
+			gndPlaneStatus = "unsupported"
+			gndPlaneReason = "HOST_MODIFY_LAYER_CALL_FAILED"
+			if res != nil && res.errorCode != "" {
+				gndPlaneReason = res.errorCode
+			}
 			fmt.Fprintf(stderr, "power-planes: could not set layer %d to 内电层/PLANE: %v\n", gndLayer, err)
-		} else {
+		} else if stackupLayerTypeVerified(res, gndLayer, "PLANE") {
 			planeFlipped = true
+			gndPlaneStatus = "plane"
+		} else {
+			gndPlaneStatus = "unsupported"
+			gndPlaneReason = stackupLayerFailureReason(res)
+			if gndPlaneReason == "" {
+				gndPlaneReason = "HOST_MODIFY_LAYER_REJECTED"
+			}
+			fmt.Fprintf(stderr, "power-planes: host did not apply layer %d PLANE (status=%s)\n", gndLayer, gndPlaneReason)
 		}
 	}
 
 	// 5. Rebuild all pours so they reflow around the vias/obstacles (and settle the
 	//    GND layer as a proper inner plane after the type flip).
-	if _, err := requestAction(cfg, "pcb.pour.rebuild", window, nil); err != nil {
-		fmt.Fprintf(stderr, "power-planes: pour rebuild failed: %v\n", err)
+	rebuildResult, rebuildErr := rebuildPowerPlanePours(cfg, window)
+
+	// 5a. Independent readback after the rebuild. The stackup.set envelope's
+	//     per-layer `actual` is the same call's own view; the verdict below rests
+	//     on a fresh pcb.layers.list (and, for the signal fallback, pcb.pour.list)
+	//     so neither PLANE success nor the degraded result is claimed blind.
+	var gndReadback *gndPlaneReadback
+	var planeErr error
+	degraded := false
+	hostVersion := stackupHostVersion(gndPlaneResult)
+	if gndAsPlane {
+		gndReadback = readGndPlaneEvidence(cfg, window, gndLayer, plan)
+		if planeFlipped && gndReadback.LayerType != "PLANE" {
+			planeFlipped = false
+			gndPlaneStatus = "unsupported"
+			gndPlaneReason = "PLANE_READBACK_MISMATCH"
+			if gndReadback.LayerType == "" {
+				gndPlaneReason = "PLANE_READBACK_UNAVAILABLE"
+			}
+			fmt.Fprintf(stderr, "power-planes: layer %d readback is %q after the PLANE flip (status=%s)\n", gndLayer, gndReadback.LayerType, gndPlaneReason)
+		}
+		if !planeFlipped {
+			message := fmt.Sprintf("requested GND 内电层/PLANE on layer %s but host %s did not apply it (%s)",
+				gndReadback.label(), hostVersion, gndPlaneReason)
+			switch {
+			case !allowSignalFallback:
+				planeErr = fmt.Errorf("power-planes: %s. Use --gnd-plane=false to choose a signal-layer pour up front or --allow-signal-fallback to accept it after verification", message)
+			case gndReadback.LayerType != "SIGNAL" || gndReadback.GndPours == 0 || gndReadback.GndPours != gndReadback.ExpectedGndPours:
+				planeErr = fmt.Errorf("power-planes: --allow-signal-fallback could not verify the degraded result on layer %s (host %s): readback type=%q, GND pours on layer=%d/%d",
+					gndReadback.label(), hostVersion, gndReadback.LayerType, gndReadback.GndPours, gndReadback.ExpectedGndPours)
+			case rebuildErr == nil:
+				degraded = true
+				message += ". Explicit fallback accepted after confirming the signal layer and its GND pours"
+			}
+			warnings = append(warnings, message)
+		}
 	}
 
 	// 6. Publish two verdicts to the project's workflow state so the
@@ -305,7 +374,7 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	//        reload (#110), so without this record power-not-poured re-flags the
 	//        net this very command just poured and the gate deadlocks (#117).
 	var planePoured []string
-	if planeFlipped {
+	if planeFlipped && rebuildErr == nil {
 		for _, p := range plan {
 			if p.Layer == gndLayer && p.Poured {
 				planePoured = append(planePoured, p.Net)
@@ -314,14 +383,115 @@ func runPowerPlanes(cfg *appConfig, window string, gndLayer, powerLayer int, gnd
 	}
 	recordPowerPlanesVerdicts(cfg, window, routeAsTracks, planePoured, stderr)
 
+	resultErr := errors.Join(planeErr, rebuildErr)
+	out := map[string]any{
+		"ok": resultErr == nil, "gndLayer": gndLayer, "powerLayer": powerLayer,
+		"gndAsPlane": gndAsPlane, "gndPlaneFlipped": planeFlipped,
+		"gndPlaneStatus": gndPlaneStatus,
+		"planes":         plan, "stitch": stitchStats, "routedAsTracks": routedTrackNets,
+		"warnings": warnings,
+	}
+	if rebuildResult != nil {
+		out["pourRebuild"] = rebuildResult
+	}
+	if rebuildErr != nil {
+		out["pourRebuildError"] = rebuildErr.Error()
+	}
+	if gndPlaneReason != "" {
+		out["gndPlaneReason"] = gndPlaneReason
+	}
+	if gndPlaneResult != nil {
+		out["gndPlaneResult"] = gndPlaneResult
+	}
+	if gndAsPlane {
+		out["gndPlaneHostVersion"] = hostVersion
+		out["gndReadback"] = gndReadback
+	}
+	if resultErr != nil || degraded {
+		out["partial"] = true
+	}
+	if degraded {
+		out["degraded"] = true
+	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(map[string]any{
-		"ok": true, "gndLayer": gndLayer, "powerLayer": powerLayer,
-		"gndAsPlane": gndAsPlane, "gndPlaneFlipped": planeFlipped,
-		"planes": plan, "stitch": stitchStats, "routedAsTracks": routedTrackNets,
-		"warnings": warnings,
-	})
+	return errors.Join(resultErr, enc.Encode(out))
+}
+
+func rebuildPowerPlanePours(cfg *appConfig, window string) (map[string]any, error) {
+	res, err := requestAction(cfg, "pcb.pour.rebuild", window, nil)
+	var result map[string]any
+	if res != nil {
+		result = res.Result
+	}
+	if err != nil {
+		return result, fmt.Errorf("power-planes: pour rebuild failed: %w", err)
+	}
+	pours, hasPours := asFloatOK(result["pours"])
+	rebuilt, hasRebuilt := asFloatOK(result["rebuilt"])
+	if !hasPours || !hasRebuilt || pours < 0 || rebuilt < 0 || rebuilt > pours ||
+		math.Trunc(pours) != pours || math.Trunc(rebuilt) != rebuilt {
+		return result, fmt.Errorf("power-planes: pour rebuild returned invalid counts (pours=%v, rebuilt=%v)", result["pours"], result["rebuilt"])
+	}
+	if pours == 0 || rebuilt < pours {
+		return result, fmt.Errorf("power-planes: pour rebuild did not complete (rebuilt %g of %g pours reported by the host)", rebuilt, pours)
+	}
+	return result, nil
+}
+
+// stackupLayerTypeVerified reads the per-layer result returned by
+// pcb.stackup.set. The action envelope's ok:true only means the handler ran;
+// the host may still have rejected the type change (written:false) or accepted
+// it without applying anything (true-noop). Both must fail verification.
+func stackupLayerTypeVerified(res *actionResult, layer int, wantType string) bool {
+	if res == nil || !res.OK {
+		return false
+	}
+	modified, ok := res.Result["modified"].([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range modified {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, ok := asFloatOK(item["layer"])
+		if !ok || int(id) != layer {
+			continue
+		}
+		verified, _ := item["verified"].(bool)
+		actual, _ := item["actual"].(map[string]any)
+		got, _ := actual["type"].(string)
+		return verified && strings.EqualFold(got, wantType)
+	}
+	return false
+}
+
+func stackupLayerFailureReason(res *actionResult) string {
+	if res == nil || !res.OK {
+		return ""
+	}
+	modified, ok := res.Result["modified"].([]any)
+	if !ok {
+		return ""
+	}
+	for _, raw := range modified {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		if reason, ok := item["reason"].(string); ok && reason != "" {
+			return reason
+		}
+		if verified, ok := item["verified"].(bool); ok && verified {
+			continue
+		}
+		if written, ok := item["written"].(bool); ok && !written {
+			return "HOST_MODIFY_LAYER_REJECTED"
+		}
+	}
+	return ""
 }
 
 // recordPowerPlanesVerdicts persists power-planes' two per-run verdicts into the
@@ -407,4 +577,78 @@ func outlineRect(cfg *appConfig, window string, inset float64) ([4]float64, erro
 	maxX, _ := asFloatOK(bb["maxX"])
 	maxY, _ := asFloatOK(bb["maxY"])
 	return [4]float64{minX + inset, minY + inset, maxX - inset, maxY - inset}, nil
+}
+
+// gndPlaneReadback is the independent post-rebuild evidence for the GND layer.
+type gndPlaneReadback struct {
+	Layer            int    `json:"layer"`
+	Name             string `json:"name,omitempty"`
+	LayerType        string `json:"type,omitempty"`
+	LayerErr         string `json:"layerError,omitempty"`
+	GndPours         int    `json:"gndPours"`
+	ExpectedGndPours int    `json:"expectedGndPours"`
+	PourErr          string `json:"pourError,omitempty"`
+}
+
+func (r *gndPlaneReadback) label() string {
+	if r.Name != "" {
+		return fmt.Sprintf("%d (%s)", r.Layer, r.Name)
+	}
+	return fmt.Sprintf("%d", r.Layer)
+}
+
+// readGndPlaneEvidence re-reads the stackup and the pours after the rebuild.
+// GndPours counts this run's GND primitives still on the requested net and layer.
+// A PLANE-layer pour may be invisible to pour.list (#110); callers only rely on
+// GndPours for the SIGNAL fallback.
+func readGndPlaneEvidence(cfg *appConfig, window string, gndLayer int, plan []ppNet) *gndPlaneReadback {
+	rb := &gndPlaneReadback{Layer: gndLayer}
+	if res, err := requestReadAfterWrite(cfg, "pcb.layers.list", window, nil,
+		"power-planes 写后回读:GND 层类型"); err != nil {
+		rb.LayerErr = err.Error()
+	} else {
+		for _, raw := range mnavSlice(res.Result, "layers") {
+			lm, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if id, ok := asFloatOK(lm["id"]); ok && int(id) == gndLayer {
+				rb.Name, _ = lm["name"].(string)
+				typ, _ := lm["type"].(string)
+				rb.LayerType = strings.ToUpper(typ)
+				break
+			}
+		}
+	}
+	groundPours := map[string]string{}
+	for _, p := range plan {
+		if p.Layer == gndLayer && isGndNetName(p.Net) {
+			rb.ExpectedGndPours++
+			if p.pourID != "" {
+				groundPours[p.pourID] = p.Net
+			}
+		}
+	}
+	if pours, err := fetchPcbPours(cfg, window); err != nil {
+		rb.PourErr = err.Error()
+	} else {
+		for _, p := range pours {
+			if net, expected := groundPours[p.ID]; expected && p.Layer == gndLayer && p.Net == net {
+				rb.GndPours++
+				delete(groundPours, p.ID)
+			}
+		}
+	}
+	return rb
+}
+
+// stackupHostVersion pulls the host version out of a pcb.stackup.set result.
+func stackupHostVersion(result map[string]any) string {
+	if v, ok := result["hostVersion"].(string); ok && v != "" {
+		return v
+	}
+	if v, ok := mnav(result, "layerTypeChangeSupport", "hostVersion").(string); ok && v != "" {
+		return v
+	}
+	return "unknown"
 }

@@ -18,6 +18,7 @@
 | 网表同步 | `pcb import-changes` | 原理图 → PCB 增量同步(平台对 API 新增器件是 no-op,首次同步前放完整电路) |
 | 单件补挂 | `pcb add-component` | 往已有 PCB 加单个器件并连接焊盘网络(绕过失效的增量同步) |
 | 文档/视图 | `doc reload` / `pcb snapshot` / `pcb view-mode` 相关 | 写后读取会标注 stale 风险；权威批次以 save → reload → readback 收尾 |
+| 只读快照 | `pcb dump` | 器件、焊盘、板框、丝印、规则一次落盘；`--include-copper` 再加走线、过孔、铺铜、区域，并从官方封装源读取封装内画成 Multi/Hole 层圆形填充的 NPTH 孔（`footprintHoles`）：只有封装源焊盘经实例位姿换算后与回读焊盘逐个吻合，才给出板上坐标，否则为 unknown；其他封装内图元仍不可见(`unsupported.footprintNonPadPrimitives`)；封装源先按 `elibz2` 请求，系统库只给 V2 或读取失败时回退当前工程的同名原生 FOOTPRINT 文档，V2/空源/相关行损坏分别给出原因码，无关记录不再中断解析（#448） |
 
 ### 2. 布局
 
@@ -29,6 +30,7 @@
 | 分档记录 | `pcb stage confirm-tier 1-4` / `set-assembly` | 兼容保留孔→边缘件→主芯片+RF→卫星的历史记录；不决定后续动作能否执行 |
 | 布局检查 | `pcb layout-lint` | 报告重叠/紧间距/可布性(飞线 MST+交叉)/手焊可达性(no-access)的具体事实 |
 | 二层协同求解 | `pcb layout solve/check/render` | 纯离线：从完整 board dump 与参数请求生成/独立复验/渲染布局+共同路由候选；solve 输出基线、失败尝试、候选的整板与自动聚焦局部 SVG；固定装配面，支持 TOP/BOTTOM 与最多两个过孔；可用 `--apply-project/--apply-doc` 输出绑定目标工程/文档的 layout-only playbook，执行前仍须 fresh dump 核对候选来源哈希；本命令本身不写 EDA |
+| 求解案例统一评价(A1) | `pcb layout eval --cases <案例目录> --out <报告.json> [--case <名称>]` | 纯离线逐例比较：读取 `board.json`/`request.json`/`expect.json` 与可选 `witness.json`，报告 solve 状态、候选指标、生产独立 `Check` 结论和独立 witness 判定；witness 校验不调用 `Solve`/`Check`/`CheckJoint`， multilayer/过孔等未覆盖规则明确标 `unsupported`；`make pcb-solver-eval` 跑仓库案例。通过不表示全局最优或现场验收 |
 | 摆放模拟(离线) | `pcb layout simulate --board dump.json [--poses poses.json] [--owners owners.json] [--keep-unmoved] [--anchor U5] [--exclude-main U1] --out sim.json` | 手动摆好主芯片/连接器/天线(poses)后,按 `pcb auto-place` 同一规划器(v2 + RF 链)重排卫星,输出每个件的最终位姿、ratsnest、交叉数、拥挤峰值与问题清单;纯本地,不连接 EasyEDA;见下节 |
 | 布局质量分 | `pcb layout-score` | 九维 0-100+逐器件归因(partition/flow-order/edge-io/protection/tidy/compact/rf/routable/clearance),blocking 一票否决;`--part` 器件聚焦视角;金标准五真板校准(`make layout-calibrate`) |
 | 打分驱动精修 | `pcb refine` | 读归因对最弱维做确定性变换,每步复核可回滚;锁定件不动，历史签字档仅作提示 |
@@ -56,13 +58,21 @@
 | 能力 | 命令 | 说明 |
 |---|---|---|
 | 短线启发式 | `pcb route-short` | 每网 MST、规则感知线宽(按网络角色给宽)、障碍感知 L 朝向、默认跳电源/地(该铺铜) |
-| 离线局部寻路 | `pcb route solve/check --board board.json --from request.json --out report.json` | 公共 Go 包 `pkg/pcbrouting`；TOP/BOTTOM 单层零过孔、直线/45°有界寻路。默认同时输出同名 SVG，显示整板障碍、搜索范围、路径线宽/净距和失败原因；`check` 另传 `--plan plan.json`，按独立需求重验；不连接编辑器、不是整板自动布线 |
+| 离线局部寻路 | `pcb route solve/check --board board.json --from request.json --out report.json` | 公共 Go 包 `pkg/pcbrouting`；TOP/BOTTOM 单层零过孔、直线/45°有界寻路。默认同时输出同名 SVG，显示整板障碍、搜索范围、路径线宽/净距和失败原因；`check` 另传 `--plan plan.json`，按独立需求重验；只读取求解层上的铺铜，异网未填充铺铜（如热焊盘辐条）按带线宽的直线段避让，求解层上的曲线辐条报 `incomplete`；不连接编辑器、不是整板自动布线 |
 | 布局/多网反馈闭环 | `pcb layout solve --board board.json --from request.json --out report.json` | `pkg/pcbsolve` 在每个完整布局投影上共同求解所有需求；先有界回溯路径/排网次序，实际阻挡再驱动完整组平移/声明旋转，总预算耗尽为 incomplete。`check` 从 move 重建候选；`render --from request.json` 核对板/请求来源并显示相同机械禁放区，无 `--from` 的旧调用仍兼容 |
 | 关键网先行 | `pcb route-critical` | P7.0 一条命令:电源按层数走 planes/pour → 差分对双源识别成对布线+skew 实测 → 自动 `track-lock` |
 | 逐焊盘铜路径核查 | `pcb net-path --from REF.PAD [--through REF.PAD] --to REF.PAD [--layer 1]` | 只读按支持的原始 pad shape + track/arc/via 构图；`--layer` 在受限图求路并排除物理过孔，回报 requestedLayer/连续路径/层/线宽/过孔数；未知焊盘几何、缺失 arc 回读或 ordered proof 的重叠铜返回 unknown/error，同网名不等于连通，铺铜/PLANE 明确排除 |
 | 外部自动布线 | `pcb export-dsn` / `import-autoroute` / `pcb autoroute` | Specctra DSN 往返(带禁布区注入),Freerouting 兜底;稠密板默认交编辑器原生自动布线 |
 | 拆线 | `pcb rip-up` | 按网/按范围拆 |
-| 锁定 | `pcb track-lock` | 手布关键线锁死,防被自动布线/pour-rebuild 冲掉 |
+| 锁定 | `pcb track-lock` | 手布关键线锁死,防被自动布线/pour-rebuild 冲掉；只改锁定位，不改尺寸 |
+
+`pcb track-lock` 先用 `toAsync()` + `reset()` 取精确几何，再把精确字段与 `primitiveLock` 一起传给
+官方 `pcb_Primitive*.modify`；只传锁位会被宿主按 0.1 mil 写回，无精确预读时拒绝写锁。写后新鲜回读
+锁状态，并对比 `holeDiameter`/`diameter`、线宽与端点；`geometryChanged` 或 `failures` 非空时退出非零，
+`unverified` 表示宿主无法提供精确回读。`pcb via-list` 默认逐孔精确回读（`--fast` 才接受 SDK 的
+0.1 mil 显示取整），`pcb dump --include-copper` 也请求精确回读；无法精确时 dump 的 `notes` 会明确标注。
+已被旧锁定写坏的孔用 `pcb via-modify --id <pid> --hole <精确值> --diameter <精确值>` 修复。
+不要把 24/12 当作 24.0199/12.01 的真实落盘尺寸。
 
 二层请求可在 `layout.groups[]` 中添加 `translationSearch: {"step":10,"maxDistance":80}`（mil）；
 这会按实际冲突动态搜索让位位置，旧 `offsets` 继续兼容。自动移动组的全部外部网络必须由

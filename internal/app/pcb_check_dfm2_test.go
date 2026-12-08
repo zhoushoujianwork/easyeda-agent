@@ -1,6 +1,9 @@
 package app
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // ── silk-over-pad (§11.2) ────────────────────────────────────────────────────
 
@@ -62,13 +65,26 @@ func TestFindDecapTooFar(t *testing.T) {
 		// C4: signal-signal cap (AC coupling) — not a decap, skipped.
 		{Designator: "C4", Number: "1", Net: "SIG_A", Layer: 1, X: 900, Y: 900},
 		{Designator: "C4", Number: "2", Net: "SIG_B", Layer: 1, X: 940, Y: 900},
+		// #405: buck output stage on the same 3V3 rail, far from U1. L1 is the
+		// inductor; C5 (22µF storage) hugs its output pad — exempt.
+		{Designator: "L1", Number: "1", Net: "SW", Layer: 1, X: 2000, Y: 0},
+		{Designator: "L1", Number: "2", Net: "3V3", Layer: 1, X: 2100, Y: 0},
+		{Designator: "C5", Number: "1", Net: "3V3", Layer: 1, X: 2160, Y: 0},
+		{Designator: "C5", Number: "2", Net: "GND", Layer: 1, X: 2220, Y: 0},
+		// C6: same rail, beyond the inductor budget — still an MCU decap that is
+		// too far from U1, so it stays flagged.
+		{Designator: "C6", Number: "1", Net: "3V3", Layer: 1, X: 2100, Y: 300},
+		{Designator: "C6", Number: "2", Net: "GND", Layer: 1, X: 2160, Y: 300},
 	}
 	out := findDecapTooFar(pads)
-	if len(out) != 1 {
-		t.Fatalf("decap-too-far = %d, want 1 (%+v)", len(out), out)
+	if len(out) != 2 {
+		t.Fatalf("decap-too-far = %d, want 2 (%+v)", len(out), out)
 	}
-	if out[0].Designator != "C2" || out[0].Net != "3V3" {
-		t.Errorf("wrong offender: %+v", out[0])
+	if out[0].Designator != "C2" || out[0].Net != "3V3" || out[1].Designator != "C6" {
+		t.Errorf("wrong offenders: %+v", out)
+	}
+	if !strings.Contains(out[0].Message, "U1.1") {
+		t.Errorf("message must name the nearest IC pin: %q", out[0].Message)
 	}
 }
 

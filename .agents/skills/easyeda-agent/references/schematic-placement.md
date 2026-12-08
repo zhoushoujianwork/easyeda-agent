@@ -132,7 +132,7 @@ easyeda sch power-layout --from geometry.json --doc <page-uuid> \
 |---|---|
 | 整簇刚移 | `sch group-move --group <id> --dx … --dy …`；多个相关子组用 `--groups` 一次移动，携带局部线和标记 |
 | 组/区/页整理 | `sch group tidy`、`sch zone tidy/relayout/move`、`sch sheet tidy`；tidy/relayout 默认规划，`--apply` 执行 |
-| 已有功能区重新排布 | `sch zone-arrange --json`，A4 范围；`--apply` 会清扫并重建连接，须审阅计划 |
+| 已有功能区重新排布 | `sch zone-arrange --json`，A4 范围；`--pins` 固定指定区的位置；`--apply` 会清扫并重建连接，须审阅计划；`--apply --plan <json>` 只落地审阅过的那一份（页面版本或重算结果不一致即拒绝） |
 | 按旧 spec 摆放未连线器件 | `sch autolayout --spec layout.json --dry-run`；只移动已存在器件，不创建设计缺件 |
 | 未连线散件填空 | `sch autoplace-free --dry-run`；`--designators` 限定器件，`--all` 重排整页，仅移动器件 |
 | 局部对齐 | `sch align/distribute` 只动器件；部分覆盖虚拟组会拒绝，不能借此拆散已接线 Lib |

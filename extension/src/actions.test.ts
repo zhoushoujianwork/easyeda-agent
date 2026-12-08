@@ -5628,6 +5628,190 @@ test('pcb.route.delete on only locked ids says how to unlock instead of asking f
 	finally { delete (globalThis as any).eda; }
 });
 
+type FakeViaState = { id: string; net: string; x: number; y: number; hole: number; dia: number; locked: boolean };
+
+function fakeViaPrimitive(state: FakeViaState, calls: Array<string>): any {
+	const precise = (): any => ({
+		getState_PrimitiveId: () => state.id,
+		getState_Net: () => state.net,
+		getState_X: () => state.x,
+		getState_Y: () => state.y,
+		getState_HoleDiameter: () => state.hole,
+		getState_Diameter: () => state.dia,
+		getState_PrimitiveLock: () => state.locked,
+		toAsync() { return this; },
+		async reset() { return this; },
+		setState_PrimitiveLock(v: boolean) { calls.push('setState'); state.locked = v; return this; },
+		async done() { calls.push('done'); state.hole = Math.round(state.hole); state.dia = Math.round(state.dia); return this; },
+	});
+	const displayed = precise();
+	// The SDK's bulk read rounds via drill/outer diameters to 0.1 mil (#403).
+	displayed.getState_HoleDiameter = () => Math.round(state.hole);
+	displayed.getState_Diameter = () => Math.round(state.dia);
+	displayed.reset = async () => precise();
+	return displayed;
+}
+
+function fakeViaEda(state: FakeViaState, calls: Array<string>, opts: { roundOnModify?: boolean; dropLock?: boolean } = {}, patches?: Array<Record<string, unknown>>): any {
+	return {
+		pcb_PrimitiveLine: { getAll: async () => [] },
+		pcb_PrimitiveArc: { getAll: async () => [] },
+		pcb_PrimitiveFill: { getAll: async () => [] },
+		pcb_PrimitiveVia: {
+			getAll: async () => [fakeViaPrimitive(state, calls)],
+			get: async () => fakeViaPrimitive(state, calls),
+			modify: async (_id: string, patch: Record<string, unknown>) => {
+				calls.push('modify');
+				patches?.push(patch);
+				if (!opts.dropLock) state.locked = patch.primitiveLock === true;
+				if (typeof patch.net === 'string') state.net = patch.net;
+				if (typeof patch.x === 'number') state.x = patch.x;
+				if (typeof patch.y === 'number') state.y = patch.y;
+				if (typeof patch.holeDiameter === 'number') state.hole = patch.holeDiameter;
+				if (typeof patch.diameter === 'number') state.dia = patch.diameter;
+				// The live host rounds any via field the patch leaves unspecified (#403).
+				if (opts.roundOnModify || patch.holeDiameter === undefined || patch.diameter === undefined) {
+					state.hole = Math.round(state.hole);
+					state.dia = Math.round(state.dia);
+				}
+				return fakeViaPrimitive(state, calls);
+			},
+		},
+	};
+}
+
+test('pcb.track.lock sends exact geometry with the lock and never flushes rounded via sizes (#403)', async () => {
+	const calls: Array<string> = [];
+	const patches: Array<Record<string, unknown>> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls, {}, patches);
+	try {
+		const res: any = await runAction('pcb.track.lock', { primitiveIds: ['v403'], locked: true });
+		assert.deepEqual(calls, ['modify'], 'a lock must be a modify, never setState+done');
+		assert.equal(patches.length, 1);
+		assert.equal(patches[0].primitiveLock, true);
+		assert.equal(patches[0].holeDiameter, 12.01, 'the exact drill must be sent explicitly');
+		assert.equal(patches[0].diameter, 24.02, 'the exact outer diameter must be sent explicitly');
+		assert.equal(patches[0].x, 100);
+		assert.equal(patches[0].y, 200);
+		assert.deepEqual(res.result.counts, { lines: 0, arcs: 0, vias: 1, fills: 0 });
+		assert.equal(res.result.verified, true);
+		assert.equal(res.result.geometryVerified, true);
+		assert.deepEqual(res.result.failures, []);
+		assert.deepEqual(res.result.geometryChanged, []);
+		assert.equal(state.locked, true);
+		assert.equal(state.hole, 12.01, 'the persisted drill must stay 12.01');
+		assert.equal(state.dia, 24.02, 'the persisted outer diameter must stay 24.02');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.modify restores exact via sizes and verifies them with a precise readback (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12, dia: 24, locked: true }; // already rounded by the old bug
+	(globalThis as any).eda = fakeViaEda(state, calls);
+	try {
+		const res: any = await runAction('pcb.via.modify', { primitiveId: 'v403', holeDiameter: 12.01, diameter: 24.02 });
+		assert.equal(res.result.verified, true);
+		assert.equal(res.result.precision, 'exact');
+		assert.deepEqual(res.result.notApplied, []);
+		assert.equal(res.result.via.holeDiameter, 12.01);
+		assert.equal(res.result.via.diameter, 24.02);
+		assert.equal(state.hole, 12.01);
+		assert.equal(state.dia, 24.02);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.modify carries exact geometry on a lock-only request (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls);
+	try {
+		const res: any = await runAction('pcb.via.modify', { primitiveId: 'v403', primitiveLock: true });
+		assert.equal(res.result.verified, true);
+		assert.equal(state.locked, true);
+		assert.equal(state.hole, 12.01);
+		assert.equal(state.dia, 24.02);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.modify reports a partial write instead of claiming the rounded size (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12, dia: 24, locked: true };
+	(globalThis as any).eda = fakeViaEda(state, calls, { roundOnModify: true });
+	try {
+		const res: any = await runAction('pcb.via.modify', { primitiveId: 'v403', holeDiameter: 12.01, diameter: 24.02 });
+		assert.equal(res.result.verified, false);
+		assert.equal(res.result.notApplied.length, 2);
+		assert.match(String(res.result.notApplied[0].field), /holeDiameter|diameter/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.track.lock reports a host that changes via geometry while applying the lock (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls, { roundOnModify: true });
+	try {
+		const res: any = await runAction('pcb.track.lock', { primitiveIds: ['v403'], locked: true });
+		assert.deepEqual(calls, ['modify']);
+		assert.equal(res.result.verified, false);
+		assert.equal(res.result.geometryChanged.length, 1);
+		assert.match(res.result.geometryChanged[0], /holeDiameter 12\.01 → 12/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.track.lock reports a dropped lock write without falling back to a full flush (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls, { dropLock: true });
+	try {
+		const res: any = await runAction('pcb.track.lock', { primitiveIds: ['v403'], locked: true });
+		assert.deepEqual(calls, ['modify']);
+		assert.equal(res.result.counts.vias, 0);
+		assert.equal(res.result.verified, false);
+		assert.equal(res.result.failures.length, 1);
+		assert.match(res.result.failures[0], /host did not apply the lock write/);
+		assert.equal(state.hole, 12.01);
+		assert.equal(state.dia, 24.02);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.list precise readback restores 24.02/12.01 and marks display fallback (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	const eda = fakeViaEda(state, calls);
+	(globalThis as any).eda = eda;
+	try {
+		const exact: any = await runAction('pcb.via.list', { precise: true });
+		assert.equal(exact.result.vias[0].holeDiameter, 12.01);
+		assert.equal(exact.result.vias[0].diameter, 24.02);
+		assert.equal(exact.result.precision, 'exact');
+		assert.equal(exact.result.precise, true);
+
+		const display: any = await runAction('pcb.via.list', {});
+		assert.equal(display.result.vias[0].holeDiameter, 12);
+		assert.equal(display.result.vias[0].diameter, 24);
+		assert.equal(display.result.precision, 'display');
+		assert.equal(display.result.precise, false);
+
+		const plain = fakeViaPrimitive(state, calls);
+		plain.toAsync = undefined;
+		delete plain.reset;
+		eda.pcb_PrimitiveVia.getAll = async () => [plain];
+		const mixed: any = await runAction('pcb.via.list', { precise: true });
+		assert.equal(mixed.result.precision, 'mixed');
+		assert.equal(mixed.result.precise, false);
+		assert.deepEqual(mixed.result.preciseFallbacks, ['v403']);
+		assert.equal(mixed.result.vias[0].holeDiameter, 12);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 test('pcb.report keeps unrecognised diff pairs, rounds skew and explains a missing length (#310)', async () => {
 	const lengths: Record<string, number | undefined> = { DP: 247.4, DN: 347.4, CP: 10 };
 	(globalThis as any).eda = {
@@ -5941,4 +6125,199 @@ test('a board drawn as an outer ring of separate lines plus a separately drawn c
 	const sel = selectBoardOutlineSources([...hole, ...outer]);
 	assert.equal(sel.format, 'polyline;chained-from:8;outer-of:2');
 	assert.deepEqual(ringBounds(sel.points!), { minX: 0, maxX: 100, minY: 0, maxY: 50 });
+});
+
+test('schematic.wire.list returns every identified wire with raw line and net, skipping unreadable ones', async () => {
+	const wire = (id: string, line: unknown, net = '') => ({ getState_PrimitiveId: () => id, getState_Line: () => line, getState_Net: () => net });
+	(globalThis as any).eda = { sch_PrimitiveWire: { getAll: async () => [
+		wire('w1', [0, 0, 40, 0], 'VBUS'),
+		wire('w2', [0, 0, 0, 20, 0, 20, 30, 20]),
+		wire('', [0, 0, 1, 1]),
+		wire('w3', [0, 0]),
+		{ getState_PrimitiveId: () => 'w4', getState_Line: () => { throw new Error('gone'); } },
+	] } };
+	try {
+		const res: any = await runAction('schematic.wire.list', {});
+		assert.equal(res.result.count, 2);
+		assert.equal(res.result.scope, 'activePage');
+		assert.deepEqual(res.result.wires, [
+			{ primitiveId: 'w1', line: [0, 0, 40, 0], net: 'VBUS' },
+			{ primitiveId: 'w2', line: [0, 0, 0, 20, 0, 20, 30, 20], net: '' },
+		]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+// #423: a host that stores a placed part's rotation mirrored (90 → 270) must be
+// read back and corrected; an uncorrectable one is reported, not thrown (#151).
+function rotationHost(opts: { createNegates: boolean; modifyNegates: boolean; modifyIgnored?: boolean }) {
+	const neg = (r: number) => ((360 - r) % 360 + 360) % 360;
+	let stored = 0;
+	const writes: number[] = [];
+	const part = () => mockComponent({ PrimitiveId: 'p1', Rotation: stored, OtherProperty: {} });
+	(globalThis as any).eda = {
+		lib_Device: { get: async () => ({ uuid: 'DEV-A', property: {} }) },
+		sch_PrimitiveComponent: {
+			create: async (_ref: unknown, _x: number, _y: number, _sub: unknown, rotation: number) => {
+				stored = opts.createNegates ? neg(rotation) : rotation;
+				// the immediate return echoes the request (the netflag trap)
+				return mockComponent({ PrimitiveId: 'p1', Rotation: rotation, OtherProperty: {} });
+			},
+			getAll: async () => [part()],
+			modify: async (_id: string, patch: { rotation?: number }) => {
+				if (patch.rotation !== undefined) {
+					writes.push(patch.rotation);
+					if (!opts.modifyIgnored) stored = opts.modifyNegates ? neg(patch.rotation) : patch.rotation;
+				}
+				return part();
+			},
+		},
+	};
+	return { writes };
+}
+
+test('place corrects a rotation the host stored mirrored (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: true, modifyNegates: false });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 195, y: 515, rotation: 90 });
+		assert.equal(res.result.component.rotation, 90);
+		assert.deepEqual(res.result.rotationCorrected, { requested: 90, createdAs: 270, writtenAs: 90 });
+		assert.equal(res.result.notApplied, undefined);
+		assert.deepEqual(writes, [90]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place falls back to the negated write when modify also mirrors (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: true, modifyNegates: true });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.equal(res.result.component.rotation, 90);
+		assert.deepEqual(res.result.rotationCorrected, { requested: 90, createdAs: 270, writtenAs: 270 });
+		assert.deepEqual(writes, [90, 270]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place reports an uncorrectable rotation as notApplied instead of throwing (#423, #151)', async () => {
+	rotationHost({ createNegates: true, modifyNegates: false, modifyIgnored: true });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.deepEqual(res.result.notApplied, [{ field: 'rotation', requested: 90, readBack: 270 }]);
+		assert.match(res.warnings.join('\n'), /stored as 270/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place leaves a correctly stored rotation alone (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: false, modifyNegates: false });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.equal(res.result.rotationCorrected, undefined);
+		assert.deepEqual(writes, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+// #421: the host opens a new page in the foreground; save it there and put the
+// original page back so the mutation context stays certified.
+function pageCreateHost(opts: { original?: string; save?: boolean | 'throw'; createSwitches?: boolean } = {}) {
+	let active = opts.original;
+	const savedWhileActive: Array<string | undefined> = [];
+	const opened: string[] = [];
+	(globalThis as any).eda = {
+		dmt_Project: { getCurrentProjectInfo: async () => ({ uuid: 'proj', name: 'ceshi' }) },
+		dmt_SelectControl: { getCurrentDocumentInfo: async () => { if (!active) throw new Error('No active document.'); return { uuid: active, tabId: `${active}@proj`, documentType: 1 }; } },
+		dmt_Schematic: { createSchematicPage: async () => { if (opts.createSwitches !== false) active = 'new'; return 'new'; } },
+		sch_Document: { save: async () => { savedWhileActive.push(active); if (opts.save === 'throw') throw new Error('save failed'); return opts.save ?? true; } },
+		dmt_EditorControl: { openDocument: async (uuid: string) => { opened.push(uuid); active = uuid; return true; } },
+	};
+	return { savedWhileActive, opened, active: () => active };
+}
+
+test('page-new saves the new page and restores the original foreground (#421)', async () => {
+	const host = pageCreateHost({ original: 'p1' });
+	const globals = globalThis as any, previousTypes = globals.EDMT_EditorDocumentType;
+	globals.EDMT_EditorDocumentType = { HOME: -1, BLANK: 0, SCHEMATIC_PAGE: 1, PCB: 3 };
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(res.result, { pageUuid: 'new', saved: true, restoredForeground: 'p1' });
+		assert.deepEqual(host.savedWhileActive, ['new']);
+		assert.deepEqual(host.opened, ['p1']);
+		assert.equal(res.mutationContextAvailable, true, res.mutationContextError);
+	}
+	finally {
+		delete globals.eda;
+		if (previousTypes === undefined) delete globals.EDMT_EditorDocumentType;
+		else globals.EDMT_EditorDocumentType = previousTypes;
+	}
+});
+
+test('page-new reports a failed save in notApplied instead of throwing (#421, #151)', async () => {
+	const host = pageCreateHost({ original: 'p1', save: false });
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.equal(res.result.pageUuid, 'new'); assert.equal(res.result.saved, false);
+		assert.deepEqual(res.result.notApplied.map((n: any) => n.field), ['save']);
+		assert.equal(host.active(), 'p1');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('page-new never saves another document when the host did not switch to the new page', async () => {
+	const host = pageCreateHost({ original: 'p1', createSwitches: false });
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(host.savedWhileActive, []);
+		assert.deepEqual(res.result.notApplied.map((n: any) => n.field), ['save']);
+		assert.equal(res.result.restoredForeground, 'p1'); assert.deepEqual(host.opened, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('page-new in a window without an active document leaves the new page open', async () => {
+	const host = pageCreateHost();
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(res.result, { pageUuid: 'new', saved: true, restoredForeground: null });
+		assert.equal(host.active(), 'new');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.footprint.holes falls back to the project FOOTPRINT document when the library source is unusable (#448)', async () => {
+	const uuid = '73fd41b301874c8da0eb9ddda973ba19';
+	const library = '0819f05c4eef4c71ace90d822a990e87';
+	const project = [
+		`{"type":"DOCHEAD"}||{"docType":"FOOTPRINT","uuid":"${uuid}"}|`,
+		'{"type":"PAD","ticket":1,"id":"e2"}||{"num":"1","centerX":0,"centerY":0,"layerId":1}|',
+		'{"type":"ATTR","ticket":2,"id":"e0"}||not-json|',
+	].join('\n');
+	const zip = new JSZip();
+	zip.file('project.epru', project);
+	const file = new Blob([await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' })]);
+	let libraryReads = 0;
+	(globalThis as any).eda = {
+		pcb_PrimitiveComponent: {
+			getAll: async () => [{
+				getState_PrimitiveId: () => 'mark1',
+				getState_Designator: () => 'MARK1',
+				getState_Footprint: () => ({ uuid, libraryUuid: library, name: 'Mark-Point-1mm' }),
+			}],
+		},
+		sys_FileManager: {
+			getFootprintFileByFootprintUuid: async () => { libraryReads++; throw new Error('host returned a V2 elibz'); },
+			getProjectFile: async () => file,
+		},
+	};
+	try {
+		const res: any = await runAction('pcb.footprint.holes', {});
+		const entry = res.result.footprints[0];
+		assert.equal(entry.status, 'available');
+		assert.equal(entry.sourceKind, 'project-epro2');
+		assert.deepEqual(entry.pads, [{ number: '1', x: 0, y: 0, layer: 1 }]);
+		assert.deepEqual(entry.fills, []);
+		assert.equal(libraryReads, 1, 'elibz2 is requested before the project export');
+	}
+	finally { delete (globalThis as any).eda; }
 });

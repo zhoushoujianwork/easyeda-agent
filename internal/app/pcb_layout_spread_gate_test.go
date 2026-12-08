@@ -268,25 +268,57 @@ func TestLayoutSpread_RigidGroupTurnsTogether(t *testing.T) {
 	}
 }
 
-// A spread that lowers the score by less than spreadMinGain is no better: it
-// would move parts for noise. Repairing overlapping chips takes any gain.
+// A spread is worth moving parts for when it removes a crossing or a problem, or
+// lowers the score by at least spreadMinGain of it. A smaller gain with nothing
+// else better is no better (a sample board: 16 parts for 1.6% of airwire).
+// Repairing overlapping chips takes any gain.
 func TestLayoutSpread_MinimumGain(t *testing.T) {
 	const base = 906779.04 // RK3568-1 as drawn
+	was := spreadCounts{p2: 4, crossings: 11}
 	for _, c := range []struct {
+		name   string
 		repair bool
 		score  float64
+		got    spreadCounts
 		want   bool
 	}{
-		{false, 906770.97, false}, // 8 mil: RK3568-1 before this rule
-		{false, base * (1 - spreadMinGain/2), false},
-		{false, base * (1 - spreadMinGain), true},
-		{false, base * 0.97, true}, // RK3568-2: about 2.8%
-		{true, base - 1, true},
-		{true, base, false},
+		{"8 mil", false, 906770.97, was, false},
+		{"1.6% only", false, base * 0.984, was, false},
+		{"just under the minimum", false, base * (1 - spreadMinGain/2), was, false},
+		{"the minimum", false, base * (1 - spreadMinGain), was, true},
+		{"one crossing fewer of 11", false, base * 0.995, spreadCounts{p2: 4, crossings: 10}, true},
+		{"one P2 fewer of 4", false, base * 0.995, spreadCounts{p2: 3, crossings: 11}, true},
+		{"fewer crossings but no score gain", false, base, spreadCounts{p2: 4, crossings: 10}, false},
+		{"repair", true, base - 1, was, true},
+		{"repair without gain", true, base, was, false},
 	} {
-		s := &spreadSearch{repair: c.repair}
-		if got := s.gainEnough(base, c.score); got != c.want {
-			t.Errorf("repair=%v score=%v: gainEnough=%v, want %v", c.repair, c.score, got, c.want)
+		s := &spreadSearch{repair: c.repair, base: was}
+		if got := s.gainEnough(base, c.score, c.got); got != c.want {
+			t.Errorf("%s: gainEnough=%v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// On a dense board a few fewer crossings or one fewer P2 is noise: C3 moved 138
+// parts for 5 of 2024 crossings and 1 of 34 P2, RK3568-2 33 parts for 2 of 8266.
+func TestLayoutSpread_RelativeCountGain(t *testing.T) {
+	const base = 1000000.0
+	for _, c := range []struct {
+		name     string
+		was, got spreadCounts
+		want     bool
+	}{
+		{"C3", spreadCounts{p1: 2, p2: 34, crossings: 2024}, spreadCounts{p1: 2, p2: 33, crossings: 2019}, false},
+		{"RK3568-2", spreadCounts{p2: 118, crossings: 8266}, spreadCounts{p2: 118, crossings: 8264}, false},
+		{"S3R8N8", spreadCounts{p2: 9, crossings: 239}, spreadCounts{p2: 9, crossings: 232}, false},
+		{"5341704A", spreadCounts{p2: 14, crossings: 154}, spreadCounts{p2: 8, crossings: 150}, true},
+		{"MIPI", spreadCounts{p1: 3, p2: 6, crossings: 126}, spreadCounts{p1: 3, p2: 0, crossings: 89}, true},
+		{"an unplaced part placed", spreadCounts{unplaced: 1, crossings: 2024}, spreadCounts{crossings: 2024}, true},
+		{"a P1 gone", spreadCounts{p1: 1, crossings: 2024}, spreadCounts{crossings: 2024}, true},
+	} {
+		s := &spreadSearch{base: c.was}
+		if got := s.gainEnough(base, base*0.995, c.got); got != c.want {
+			t.Errorf("%s: gainEnough=%v, want %v", c.name, got, c.want)
 		}
 	}
 }

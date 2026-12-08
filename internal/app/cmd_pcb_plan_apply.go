@@ -160,14 +160,18 @@ func (b *planApplyLive) Lock(ids []string) (int, error) {
 		return 0, err
 	}
 	var res struct {
-		Total    int      `json:"total"`
-		Failures []string `json:"failures"`
+		Total           int      `json:"total"`
+		Failures        []string `json:"failures"`
+		GeometryChanged []string `json:"geometryChanged"`
 	}
 	if err := json.Unmarshal(env.Result, &res); err != nil {
 		return 0, fmt.Errorf("pcb.track.lock: decode result: %w", err)
 	}
 	if len(res.Failures) > 0 {
 		return res.Total, fmt.Errorf("pcb.track.lock: %d primitive(s) failed to lock, first: %s", len(res.Failures), res.Failures[0])
+	}
+	if len(res.GeometryChanged) > 0 {
+		return res.Total, fmt.Errorf("pcb.track.lock: %d primitive(s) changed geometry while locking, first: %s", len(res.GeometryChanged), res.GeometryChanged[0])
 	}
 	if res.Total != len(ids) {
 		return res.Total, fmt.Errorf("pcb.track.lock: locked %d of %d primitive(s)", res.Total, len(ids))

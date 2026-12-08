@@ -127,7 +127,10 @@ func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting
 	if len(issues) > 0 {
 		return r, nil, "incomplete", issues
 	}
-	g, status, err := preparePCBRouteGeometry(snap)
+	// Fill and poured copper come only from pcbBoardCopperExtras below, which
+	// keeps stroke widths and unfilled paths (thermal spokes); the polygon-only
+	// area parser would reject a 2-point spoke as an invalid polygon.
+	g, status, err := preparePCBRouteGeometryAreas(snap, false)
 	if err != nil {
 		return fail(status, err.Error())
 	}
@@ -158,7 +161,7 @@ func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting
 	// These stricter capability checks are local to the new command. Existing
 	// planners retain their own contracts. In particular, never turn arc chords,
 	// thermal-spoke strokes or missing cutout geometry into free space.
-	extras, err := pcbBoardCopperExtras(snap, pcbRouteExactContours, false)
+	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: pcbRouteExactContours, paths: pcbRouteExactPaths, layer: in.Layer})
 	if err != nil {
 		return fail("incomplete", err.Error())
 	}
@@ -250,11 +253,24 @@ func pcbSlotClearanceMil(r *boardRules) float64 {
 	return math.Max(8, math.Max(r.ClearanceMil, slot))
 }
 
+// pcbCopperExtrasParse says how pcbBoardCopperExtras reads geometry.
+type pcbCopperExtrasParse struct {
+	// contours parses filled areas and cutouts.
+	contours func(any) ([][][2]float64, error)
+	// paths parses unfilled stroked copper such as thermal spokes; nil means
+	// unfilled copper is unsupported and refused.
+	paths func(any) ([]pcbSourcePath, error)
+	// layer, when non-zero, skips single-layer copper on other layers: a
+	// single-layer consumer cannot collide with it, so its geometry need not be
+	// readable. MULTI-layer cutouts are always read.
+	layer int
+}
+
 // pcbBoardCopperExtras reads the slot cutouts and stroke widths that
 // parseCopperAreaObstacles drops. Unknown stroke width, fill semantics or
-// cutout geometry is an error (incomplete), never free space. allowUnfilled
-// admits poured outline strokes such as thermal spokes.
-func pcbBoardCopperExtras(snap *boardSnapshot, contours func(any) ([][][2]float64, error), allowUnfilled bool) (pcbBoardExtras, error) {
+// cutout geometry is an error (incomplete), never free space.
+func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbBoardExtras, error) {
+	contours := parse.contours
 	var out pcbBoardExtras
 	for i, raw := range snap.Copper.Fills {
 		m, ok := raw.(map[string]any)
@@ -266,7 +282,7 @@ func pcbBoardCopperExtras(snap *boardSnapshot, contours func(any) ([][][2]float6
 			return out, fmt.Errorf("static fill %d layer is unknown", i)
 		}
 		layer := int(layerN)
-		if !netPathCopperLayer(layer) && layer != pcbLayerMulti {
+		if !netPathCopperLayer(layer) && layer != pcbLayerMulti || parse.layer != 0 && layer != pcbLayerMulti && layer != parse.layer {
 			continue
 		}
 		if m["geometryAvailable"] != true {
@@ -303,6 +319,9 @@ func pcbBoardCopperExtras(snap *boardSnapshot, contours func(any) ([][][2]float6
 		if !ok || !allFinite(layerN) || layerN != math.Trunc(layerN) || !netPathCopperLayer(int(layerN)) {
 			return out, fmt.Errorf("materialized poured %s layer is unknown/unsupported", pouredID)
 		}
+		if parse.layer != 0 && int(layerN) != parse.layer {
+			continue
+		}
 		if strings.TrimSpace(asString(m["net"])) == "" {
 			return out, fmt.Errorf("materialized poured %s net is unknown", pouredID)
 		}
@@ -316,7 +335,7 @@ func pcbBoardCopperExtras(snap *boardSnapshot, contours func(any) ([][][2]float6
 				return out, fmt.Errorf("materialized poured fill[%d] is not an object", j)
 			}
 			filled, known := fill["fill"].(bool)
-			if !known || !filled && !allowUnfilled {
+			if !known || !filled && parse.paths == nil {
 				return out, fmt.Errorf("poured fill/stroke semantics unknown or unsupported")
 			}
 			width, ok := asFloatOK(fill["lineWidth"])
@@ -338,7 +357,7 @@ func pcbBoardCopperExtras(snap *boardSnapshot, contours func(any) ([][][2]float6
 				if width <= 0 {
 					return out, fmt.Errorf("unfilled poured path %s needs a positive stroke width", id)
 				}
-				if stroke.paths, err = polygonSourcePaths(fill["source"]); err != nil {
+				if stroke.paths, err = parse.paths(fill["source"]); err != nil {
 					return out, fmt.Errorf("unfilled poured path %s: %w", id, err)
 				}
 			}
@@ -351,23 +370,7 @@ func pcbBoardCopperExtras(snap *boardSnapshot, contours func(any) ([][][2]float6
 // No curved contours are approximated for this proof. The broader host parser
 // can flatten ARC for other consumers; here only exact polygonal edges qualify.
 func pcbRouteExactContours(raw any) ([][][2]float64, error) {
-	var checkTokens func(any) error
-	checkTokens = func(v any) error {
-		switch x := v.(type) {
-		case []any:
-			for _, child := range x {
-				if err := checkTokens(child); err != nil {
-					return err
-				}
-			}
-		case string:
-			if x != "L" {
-				return fmt.Errorf("route solver requires exact polygonal contours; %s is unsupported", x)
-			}
-		}
-		return nil
-	}
-	if err := checkTokens(raw); err != nil {
+	if err := pcbRouteRequireLineTokens(raw); err != nil {
 		return nil, err
 	}
 	contours, err := polygonSourceContours(raw)
@@ -380,6 +383,33 @@ func pcbRouteExactContours(raw any) ([][][2]float64, error) {
 		}
 	}
 	return contours, nil
+}
+
+// pcbRouteRequireLineTokens refuses any polygon command other than L.
+func pcbRouteRequireLineTokens(v any) error {
+	switch x := v.(type) {
+	case []any:
+		for _, child := range x {
+			if err := pcbRouteRequireLineTokens(child); err != nil {
+				return err
+			}
+		}
+	case string:
+		if x != "L" {
+			return fmt.Errorf("route solver requires exact polygonal geometry; %s is unsupported", x)
+		}
+	}
+	return nil
+}
+
+// pcbRouteExactPaths reads unfilled stroked copper (thermal spokes, hollow
+// outlines) for the route solver: straight segments only, since an ARC would
+// have to be approximated by chords that sit inside the real copper.
+func pcbRouteExactPaths(raw any) ([]pcbSourcePath, error) {
+	if err := pcbRouteRequireLineTokens(raw); err != nil {
+		return nil, err
+	}
+	return polygonSourcePaths(raw)
 }
 
 func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot, report *pcbRouteReport) error {

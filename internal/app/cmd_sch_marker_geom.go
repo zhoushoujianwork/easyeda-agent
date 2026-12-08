@@ -607,12 +607,12 @@ func redundantNetMarkerFindings(comps []layoutComp, wires []schGroupWire) []chec
 		for j := i + 1; j < len(wires); j++ {
 			touched := false
 			for k := 0; k+1 < len(wires[i].Points) && !touched; k += 2 {
-				if pointOnPolyline(wires[i].Points[k], wires[i].Points[k+1], wires[j].Points, eps) {
+				if wires[j].hasPoint(wires[i].Points[k], wires[i].Points[k+1], eps) {
 					touched = true
 				}
 			}
 			for k := 0; k+1 < len(wires[j].Points) && !touched; k += 2 {
-				if pointOnPolyline(wires[j].Points[k], wires[j].Points[k+1], wires[i].Points, eps) {
+				if wires[i].hasPoint(wires[j].Points[k], wires[j].Points[k+1], eps) {
 					touched = true
 				}
 			}
@@ -634,7 +634,7 @@ func redundantNetMarkerFindings(comps []layoutComp, wires []schGroupWire) []chec
 			continue
 		}
 		for wi, w := range wires {
-			if pointOnPolyline(c.X, c.Y, w.Points, eps) {
+			if w.hasPoint(c.X, c.Y, eps) {
 				k := key{find(wi), c.Net, c.ComponentType}
 				groups[k] = append(groups[k], c)
 				break
