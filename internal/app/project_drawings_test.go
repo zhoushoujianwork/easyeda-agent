@@ -123,7 +123,7 @@ func TestProjectDrawingsRejectsInvalidSourcesAndBindings(t *testing.T) {
 		change func(*testing.T, string, *projectDrawingsSpec)
 		want   string
 	}{
-		{"missing image", func(t *testing.T, dir string, s *projectDrawingsSpec) { s.Artifacts[1].Path = "missing.png" }, "no such file"},
+		{"missing image", func(t *testing.T, dir string, s *projectDrawingsSpec) { s.Artifacts[1].Path = "missing.png" }, "missing.png"},
 		{"hash mismatch", func(t *testing.T, dir string, s *projectDrawingsSpec) {
 			s.Artifacts[1].SHA256 = strings.Repeat("0", 64)
 		}, "SHA256 mismatch"},
