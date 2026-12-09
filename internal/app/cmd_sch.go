@@ -230,7 +230,8 @@ that field, for example {"Name":{"value":"Power","showTitle":false,"showValue":f
 Field attribute visibility is separate from the title block's overall --show/--hide.
 
 The title block CANNOT set paper size. EasyEDA Pro exposes no set-paper-size API,
-and Size / Width / Height / "Page Size" are not title-block items. Run
+and Size / Width / Height / "Page Size" are not title-block items; to make a
+sheet larger use ` + "`easyeda sch sheet resize`" + ` (a one-shot page source write). Run
 ` + "`easyeda sch titleblock-get`" + ` first to see the keys this page actually has.`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda sch titleblock --show
@@ -2213,6 +2214,7 @@ the selection). Without --ids it exports the whole active page.`,
 			Short: "Sheet 层操作(三层体系最外层)— tidy 全部功能区依据纸张排布",
 		}
 		sheet.AddCommand(newSchSheetTidyCommand(cfg, &window, stdout, stderr))
+		sheet.AddCommand(newSchSheetResizeCommand(cfg, &window, stdout))
 		sch.AddCommand(sheet)
 	}
 	// marker-overlap 的**修复**侧(#171):检测在 `sch check`(#148),这里负责安全
