@@ -297,7 +297,7 @@ func TestResolveDatasheetPartReadsLibraryRecord(t *testing.T) {
 
 const previewIframe = `<!DOCTYPE html><html><head><title>HUSB238</title></head><body>
 <a href="https://atta.szlcsc.com/upload/public/pdf/source/20230101/ROHS.pdf">RoHS</a>
-<iframe class="pdf" src="https://atta.szlcsc.com/upload/public/pdf/source/20230512/ABC123.pdf" id="myPdfIframe"></iframe>
+<iframe class="pdf" src="https://atta.szlcsc.com/upload/public/pdf/source/20230512/ABC123.pdf#page=1&amp;view=fitH" id="myPdfIframe"></iframe>
 </body></html>`
 
 const previewJSON = `<!doctype html><html><body><script>window.__DATA__={"files":[
@@ -376,5 +376,16 @@ func TestGrepDatasheetLongLinesAndSpacedText(t *testing.T) {
 	matches, _ = grepDatasheet(pages, regexp.MustCompile("(?i)VSET 引脚"), 0, 12000)
 	if len(matches) != 1 || matches[0].Page != 2 || matches[0].Line != 1 {
 		t.Fatalf("spaced CJK matches = %#v", matches)
+	}
+}
+
+func TestGrepDatasheetLongLineQuotesEveryHit(t *testing.T) {
+	line := "QSPI flash interface " + strings.Repeat("filler words here ", 60) + "XIN and XOUT: USB bootloader requires a 12 MHz crystal" + strings.Repeat(" tail", 100)
+	matches, _ := grepDatasheet([]datasheetPage{{Page: 13, Text: line}}, regexp.MustCompile("(?i)XIN|QSPI"), 1, 12000)
+	if len(matches) != 1 || !strings.Contains(matches[0].Text, "QSPI flash") || !strings.Contains(matches[0].Text, "12 MHz crystal") || strings.Count(matches[0].Text, "…") < 2 {
+		t.Fatalf("matches = %#v", matches)
+	}
+	if utf8.RuneCountInString(matches[0].Text) >= utf8.RuneCountInString(line) {
+		t.Fatal("long line was not shortened")
 	}
 }
