@@ -4,7 +4,7 @@ description: "通过本地 easyeda CLI、daemon 和连接器操作嘉立创EDA�
 license: MIT
 metadata:
   author: zhoushoujianwork
-  version: "1.25.1"
+  version: "1.25.2"
   homepage: "https://github.com/zhoushoujianwork/easyeda-agent"
 ---
 
@@ -62,6 +62,8 @@ metadata:
 
 应用集成可用 `easyeda skill read --stage requirements|schematic|pcb-init|pcb-layout|pcb-routing|check|enclosure|delivery`
 离线取得本入口与对应阶段章节的实际全文、版本和 SHA256。读取缺章即失败，不以摘要替代。
+长会话可加 `--index` 只取本入口全文和各章标题目录（序号、层级、字符数），再用
+`--section references/<章>.md#<序号>`（可重复；只写章路径即整章）读取本次工作需要的小节；没读到的规则不能当作已遵守。
 这只证明正文已提供，不能证明规则已执行；每阶段仍须按正文形成输入、约束、计划、执行、
 回读和验收证据，不能把链路冒烟或 DRC/DFM 零项称为完整设计规范通过。
 
