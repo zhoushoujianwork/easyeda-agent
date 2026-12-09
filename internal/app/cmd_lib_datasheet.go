@@ -247,6 +247,9 @@ func runLibDatasheet(lcsc string, opts datasheetOptions, deps datasheetDeps) (ma
 		out["mode"] = "index"
 		out["index"] = index
 		out["next"] = "use --grep <regex> to find a table or limit, then --pages N-M to read it"
+		if truncated {
+			out["next"] = fmt.Sprintf("index stops at page %d of %d (output limit); use --grep <regex> to locate content, then --pages N-M", len(index), len(doc.Pages))
+		}
 	}
 	out["truncated"] = truncated
 	return out, nil
@@ -561,6 +564,7 @@ func resolvePreviewLink(raw, base string) string {
 			u = inner
 		}
 	}
+	u.Fragment, u.RawFragment = "", ""
 	return normalizeDatasheetURL(u.String())
 }
 
@@ -719,7 +723,7 @@ func grepDatasheet(pages []datasheetPage, re *regexp.Regexp, context, budget int
 			}
 			var text string
 			if utf8.RuneCountInString(line) > grepLongLine {
-				text = quoteAround(line, hit, squeezed, compact)
+				text = quoteAround(line, hit, squeezed, re, compact)
 			} else {
 				from, to := max(0, i-context), min(len(lines), i+context+1)
 				if from <= last {
@@ -760,25 +764,43 @@ func stripSpace(s string) string {
 	return strings.Join(strings.Fields(s), "")
 }
 
-// quoteAround returns grepWindow runes on each side of the first hit in a long line.
-func quoteAround(line string, hit []int, squeezed bool, compact *regexp.Regexp) string {
+// quoteAround quotes grepWindow runes on each side of every hit in a long
+// line, merging windows that overlap, so a later hit in the same extracted
+// "line" (often a whole page) is not hidden behind the first one.
+func quoteAround(line string, hit []int, squeezed bool, re, compact *regexp.Regexp) string {
+	var hits [][]int
 	if squeezed {
 		line = stripSpace(line)
-		hit = compact.FindStringIndex(line)
+		hits = compact.FindAllStringIndex(line, -1)
+	} else {
+		hits = re.FindAllStringIndex(line, -1)
 	}
-	if hit == nil {
+	if len(hits) == 0 {
 		return truncateRunes(line, 2*grepWindow) + "…"
 	}
-	before := []rune(line[:hit[0]])
-	after := []rune(line[hit[1]:])
-	prefix, suffix := "", ""
-	if len(before) > grepWindow {
-		before, prefix = before[len(before)-grepWindow:], "…"
+	runes := []rune(line)
+	type span struct{ from, to int }
+	var spans []span
+	for _, h := range hits {
+		from := max(0, utf8.RuneCountInString(line[:h[0]])-grepWindow)
+		to := min(len(runes), utf8.RuneCountInString(line[:h[1]])+grepWindow)
+		if n := len(spans); n > 0 && from <= spans[n-1].to {
+			spans[n-1].to = max(spans[n-1].to, to)
+			continue
+		}
+		spans = append(spans, span{from, to})
 	}
-	if len(after) > grepWindow {
-		after, suffix = after[:grepWindow], "…"
+	var b strings.Builder
+	for i, sp := range spans {
+		if i > 0 || sp.from > 0 {
+			b.WriteString("…")
+		}
+		b.WriteString(string(runes[sp.from:sp.to]))
 	}
-	return prefix + string(before) + line[hit[0]:hit[1]] + string(after) + suffix
+	if spans[len(spans)-1].to < len(runes) {
+		b.WriteString("…")
+	}
+	return b.String()
 }
 
 // parsePageList parses "3", "2-4,9" into sorted unique 1-based page numbers.
