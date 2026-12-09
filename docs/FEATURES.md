@@ -105,6 +105,7 @@ mined from open-source `eext-*` extensions' real `eda.*` usage:
 | Action | CLI | What | absorb # |
 |---|---|---|---|
 | `schematic.library.get_by_lcsc` | `lib by-lcsc --lcsc C…` | Deterministically resolve LCSC C-numbers → `{libraryUuid, uuid}` (no free-text rank); `notFound` for misses. Companion script `scripts/parts-add.py` writes results back into `standard-parts.json`. | A1 |
+| (CLI only: `lib by-lcsc` + `library.device.get`) | `lib datasheet --lcsc C… [--grep RE \| --pages N-M]` | Read-only: download the datasheet PDF named by the library record (cached in `~/.easyeda-agent/datasheets`), extract text per page; page index, grep with page/line context, or page text. Output marked as untrusted reference data. | #461 |
 | offline preflight | `lib device validate --spec …` | Validate datasheet identity/page evidence, land-pattern provenance, geometry, duplicate numbers, and exact Symbol-pin ↔ Footprint-pad mapping before `lib device build` performs any write. | library-builder |
 | `pcb.line.create` | `pcb track` | Create a copper track (导线) on a layer between two points (mil, y-up). **Mutates.** | A2 |
 | `pcb.via.create` | `pcb via` | Place a via (过孔) with hole + outer diameter. **Mutates.** | A2 |
