@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- 板框选择：多个 outline source 中恰好一个闭合环、其余开放残余都落在环内或环上且不穿过环时，连接器选该闭合环（EasyDuck 的 8 条 source 已在现场只读回读）；环外残余、穿越凹口仍判 `ambiguous`。仅有连接器自动测试与只读回读，未做完整设计验收。
+
 ## [1.25.0] - 2026-12-06
 
 - `pcb.footprint.holes`：封装源优先按 `elibz2` 读取；系统库只返回 V2 数组日志、空源或相关记录损坏时给出 `reasonCode`，无关记录不再中断解析；库源不可用时回退当前工程原生导出的同名 `FOOTPRINT` 文档（`sourceKind: project-epro2`，并带 `fallbackReasonCode`），避免 Mark-Point-1mm 这类无孔封装把整板 `availability.footprintHoles` 降级为 `unknown`（#448）。

@@ -460,6 +460,13 @@ test('selectBoardOutlineSources chooses one containing outer ring and rejects di
 		points: null,
 		format: 'ambiguous:2-polylines',
 	}, 'vertices inside a concave ring do not prove the candidate edges are contained');
+
+	// The same concave board with a fragment that stays inside or runs along the
+	// boundary: one closed ring plus contained fragments is a provable outline.
+	const insideNotch = [1, 8, 'L', 2, 8];
+	assert.equal(selectBoardOutlineSources([concaveOuter, insideNotch]).format, 'polyline;ring-among-open:2');
+	assert.equal(selectBoardOutlineSources([concaveOuter, [1, 8, 'L', 5, 1]]).points, null,
+		'a fragment whose ends are both inside but whose edge cuts the notch is not contained');
 });
 
 test('pcb.outline.get returns the sampled containing ring instead of degrading every multi-polyline outline', async () => {
@@ -6093,6 +6100,23 @@ test('a panel outline with V-cut strips and marks (live C3) stays an admitted bb
 	const sel = selectBoardOutlineSources(liveOutlines.c3Panel);
 	assert.equal(sel.points, null);
 	assert.match(String(sel.format), /^ambiguous:60-polylines/);
+});
+
+test('a live uniquely closed ring with contained open fragments (EasyDuck) is the outline', () => {
+	const sel = selectBoardOutlineSources(liveOutlines.easyDuckOutline);
+	assert.equal(sel.format, 'arc-polyline;ring-among-open:8');
+	const b = ringBounds(sel.points!);
+	assert.deepEqual(
+		[b.minX, b.maxX, b.minY, b.maxY].map(v => Number(v.toFixed(4))),
+		[299.8855, 2398.3065, -300.3159, 2442.892],
+	);
+	// An open fragment outside the ring, or one that cuts across it, still makes
+	// the whole outline unprovable.
+	const outside = [...liveOutlines.easyDuckOutline, [2500, 0, 'L', 2600, 0]];
+	assert.deepEqual(selectBoardOutlineSources(outside), {
+		points: null,
+		format: 'ambiguous:9-polylines',
+	});
 });
 
 test('a board drawn as an outer ring of separate lines plus a separately drawn cutout keeps the outer ring', () => {

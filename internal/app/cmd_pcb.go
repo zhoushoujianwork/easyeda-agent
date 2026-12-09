@@ -373,6 +373,10 @@ func parseCopperAreaObstacles(fillsRaw, pouredRaw []any) ([]pcbCopperArea, error
 			if fillID == "" {
 				fillID = fmt.Sprintf("%s:%d", id, j)
 			}
+			filled, ok := fill["fill"].(bool)
+			if !ok || !filled {
+				return nil, fmt.Errorf("materialized poured %s fill %s is an unfilled stroke; the area-only board model requires filled copper", id, fillID)
+			}
 			contours, err := polygonSourceContours(fill["source"])
 			if err != nil {
 				return nil, fmt.Errorf("materialized poured %s fill %s geometry is unknown: %w", id, fillID, err)
