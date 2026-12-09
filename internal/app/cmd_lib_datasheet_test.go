@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"regexp"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // minimalPDF builds a small, valid PDF whose pages each show the given lines
@@ -189,7 +191,7 @@ func TestLibDatasheetRejectsBadInput(t *testing.T) {
 func TestLibDatasheetReportsNonPDFAndResolveErrors(t *testing.T) {
 	fetches := 0
 	deps := testDatasheetDeps(t, []byte("<!DOCTYPE html><html><body>viewer</body></html>"), &fetches)
-	if _, err := runLibDatasheet("C1", defaultDatasheetOpts(), deps); err == nil || !strings.Contains(err.Error(), "web page, not a PDF") {
+	if _, err := runLibDatasheet("C1", defaultDatasheetOpts(), deps); err == nil || !strings.Contains(err.Error(), "web page without a recognizable datasheet PDF link") {
 		t.Fatalf("err = %v, want web page error", err)
 	}
 	deps.resolve = func(string) (datasheetPart, error) { return datasheetPart{}, errors.New("no datasheet link") }
@@ -206,6 +208,8 @@ func TestDatasheetLinkFromRecord(t *testing.T) {
 		{map[string]any{"otherProperty": map[string]any{"Datasheet": "https://atta.szlcsc.com/a.pdf"}}, "https://atta.szlcsc.com/a.pdf"},
 		{map[string]any{"otherProperty": map[string]any{"数据手册": "//www.lcsc.com/datasheet/b.pdf"}}, "https://www.lcsc.com/datasheet/b.pdf"},
 		{map[string]any{"datasheet": "http://x.example/c.pdf"}, "http://x.example/c.pdf"},
+		// library.device.get shape observed live (v1.25.0 connector, 2026-12-09).
+		{map[string]any{"uuid": "d", "property": map[string]any{"name": "HUSB238_002DD", "otherProperty": map[string]any{"Datasheet": "https://item.szlcsc.com/datasheet/HUSB238_002DD/23927139.html"}}}, "https://item.szlcsc.com/datasheet/HUSB238_002DD/23927139.html"},
 		{map[string]any{"otherProperty": map[string]any{"Datasheet": "javascript:alert(1)"}}, ""},
 		{map[string]any{"otherProperty": map[string]any{"Datasheet": ""}}, ""},
 		{nil, ""},
@@ -288,5 +292,89 @@ func TestResolveDatasheetPartReadsLibraryRecord(t *testing.T) {
 	}
 	if _, err := resolveDatasheetPart(cfg, "", "C1"); err == nil || !strings.Contains(err.Error(), "not in the EasyEDA device library") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+const previewIframe = `<!DOCTYPE html><html><head><title>HUSB238</title></head><body>
+<a href="https://atta.szlcsc.com/upload/public/pdf/source/20230101/ROHS.pdf">RoHS</a>
+<iframe class="pdf" src="https://atta.szlcsc.com/upload/public/pdf/source/20230512/ABC123.pdf" id="myPdfIframe"></iframe>
+</body></html>`
+
+const previewJSON = `<!doctype html><html><body><script>window.__DATA__={"files":[
+{"fileType":"rohs","fileUrl":"https:\/\/atta.szlcsc.com\/upload\/public\/pdf\/source\/20220101\/ROHS.pdf"},
+{"fileType":"pdf_property","fileUrl":"https:\/\/atta.szlcsc.com\/upload\/public\/pdf\/source\/20230512\/REAL.pdf"},
+{"fileType":"register","fileUrl":"https:\/\/atta.szlcsc.com\/upload\/public\/pdf\/source\/20230512\/REGMAP.pdf"}]}</script></body></html>`
+
+func TestPdfLinkFromPreview(t *testing.T) {
+	base := "https://item.szlcsc.com/datasheet/HUSB238_002DD/23927139.html"
+	if got := pdfLinkFromPreview(previewIframe, base); got != "https://atta.szlcsc.com/upload/public/pdf/source/20230512/ABC123.pdf" {
+		t.Fatalf("iframe → %q", got)
+	}
+	if got := pdfLinkFromPreview(previewJSON, base); got != "https://atta.szlcsc.com/upload/public/pdf/source/20230512/REAL.pdf" {
+		t.Fatalf("pdf_property → %q", got)
+	}
+	viewer := `<html><iframe id="myPdfIframe" src="/pdfjs/viewer.html?file=https%3A%2F%2Fatta.szlcsc.com%2Fupload%2Fa.pdf"></iframe></html>`
+	if got := pdfLinkFromPreview(viewer, base); got != "https://atta.szlcsc.com/upload/a.pdf" {
+		t.Fatalf("viewer → %q", got)
+	}
+	if got := pdfLinkFromPreview(`<html><a href="/x.pdf">x</a></html>`, base); got != "" {
+		t.Fatalf("no datasheet entry → %q", got)
+	}
+}
+
+func TestLibDatasheetFollowsLCSCPreviewPage(t *testing.T) {
+	pdfBody := minimalPDF(testDatasheetPages)
+	var fetched []string
+	deps := testDatasheetDeps(t, nil, new(int))
+	deps.resolve = func(lcsc string) (datasheetPart, error) {
+		return datasheetPart{LCSC: lcsc, URL: "https://item.szlcsc.com/datasheet/HUSB238_002DD/23927139.html"}, nil
+	}
+	deps.fetch = func(u string) ([]byte, error) {
+		fetched = append(fetched, u)
+		if strings.HasSuffix(u, ".html") {
+			return []byte(previewIframe), nil
+		}
+		return pdfBody, nil
+	}
+	out, err := runLibDatasheet("C7471904", defaultDatasheetOpts(), deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["pdfUrl"] != "https://atta.szlcsc.com/upload/public/pdf/source/20230512/ABC123.pdf" || out["datasheetUrl"] != "https://item.szlcsc.com/datasheet/HUSB238_002DD/23927139.html" || out["pageCount"] != 3 {
+		t.Fatalf("out = %#v", out)
+	}
+	if len(fetched) != 2 {
+		t.Fatalf("fetched = %v", fetched)
+	}
+	if _, err := runLibDatasheet("C7471904", defaultDatasheetOpts(), deps); err != nil || len(fetched) != 2 {
+		t.Fatalf("second run err=%v fetched=%v, want cache hit", err, fetched)
+	}
+
+	deps2 := deps
+	deps2.cacheDir = func() (string, error) { return t.TempDir(), nil }
+	deps2.fetch = func(u string) ([]byte, error) {
+		if strings.HasSuffix(u, ".html") {
+			return []byte(`<html><iframe id="myPdfIframe" src="https://evil.example/a.pdf"></iframe></html>`), nil
+		}
+		return pdfBody, nil
+	}
+	if _, err := runLibDatasheet("C7471904", defaultDatasheetOpts(), deps2); err == nil || !strings.Contains(err.Error(), "outside LCSC/JLC hosts") {
+		t.Fatalf("err = %v, want host refusal", err)
+	}
+}
+
+func TestGrepDatasheetLongLinesAndSpacedText(t *testing.T) {
+	long := strings.Repeat("Introduction Microcontrollers ", 40) + "XIN crystal input pin" + strings.Repeat(" padding text", 60)
+	pages := []datasheetPage{
+		{Page: 1, Text: long},
+		{Page: 2, Text: "表 4 V SE T 引脚 电 阻 选择\nVSET 6.04k 9V"},
+	}
+	matches, cut := grepDatasheet(pages, regexp.MustCompile("(?i)XIN"), 1, 12000)
+	if cut || len(matches) != 1 || matches[0].Page != 1 || utf8.RuneCountInString(matches[0].Text) > 2*grepWindow+30 || !strings.Contains(matches[0].Text, "XIN crystal") {
+		t.Fatalf("long-line matches = %#v", matches)
+	}
+	matches, _ = grepDatasheet(pages, regexp.MustCompile("(?i)VSET 引脚"), 0, 12000)
+	if len(matches) != 1 || matches[0].Page != 2 || matches[0].Line != 1 {
+		t.Fatalf("spaced CJK matches = %#v", matches)
 	}
 }
