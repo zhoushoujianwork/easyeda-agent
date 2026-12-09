@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.25.1] - 2026-12-09
+
+- 新增只读命令 `lib datasheet --lcsc C…`：从器件库记录的 Datasheet 属性（立创预览页）取出真实手册 PDF，下载并缓存到 `~/.easyeda-agent/datasheets/`，按页抽取文字；支持页索引、`--grep`（带页码与上下文，长行按命中开窗，中文去空白匹配）和 `--pages` 读整页。输出标注为不可信参考资料；只放行立创/嘉立创域名的 PDF，直连时拒绝内网地址（#461）。
+- Skill 选型章节补充读手册用法，以及“关键参数没查到之前不要清空工程”。
+- 连接器运行时无改动，按 patch 发布。
+
 ## [1.25.0] - 2026-12-06
 
 - `pcb.footprint.holes`：封装源优先按 `elibz2` 读取；系统库只返回 V2 数组日志、空源或相关记录损坏时给出 `reasonCode`，无关记录不再中断解析；库源不可用时回退当前工程原生导出的同名 `FOOTPRINT` 文档（`sourceKind: project-epro2`，并带 `fallbackReasonCode`），避免 Mark-Point-1mm 这类无孔封装把整板 `availability.footprintHoles` 降级为 `unknown`（#448）。
