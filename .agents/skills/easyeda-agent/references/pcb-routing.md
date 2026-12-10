@@ -42,6 +42,7 @@
   铺铜内缩用 Copper/Plane Zone↔Board Outline 格（`rules.zoneToEdgeMil`）；JLCEDA 默认二者为
   11.8 mil 与 10 mil，不能互相代替。`rules.spacingMil` 列出全部格值，`rules.spacingSource` 记录路径与单位。
 - 直边 POLYGON 焊盘按绝对坐标精确参与净距；含 ARC 边的不近似，报 unsupported。
+- 铺铜与铜层静态填充（含热焊盘辐条）的 ARC 边按弦线展开，并把描边每侧加宽弦误差上限（≤ 0.00025 mil），近似只会比真实铜大、净距判断偏保守；所以已铺铜之后仍可直接 `route solve` 补线，不必先删铺铜（#473）。挖空/槽孔区域与禁布区仍只接受直边。
 - 带孔焊盘按 `holeGeometry`（mil）与 Hole↔Track 规则参与净距，同网金属化孔除外；孔偏移或
   旋转未采集、偏移超出 ±0.01 噪声（单位未核实）、孔旋转不是整 90°（弧度 kπ/2 或角度 k·90 均可）时为 unknown。
   宿主的钻孔元组单位变过：早期为 10 mil（`["SLOT", 3.1496, 5.9055]`），2026-12-10 起同一 USB-C 槽孔读作

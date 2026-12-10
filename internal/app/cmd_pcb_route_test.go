@@ -292,13 +292,10 @@ func TestPCBRouteReportsIncompleteSearchAndProtectsFiles(t *testing.T) {
 	}
 }
 
-func TestPCBRouteRejectsCurvedOrUnknownAreaSemantics(t *testing.T) {
+func TestPCBRouteRejectsUnknownAreaSemantics(t *testing.T) {
 	poly := []any{140.0, 70.0, "L", 160.0, 70.0, 160.0, 90.0, 140.0, 90.0, 140.0, 70.0}
 	for _, mutate := range []func(map[string]any){
 		func(m map[string]any) { m["fill"] = false }, func(m map[string]any) { delete(m, "lineWidth") },
-		func(m map[string]any) {
-			m["source"] = []any{140.0, 70.0, "ARC", 90.0, 160.0, 90.0, "L", 140.0, 90.0, 140.0, 70.0}
-		},
 	} {
 		in, s := routeSolverFixture()
 		fill := map[string]any{"id": "f", "source": poly, "fill": true, "lineWidth": 0.0}
@@ -311,10 +308,51 @@ func TestPCBRouteRejectsCurvedOrUnknownAreaSemantics(t *testing.T) {
 	}
 }
 
+// #473: poured copper with ARC edges (a live GND pour had 414 of them) no
+// longer makes route solve incomplete. Arcs are flattened to chords and the
+// stroke is widened by the chord error, so the true bulge is still an obstacle.
+func TestPCBRouteFlattensCurvedPourConservatively(t *testing.T) {
+	// A 20 mil square whose top edge is a half circle bulging to y=100.
+	bulge := []any{140.0, 70.0, "L", 160.0, 70.0, 160.0, 90.0, "ARC", 180.0, 140.0, 90.0, "L", 140.0, 70.0}
+	for _, sweep := range []float64{180, -180} {
+		in, s := routeSolverFixture()
+		src := append([]any(nil), bulge...)
+		src[7] = sweep
+		s.Copper.Poured = []any{map[string]any{"primitiveId": "gnd", "net": "GND", "layer": 1.0, "fills": []any{map[string]any{"id": "f1", "source": src, "fill": true, "lineWidth": 0.0}}}}
+		rep := newPCBRouteReport(nil, nil)
+		if err := solvePCBRoute(context.Background(), in, s, &rep); err != nil || rep.Status != "pass" || rep.LengthMil <= 200 {
+			t.Fatalf("sweep %v: curved pour not routed around: %+v %v", sweep, rep, err)
+		}
+		_, clear, _, err := preparePCBRouteRequest(in, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The bulge sits on one side of the chord y=90 depending on the sweep;
+		// a track 2 mil beyond the bulge edge on that side must be refused.
+		y := 102.0 + in.WidthMil/2
+		if sweep < 0 {
+			y = 92.0 + in.WidthMil/2 // bulges into the square: the corners at y=90 are outermost
+		}
+		if clear([2]float64{120, y}, [2]float64{180, y}) {
+			t.Fatalf("sweep %v: track at y=%v crosses the pour clearance", sweep, y)
+		}
+		check := newPCBRouteReport(nil, nil)
+		if err := checkPCBRoute(context.Background(), in, s, rep, &check); err != nil || check.Status != "pass" {
+			t.Fatalf("independent check: %s %v", check.Status, err)
+		}
+	}
+	// Same-net copper is not an obstacle at all.
+	in, s := routeSolverFixture()
+	s.Copper.Poured = []any{map[string]any{"primitiveId": "a", "net": "A", "layer": 1.0, "fills": []any{map[string]any{"id": "f1", "source": bulge, "fill": true, "lineWidth": 0.0}}}}
+	if rep := newPCBRouteReport(nil, nil); solvePCBRoute(context.Background(), in, s, &rep) != nil || rep.Status != "pass" {
+		t.Fatalf("same-net curved pour: %+v", rep)
+	}
+}
+
 // #404 ①: thermal spokes (unfilled 2-point stroked paths) no longer make
 // route solve incomplete. Spokes on other layers are ignored; an other-net
 // spoke on the route layer is a stroked obstacle; curved spokes on the route
-// layer still cannot be proven exactly.
+// layer are flattened and widened to cover the true arc (#473).
 func TestPCBRouteThermalSpokes(t *testing.T) {
 	spoke := func(net string, layer float64, source []any) []any {
 		return []any{map[string]any{"primitiveId": "pour-" + net, "net": net, "layer": layer, "fills": []any{
@@ -333,7 +371,7 @@ func TestPCBRouteThermalSpokes(t *testing.T) {
 		{"inner-layer curved spoke is not read", spoke("GND", 15, curved), "pass", false},
 		{"same-net spoke on route layer", spoke("A", 1, across), "pass", false},
 		{"other-net spoke on route layer", spoke("GND", 1, across), "pass", true},
-		{"curved spoke on route layer", spoke("GND", 1, curved), "incomplete", false},
+		{"curved spoke on route layer", spoke("GND", 1, curved), "pass", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in, s := routeSolverFixture()
