@@ -22,7 +22,9 @@ func newPcbRouteCmd(stdout, stderr io.Writer) *cobra.Command {
 			Short: map[string]string{"solve": "Find a bounded straight/45-degree path between measured pads", "check": "Recheck a candidate against independent inputs without solving"}[mode],
 			Long: `Use a complete pcb dump --include-copper snapshot and a schemaVersion 1
 request (mil, y-UP): net, layer, widthMil, from/to as designator.pad,
-stepMil, maxDetourMil, maxStates, units. TOP/BOTTOM single-layer, zero new vias.
+stepMil, maxDetourMil, maxStates, units; optional ignorePoured treats poured
+copper as rebuildable (rebuild every pour after applying, then native DRC).
+TOP/BOTTOM single-layer, zero new vias.
 The shared Go package performs bounded direction-aware search; exact measured
 geometry supplies clearance. Missing geometry and exhausted searches remain
 incomplete. This is an offline endpoint-pair proof, not whole-board autorouting

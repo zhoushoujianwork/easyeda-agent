@@ -22,7 +22,15 @@ type pcbRouteRequest struct {
 	StepMil       float64 `json:"stepMil"`
 	MaxDetourMil  float64 `json:"maxDetourMil"`
 	MaxStates     int     `json:"maxStates"`
+	// IgnorePoured treats materialized poured copper as rebuildable: a pour
+	// re-floods around new tracks when rebuilt, so it is not an obstacle here.
+	// The caller must rebuild every pour and run native DRC after applying.
+	IgnorePoured bool `json:"ignorePoured,omitempty"`
 }
+
+// pcbRouteIgnorePouredLimitation is reported whenever IgnorePoured is set.
+const pcbRouteIgnorePouredLimitation = "poured copper was ignored (ignorePoured): rebuild every pour after applying and confirm with native DRC; the old pour fill would otherwise short the new track"
+
 
 type pcbRouteCandidate struct {
 	Net      string       `json:"net"`
@@ -161,7 +169,7 @@ func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting
 	// These stricter capability checks are local to the new command. Existing
 	// planners retain their own contracts. In particular, never turn arc chords,
 	// thermal-spoke strokes or missing cutout geometry into free space.
-	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: pcbRouteExactContours, paths: pcbRouteExactPaths, layer: in.Layer})
+	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: pcbRouteExactContours, paths: pcbRouteExactPaths, layer: in.Layer, flattenStrokedArcs: true, skipPoured: in.IgnorePoured})
 	if err != nil {
 		return fail("incomplete", err.Error())
 	}
@@ -260,17 +268,35 @@ type pcbCopperExtrasParse struct {
 	// paths parses unfilled stroked copper such as thermal spokes; nil means
 	// unfilled copper is unsupported and refused.
 	paths func(any) ([]pcbSourcePath, error)
+	// skipPoured leaves materialized poured copper out entirely (the request's
+	// ignorePoured): it is neither read nor an obstacle.
+	skipPoured bool
 	// layer, when non-zero, skips single-layer copper on other layers: a
 	// single-layer consumer cannot collide with it, so its geometry need not be
 	// readable. MULTI-layer cutouts are always read.
 	layer int
+	// flattenStrokedArcs, when set, reads ARC edges of stroked copper (static
+	// fills on a copper layer and poured copper) as chords instead of refusing
+	// them, and widens that copper's stroke by pcbRouteArcMarginMil on each
+	// side so it still covers the true arc (#473). Cutouts stay exact.
+	flattenStrokedArcs bool
 }
+
+// pcbRouteArcMarginMil bounds how far a flattened ARC chord can sit inside the
+// true arc: flattenNetPathArc keeps every sagitta <= netPathGeomEps/4. Adding
+// it to each side of the stroke makes the chord polygon cover the real copper,
+// so clearance against it stays conservative.
+const pcbRouteArcMarginMil = netPathGeomEps / 4
 
 // pcbBoardCopperExtras reads the slot cutouts and stroke widths that
 // parseCopperAreaObstacles drops. Unknown stroke width, fill semantics or
 // cutout geometry is an error (incomplete), never free space.
 func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbBoardExtras, error) {
 	contours := parse.contours
+	strokeContours, strokePaths, strokeMargin := parse.contours, parse.paths, 0.0
+	if parse.flattenStrokedArcs {
+		strokeContours, strokePaths, strokeMargin = polygonSourceContours, polygonSourcePaths, 2*pcbRouteArcMarginMil
+	}
 	var out pcbBoardExtras
 	for i, raw := range snap.Copper.Fills {
 		m, ok := raw.(map[string]any)
@@ -292,21 +318,28 @@ func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbB
 		if !ok || !allFinite(stroke) || stroke < 0 || m["fillMode"] != "solid" {
 			return out, fmt.Errorf("fill/cutout needs known solid fill mode and nonnegative stroke width")
 		}
-		cs, err := contours(m["source"])
-		if err != nil {
-			return out, err
-		}
 		id := asString(m["primitiveId"])
 		if layer == pcbLayerMulti {
 			if stroke != 0 {
 				return out, fmt.Errorf("stroked cutout boundary is unsupported")
 			}
+			cs, err := contours(m["source"])
+			if err != nil {
+				return out, err
+			}
 			out.slots = append(out.slots, pcbCopperArea{ID: id, Kind: "slot", Layer: layer, Contours: cs})
 		} else {
-			out.strokes = append(out.strokes, pcbStrokedArea{area: pcbCopperArea{ID: id, Kind: "static fill", Net: asString(m["net"]), Layer: layer, Contours: cs}, width: stroke, filled: true})
+			cs, err := strokeContours(m["source"])
+			if err != nil {
+				return out, err
+			}
+			out.strokes = append(out.strokes, pcbStrokedArea{area: pcbCopperArea{ID: id, Kind: "static fill", Net: asString(m["net"]), Layer: layer, Contours: cs}, width: stroke + strokeMargin, filled: true})
 		}
 	}
 	for i, raw := range snap.Copper.Poured {
+		if parse.skipPoured {
+			break
+		}
 		m, ok := raw.(map[string]any)
 		if !ok {
 			return out, fmt.Errorf("materialized poured[%d] is not an object", i)
@@ -335,7 +368,7 @@ func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbB
 				return out, fmt.Errorf("materialized poured fill[%d] is not an object", j)
 			}
 			filled, known := fill["fill"].(bool)
-			if !known || !filled && parse.paths == nil {
+			if !known || !filled && strokePaths == nil {
 				return out, fmt.Errorf("poured fill/stroke semantics unknown or unsupported")
 			}
 			width, ok := asFloatOK(fill["lineWidth"])
@@ -347,17 +380,17 @@ func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbB
 				id = fmt.Sprintf("%s:%d", pouredID, j)
 			}
 			area := pcbCopperArea{ID: id, Kind: "poured copper", Net: asString(m["net"]), Layer: int(layerN)}
-			stroke := pcbStrokedArea{area: area, width: width, filled: filled}
+			stroke := pcbStrokedArea{area: area, width: width + strokeMargin, filled: filled}
 			var err error
 			if filled {
-				if stroke.area.Contours, err = contours(fill["source"]); err != nil {
+				if stroke.area.Contours, err = strokeContours(fill["source"]); err != nil {
 					return out, err
 				}
 			} else {
 				if width <= 0 {
 					return out, fmt.Errorf("unfilled poured path %s needs a positive stroke width", id)
 				}
-				if stroke.paths, err = parse.paths(fill["source"]); err != nil {
+				if stroke.paths, err = strokePaths(fill["source"]); err != nil {
 					return out, fmt.Errorf("unfilled poured path %s: %w", id, err)
 				}
 			}
@@ -419,6 +452,9 @@ func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 		report.Reasons = pcbRouteReasons(err)
 		return err
 	}
+	if in.IgnorePoured {
+		report.Limitations = append(report.Limitations, pcbRouteIgnorePouredLimitation)
+	}
 	result, err := pcbrouting.Solve(ctx, r, clear)
 	report.Search = &result
 	if err != nil {
@@ -426,7 +462,7 @@ func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 		return err
 	}
 	if result.Status != pcbrouting.Found {
-		report.Reasons = []string{result.Reason}
+		report.Reasons = []string{pcbRouteSearchHint(result.Reason, in, snap)}
 		return fmt.Errorf("route search incomplete: %s", result.Reason)
 	}
 	report.Status = "pass"
@@ -462,4 +498,17 @@ func checkPCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 	report.Status = "pass"
 	report.LengthMil, report.Bends = pcbrouting.Metrics(c.Points)
 	return nil
+}
+
+// pcbRouteSearchHint turns a bare search reason into what to change next.
+func pcbRouteSearchHint(reason string, in pcbRouteRequest, snap *boardSnapshot) string {
+	switch reason {
+	case "grid-limit":
+		return fmt.Sprintf("grid-limit: the search box (endpoint span + 2 × maxDetourMil %.0f, at stepMil %.3g) exceeds the solver's cell cap; lower maxDetourMil or raise stepMil", in.MaxDetourMil, in.StepMil)
+	case "no-path-within-bounds":
+		if !in.IgnorePoured && snap != nil && len(snap.Copper.Poured) > 0 {
+			return "no-path-within-bounds: other-net poured copper on this layer is an obstacle; if the pours will be rebuilt after routing, retry with \"ignorePoured\": true"
+		}
+	}
+	return reason
 }

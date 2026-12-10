@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -292,13 +293,10 @@ func TestPCBRouteReportsIncompleteSearchAndProtectsFiles(t *testing.T) {
 	}
 }
 
-func TestPCBRouteRejectsCurvedOrUnknownAreaSemantics(t *testing.T) {
+func TestPCBRouteRejectsUnknownAreaSemantics(t *testing.T) {
 	poly := []any{140.0, 70.0, "L", 160.0, 70.0, 160.0, 90.0, 140.0, 90.0, 140.0, 70.0}
 	for _, mutate := range []func(map[string]any){
 		func(m map[string]any) { m["fill"] = false }, func(m map[string]any) { delete(m, "lineWidth") },
-		func(m map[string]any) {
-			m["source"] = []any{140.0, 70.0, "ARC", 90.0, 160.0, 90.0, "L", 140.0, 90.0, 140.0, 70.0}
-		},
 	} {
 		in, s := routeSolverFixture()
 		fill := map[string]any{"id": "f", "source": poly, "fill": true, "lineWidth": 0.0}
@@ -311,10 +309,92 @@ func TestPCBRouteRejectsCurvedOrUnknownAreaSemantics(t *testing.T) {
 	}
 }
 
+// #473: poured copper with ARC edges (a live GND pour had 414 of them) no
+// longer makes route solve incomplete. Arcs are flattened to chords and the
+// stroke is widened by the chord error, so the true bulge is still an obstacle.
+func TestPCBRouteFlattensCurvedPourConservatively(t *testing.T) {
+	// A 20 mil square whose top edge is a half circle bulging to y=100.
+	bulge := []any{140.0, 70.0, "L", 160.0, 70.0, 160.0, 90.0, "ARC", 180.0, 140.0, 90.0, "L", 140.0, 70.0}
+	for _, sweep := range []float64{180, -180} {
+		in, s := routeSolverFixture()
+		src := append([]any(nil), bulge...)
+		src[7] = sweep
+		s.Copper.Poured = []any{map[string]any{"primitiveId": "gnd", "net": "GND", "layer": 1.0, "fills": []any{map[string]any{"id": "f1", "source": src, "fill": true, "lineWidth": 0.0}}}}
+		rep := newPCBRouteReport(nil, nil)
+		if err := solvePCBRoute(context.Background(), in, s, &rep); err != nil || rep.Status != "pass" || rep.LengthMil <= 200 {
+			t.Fatalf("sweep %v: curved pour not routed around: %+v %v", sweep, rep, err)
+		}
+		_, clear, _, err := preparePCBRouteRequest(in, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The bulge sits on one side of the chord y=90 depending on the sweep;
+		// a track 2 mil beyond the bulge edge on that side must be refused.
+		y := 102.0 + in.WidthMil/2
+		if sweep < 0 {
+			y = 92.0 + in.WidthMil/2 // bulges into the square: the corners at y=90 are outermost
+		}
+		if clear([2]float64{120, y}, [2]float64{180, y}) {
+			t.Fatalf("sweep %v: track at y=%v crosses the pour clearance", sweep, y)
+		}
+		check := newPCBRouteReport(nil, nil)
+		if err := checkPCBRoute(context.Background(), in, s, rep, &check); err != nil || check.Status != "pass" {
+			t.Fatalf("independent check: %s %v", check.Status, err)
+		}
+	}
+	// Same-net copper is not an obstacle at all.
+	in, s := routeSolverFixture()
+	s.Copper.Poured = []any{map[string]any{"primitiveId": "a", "net": "A", "layer": 1.0, "fills": []any{map[string]any{"id": "f1", "source": bulge, "fill": true, "lineWidth": 0.0}}}}
+	if rep := newPCBRouteReport(nil, nil); solvePCBRoute(context.Background(), in, s, &rep) != nil || rep.Status != "pass" {
+		t.Fatalf("same-net curved pour: %+v", rep)
+	}
+}
+
+// Blue Pill (2026-12-10): a board-wide GND pour left no channel on TOP, so
+// every signal net was no-path-within-bounds. ignorePoured treats pours as
+// rebuildable and says so; the default stays conservative and names the way out.
+func TestPCBRouteIgnorePouredAndSearchHints(t *testing.T) {
+	poly := []any{140.0, 70.0, "L", 160.0, 70.0, 160.0, 90.0, 140.0, 90.0, 140.0, 70.0}
+	pour := []any{map[string]any{"primitiveId": "gnd", "net": "GND", "layer": 1.0, "fills": []any{map[string]any{"id": "f1", "source": poly, "fill": true, "lineWidth": 0.0}}}}
+	in, s := routeSolverFixture()
+	s.Copper.Poured = pour
+	in.IgnorePoured = true
+	rep := newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err != nil || rep.Status != "pass" || math.Abs(rep.LengthMil-200) > 1e-6 {
+		t.Fatalf("ignorePoured still detoured: %+v %v", rep, err)
+	}
+	if !strings.Contains(strings.Join(rep.Limitations, "\n"), "rebuild every pour") {
+		t.Fatalf("limitation missing: %v", rep.Limitations)
+	}
+	check := newPCBRouteReport(nil, nil)
+	if err := checkPCBRoute(context.Background(), in, s, rep, &check); err != nil || check.Status != "pass" {
+		t.Fatalf("independent check: %s %v", check.Status, err)
+	}
+
+	// A pour that walls off the route names ignorePoured.
+	in, s = routeSolverFixture()
+	in.MaxDetourMil = 5
+	s.Copper.Poured = []any{map[string]any{"primitiveId": "gnd", "net": "GND", "layer": 1.0, "fills": []any{map[string]any{"id": "f1",
+		"source": []any{145.0, 0.0, "L", 155.0, 0.0, 155.0, 200.0, 145.0, 200.0, 145.0, 0.0}, "fill": true, "lineWidth": 0.0}}}}
+	rep = newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || len(rep.Reasons) != 1 || !strings.Contains(rep.Reasons[0], "ignorePoured") {
+		t.Fatalf("walled-off pour: %+v %v", rep.Reasons, err)
+	}
+
+	// grid-limit says which knob to turn.
+	in, s = routeSolverFixture()
+	in.StepMil, in.MaxDetourMil = 1, 2000
+	s.Copper.Lines = []any{map[string]any{"primitiveId": "wall", "net": "OTHER", "layer": 1.0, "startX": 150.0, "startY": 65.0, "endX": 150.0, "endY": 95.0, "lineWidth": 4.0}}
+	rep = newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || len(rep.Reasons) != 1 || !strings.Contains(rep.Reasons[0], "lower maxDetourMil or raise stepMil") {
+		t.Fatalf("grid-limit hint: %+v %v", rep.Reasons, err)
+	}
+}
+
 // #404 ①: thermal spokes (unfilled 2-point stroked paths) no longer make
 // route solve incomplete. Spokes on other layers are ignored; an other-net
 // spoke on the route layer is a stroked obstacle; curved spokes on the route
-// layer still cannot be proven exactly.
+// layer are flattened and widened to cover the true arc (#473).
 func TestPCBRouteThermalSpokes(t *testing.T) {
 	spoke := func(net string, layer float64, source []any) []any {
 		return []any{map[string]any{"primitiveId": "pour-" + net, "net": net, "layer": layer, "fills": []any{
@@ -333,7 +413,7 @@ func TestPCBRouteThermalSpokes(t *testing.T) {
 		{"inner-layer curved spoke is not read", spoke("GND", 15, curved), "pass", false},
 		{"same-net spoke on route layer", spoke("A", 1, across), "pass", false},
 		{"other-net spoke on route layer", spoke("GND", 1, across), "pass", true},
-		{"curved spoke on route layer", spoke("GND", 1, curved), "incomplete", false},
+		{"curved spoke on route layer", spoke("GND", 1, curved), "pass", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in, s := routeSolverFixture()
