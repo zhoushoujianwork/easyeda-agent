@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
 )
 
 // pcb_pad_geometry.go — derived, unit-labelled pad facts for `pcb dump` and the
@@ -12,16 +14,17 @@ import (
 
 // pcbHoleGeometry is one pad drill in absolute board mil.
 //
-// The connector reports the drill tuple in 10 mil units (live: a 2.54 mm header
-// reads ["ROUND", 4.3308] = 1.1 mm). Hole offsets have no verified unit, so only
-// an offset that is 0 up to float noise (|v| <= pcbHoleOffsetNoise, live USB-C
-// slots read ±0.0003–0.0007) yields an exact position. Hole rotation is read in
-// radians (live: a vertical USB-C slot reports exactly π/2) and accepted only at
-// whole multiples of π/2; any other value has no verified unit and stays unknown.
-// SLOT length is the overall (outer) length, as for an OVAL pad: the live
-// USB-C slot reads ["SLOT", 3.1496, 5.9055] = 0.8 × 1.5 mm, and the same
-// footprint's Excellon slot is a 0.8 mm drill whose end points are 0.70 mm
-// apart (#404). The drill is the stadium of spine length - diameter.
+// The host has reported the drill tuple in 10 mil and, since 2026-12-10, in
+// mil; pcbmodel.DrillTupleMil decides the unit per pad from its copper size.
+// Hole offsets have no verified unit, so only an offset that is 0 up to noise
+// (|v| <= pcbHoleOffsetNoise) yields an exact position. Hole rotation has been
+// read in radians (a vertical USB-C slot reported exactly π/2) and, since
+// 2026-12-10, in degrees (the same slot reports 90); it is accepted only at
+// whole quarter turns in either unit, which never coincide except at 0.
+// SLOT length is the overall (outer) length, as for an OVAL pad: the USB-C
+// shell slot is 0.8 × 1.5 mm, and the same footprint's Excellon slot is a
+// 0.8 mm drill whose end points are 0.70 mm apart (#404). The drill is the
+// stadium of spine length - diameter.
 type pcbHoleGeometry struct {
 	Status      string  `json:"status"` // available | unknown
 	Reason      string  `json:"reason,omitempty"`
@@ -36,22 +39,28 @@ type pcbHoleGeometry struct {
 	Model       string  `json:"model,omitempty"`
 }
 
-const pcbHoleTupleUnitMil = 10
-
-// pcbHoleOffsetNoise is the largest hole offset still read as 0. In the drill
-// tuple's 10 mil unit it is 0.01 mil (0.04 mil even if the unit were mm) — far
-// below any clearance rule, while real footprints carry ±0.0007 export noise.
-const pcbHoleOffsetNoise = 1e-3
+// pcbHoleOffsetNoise is the largest hole offset still read as 0: 0.01 mil if
+// the unit is mil, 0.39 mil even if it were mm — below any clearance rule.
+// Footprints carry export noise: the TYPE-C-31-M-12 shell slots read ±0.0007
+// (2026-11) and ±0.003–0.007 (2026-12-10, padOffsetX/Y in the footprint
+// source), and that board's Excellon slots sit within 0.0013 mm of the pad
+// centres.
+const pcbHoleOffsetNoise = 1e-2
 
 // pcbHoleRotationDeg converts a hole rotation to degrees when it is a whole
-// multiple of π/2 radians. Other values (including degree-looking 90) are not
-// accepted: the unit is only verified for cardinal slots.
+// quarter turn in radians (k·π/2) or in degrees (k·90). Any other value has no
+// verified unit and is rejected.
 func pcbHoleRotationDeg(r float64) (float64, bool) {
-	k := math.Round(r / (math.Pi / 2))
-	if !allFinite(r) || math.Abs(r-k*math.Pi/2) > 1e-6 {
+	if !allFinite(r) {
 		return 0, false
 	}
-	return normalizeDeg(k * 90), true
+	if k := math.Round(r / (math.Pi / 2)); math.Abs(r-k*math.Pi/2) <= 1e-6 {
+		return normalizeDeg(k * 90), true
+	}
+	if k := math.Round(r / 90); math.Abs(r-k*90) <= 1e-6 {
+		return normalizeDeg(k * 90), true
+	}
+	return 0, false
 }
 
 // pcbPadHoleGeometry derives the drill shape of p, or nil when the pad has no
@@ -82,7 +91,13 @@ func pcbPadHoleGeometry(p boardPad) *pcbHoleGeometry {
 		g.Reason = "hole diameter is missing or not positive"
 		return g
 	}
-	g.DiameterMil = round4(d * pcbHoleTupleUnitMil)
+	diameterMil, ok := pcbmodel.DrillTupleMil(d, pcbPadMinCopperMil(p))
+	if !ok {
+		g.Reason = fmt.Sprintf("hole size %v has no unit consistent with the pad copper (10 mil or mil)", d)
+		return g
+	}
+	unit := diameterMil / d
+	g.DiameterMil = round4(diameterMil)
 	switch g.Kind {
 	case "ROUND":
 		g.Model = "circle"
@@ -96,7 +111,7 @@ func pcbPadHoleGeometry(p boardPad) *pcbHoleGeometry {
 			g.Reason = "SLOT hole length is not positive"
 			return g
 		}
-		g.LengthMil = round4(l * pcbHoleTupleUnitMil)
+		g.LengthMil = round4(l * unit)
 		g.Model = "stadium: spine = max(0, lengthMil - diameterMil), radius = diameterMil/2"
 	default:
 		g.Reason = fmt.Sprintf("hole type %q is unsupported", kind)
@@ -129,7 +144,7 @@ func pcbPadHoleGeometry(p boardPad) *pcbHoleGeometry {
 		}
 		holeDeg, ok := pcbHoleRotationDeg(*p.HoleRotation)
 		if !ok {
-			g.Reason = fmt.Sprintf("holeRotation %v is not a multiple of π/2 radians; its unit is unverified", *p.HoleRotation)
+			g.Reason = fmt.Sprintf("holeRotation %v is not a quarter turn in radians or degrees; its unit is unverified", *p.HoleRotation)
 			return g
 		}
 		g.RotationDeg = normalizeDeg(p.Rotation + holeDeg)
@@ -172,4 +187,13 @@ func enrichPolygonPadExtent(p *boardPad) {
 		p.W, p.H = round4(parsed.W), round4(parsed.H)
 		p.ExtentSource = "polygon-centered-envelope"
 	}
+}
+
+// pcbPadMinCopperMil is the smaller copper extent of p in mil, or 0 when the
+// pad size was not captured.
+func pcbPadMinCopperMil(p boardPad) float64 {
+	if p.W > 0 && p.H > 0 {
+		return math.Min(p.W, p.H)
+	}
+	return 0
 }
