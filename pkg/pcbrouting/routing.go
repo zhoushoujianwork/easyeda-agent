@@ -246,3 +246,26 @@ func Bevel45(path []Point, clear SegmentClear) ([]Point, bool) {
 	}
 	return out, true
 }
+
+// GridCells is the number of grid cells Solve/SolveLayers would allocate for
+// these endpoints, step and detour; above MaxGridCells they report grid-limit.
+func GridCells(from, to Point, step, maxDetour float64) float64 {
+	lowX := math.Floor((math.Min(from[0], to[0]) - from[0] - maxDetour) / step)
+	lowY := math.Floor((math.Min(from[1], to[1]) - from[1] - maxDetour) / step)
+	highX := math.Ceil((math.Max(from[0], to[0]) - from[0] + maxDetour) / step)
+	highY := math.Ceil((math.Max(from[1], to[1]) - from[1] + maxDetour) / step)
+	return (highX - lowX + 1) * (highY - lowY + 1)
+}
+
+// MaxGridCells is the search grid cap behind the grid-limit reason.
+const MaxGridCells = maxGridCells
+
+// FitGridStep returns the smallest step >= step, on a 0.5-unit ladder above
+// the original, whose grid fits MaxGridCells (step itself when it fits).
+func FitGridStep(from, to Point, step, maxDetour float64) float64 {
+	s := step
+	for i := 0; i < 4096 && !(GridCells(from, to, s, maxDetour) <= maxGridCells); i++ {
+		s = math.Ceil((s*1.05)*2) / 2
+	}
+	return s
+}

@@ -384,13 +384,37 @@ func TestPCBRouteIgnorePouredAndSearchHints(t *testing.T) {
 		t.Fatalf("walled-off pour: %+v %v", rep.Reasons, err)
 	}
 
-	// grid-limit says which knob to turn.
+	// An oversized grid is coarsened automatically and the report says so.
 	in, s = routeSolverFixture()
 	in.StepMil, in.MaxDetourMil = 1, 2000
 	s.Copper.Lines = []any{map[string]any{"primitiveId": "wall", "net": "OTHER", "layer": 1.0, "startX": 150.0, "startY": 65.0, "endX": 150.0, "endY": 95.0, "lineWidth": 4.0}}
 	rep = newPCBRouteReport(nil, nil)
-	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || len(rep.Reasons) != 1 || !strings.Contains(rep.Reasons[0], "lower maxDetourMil or raise stepMil") {
-		t.Fatalf("grid-limit hint: %+v %v", rep.Reasons, err)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err != nil || rep.Status != "pass" || !strings.Contains(strings.Join(rep.Limitations, "\n"), "searched at stepMil") {
+		t.Fatalf("grid auto-coarsen: %+v %v", rep, err)
+	}
+	check = newPCBRouteReport(nil, nil)
+	if err := checkPCBRoute(context.Background(), in, s, rep, &check); err != nil || check.Status != "pass" {
+		t.Fatalf("check after coarsening: %+v %v", check, err)
+	}
+	if hint := pcbRouteSearchHint("grid-limit", in, s); !strings.Contains(hint, "lower maxDetourMil or raise stepMil") {
+		t.Fatalf("grid-limit hint: %s", hint)
+	}
+}
+
+// Agents write layer as "TOP"/"BOTTOM"; unknown fields are still refused.
+func TestPCBRouteRequestLayerNames(t *testing.T) {
+	for raw, want := range map[string]int{`"TOP"`: 1, `"bottom"`: 2, `2`: 2, `"1"`: 1} {
+		var in pcbRouteRequest
+		if err := decodePCBRouteJSON([]byte(`{"schemaVersion":1,"units":"mil","net":"A","layer":`+raw+`,"widthMil":4,"from":"U1.1","to":"J1.1","stepMil":5,"maxDetourMil":50,"maxStates":1000,"maxVias":2}`), &in, true); err != nil || in.Layer != want || in.MaxVias != 2 || in.Net != "A" {
+			t.Fatalf("layer %s: %+v %v", raw, in, err)
+		}
+	}
+	var in pcbRouteRequest
+	if err := decodePCBRouteJSON([]byte(`{"schemaVersion":1,"layer":"INNER3"}`), &in, true); err == nil {
+		t.Fatal("unknown layer name accepted")
+	}
+	if err := decodePCBRouteJSON([]byte(`{"schemaVersion":1,"layer":1,"bogus":true}`), &in, true); err == nil {
+		t.Fatal("unknown field accepted")
 	}
 }
 
@@ -528,4 +552,25 @@ func TestPCBRouteLayersCLIRoundTripAndPreview(t *testing.T) {
 		}
 	}
 	requireRouteSVG(t, filepath.Join(dir, "plan.svg"), "PASS", "leg 1 route (layer 2)", "new via 0", "vias 2")
+}
+
+func TestPCBRouteDefaultOut(t *testing.T) {
+	in, s := routeSolverFixture()
+	dir := t.TempDir()
+	board, request := filepath.Join(dir, "board.json"), filepath.Join(dir, "req.json")
+	writeRouteJSON(t, board, s)
+	writeRouteJSON(t, request, in)
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"--host", "127.0.0.1", "--ports", "1", "pcb", "route", "solve", "--board", board, "--from", request}, &stdout, &stderr); code != 0 {
+		t.Fatalf("solve without --out: %d %s", code, stderr.String())
+	}
+	plan := filepath.Join(dir, "req.solve.json")
+	if code := Run([]string{"--host", "127.0.0.1", "--ports", "1", "pcb", "route", "check", "--board", board, "--from", request, "--plan", plan}, &stdout, &stderr); code != 0 {
+		t.Fatalf("check without --out: %d %s", code, stderr.String())
+	}
+	for _, name := range []string{"req.solve.json", "req.solve.svg", "req.check.json", "req.check.svg"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("default output %s missing: %v", name, err)
+		}
+	}
 }

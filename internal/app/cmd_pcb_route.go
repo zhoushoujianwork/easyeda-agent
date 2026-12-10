@@ -40,10 +40,14 @@ pass exits zero. A same-name SVG preview is always rendered beside the JSON.
 Check verifies provenance and geometry without rerunning solve.`,
 			Example: `  easyeda pcb route solve --board board.json --from request.json --out plan.json
   easyeda pcb route check --board board.json --from request.json --plan plan.json --out check.json
-  # request.json with "maxVias": 2 lets the route hop to BOTTOM and back`,
+  # request.json with "maxVias": 2 lets the route hop to BOTTOM and back
+  # --out defaults to request.solve.json / request.check.json; layer may be 1, 2, "TOP" or "BOTTOM"`,
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				if boardPath == "" || fromPath == "" || outPath == "" || mode == "check" && planPath == "" {
-					return fmt.Errorf("--board, --from, --out and (for check) --plan are required")
+				if boardPath == "" || fromPath == "" || mode == "check" && planPath == "" {
+					return fmt.Errorf("--board, --from and (for check) --plan are required")
+				}
+				if outPath == "" {
+					outPath = pcbRouteDefaultOut(fromPath, mode)
 				}
 				inputs := []string{boardPath, fromPath}
 				if mode == "check" {
@@ -119,13 +123,20 @@ Check verifies provenance and geometry without rerunning solve.`,
 		}
 		cmd.Flags().StringVar(&boardPath, "board", "", "complete measured JSON from pcb dump --include-copper")
 		cmd.Flags().StringVar(&fromPath, "from", "", "schemaVersion 1 route request JSON (mil, y-UP)")
-		cmd.Flags().StringVar(&outPath, "out", "", "output JSON report; a same-name .svg preview is also written")
+		cmd.Flags().StringVar(&outPath, "out", "", "output JSON report (default: <request>."+mode+".json beside --from); a same-name .svg preview is also written")
 		if mode == "check" {
 			cmd.Flags().StringVar(&planPath, "plan", "", "route solve report to verify against independent inputs")
 		}
 		group.AddCommand(cmd)
 	}
 	return group
+}
+
+// pcbRouteDefaultOut names the report beside the request: req.json →
+// req.solve.json / req.check.json.
+func pcbRouteDefaultOut(request, mode string) string {
+	ext := filepath.Ext(request)
+	return strings.TrimSuffix(request, ext) + "." + mode + ".json"
 }
 
 func pcbRoutePreviewPath(out string) string {

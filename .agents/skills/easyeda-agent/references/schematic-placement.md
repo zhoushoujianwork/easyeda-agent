@@ -173,7 +173,10 @@ destagger。先从完整快照计算局部模块几何，经 compose 守卫重�
 `Drawed`。连接器必须核对真实父对象类型；不接受结构键、`@` 派生项或引脚属性。
 参数文件含 `projectUuid`、`documentUuid`、`primitiveId`、可选 `ownerType`、有限数值 `x/y` 和完整 `expected` 原状态；
 `expected` 直接来自新鲜 `schematic.components.list(includePagePrimitives:true)` 的单条原生属性记录，
-包括 `primitiveId` 和所有大写状态字段。公式值保留原文，不能用 SVG 渲染后的文字替换 `Value`。
+包括 `primitiveId` 和所有大写状态字段。整页属性常有上千条（含器件隐藏字段），不要整页读或逐个下标试；
+用 `easyeda sch list --attribute-id <id>[,<id>…]` 只取这几条完整记录（`result.pagePrimitives.attributes[]`，
+原样粘进 `expected`），或 `--attribute-parent <器件或纸张 primitiveId>` 取某个器件/图签的全部属性。
+找不到的 id 列在 `missing` 并以非零退出。`sch attribute-inspect` 只诊断可见性，不给完整记录。公式值保留原文，不能用 SVG 渲染后的文字替换 `Value`。
 目标坐标取自 `easyeda sch sheet-geometry --exact --json --doc <page-uuid>` 的
 `titleBlock.cells[]`：每格给出 raw Y 向上的 `bbox`、格内文字 `text` 和左邻格文字 `leftText`，
 例如「审阅」值格是 `leftText:"审阅"` 的那一格；不要从字段锚点推算行列。属性锚点与文字 bbox
