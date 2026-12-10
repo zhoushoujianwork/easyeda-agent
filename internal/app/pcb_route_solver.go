@@ -22,7 +22,15 @@ type pcbRouteRequest struct {
 	StepMil       float64 `json:"stepMil"`
 	MaxDetourMil  float64 `json:"maxDetourMil"`
 	MaxStates     int     `json:"maxStates"`
+	// IgnorePoured treats materialized poured copper as rebuildable: a pour
+	// re-floods around new tracks when rebuilt, so it is not an obstacle here.
+	// The caller must rebuild every pour and run native DRC after applying.
+	IgnorePoured bool `json:"ignorePoured,omitempty"`
 }
+
+// pcbRouteIgnorePouredLimitation is reported whenever IgnorePoured is set.
+const pcbRouteIgnorePouredLimitation = "poured copper was ignored (ignorePoured): rebuild every pour after applying and confirm with native DRC; the old pour fill would otherwise short the new track"
+
 
 type pcbRouteCandidate struct {
 	Net      string       `json:"net"`
@@ -161,7 +169,7 @@ func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting
 	// These stricter capability checks are local to the new command. Existing
 	// planners retain their own contracts. In particular, never turn arc chords,
 	// thermal-spoke strokes or missing cutout geometry into free space.
-	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: pcbRouteExactContours, paths: pcbRouteExactPaths, layer: in.Layer, flattenStrokedArcs: true})
+	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: pcbRouteExactContours, paths: pcbRouteExactPaths, layer: in.Layer, flattenStrokedArcs: true, skipPoured: in.IgnorePoured})
 	if err != nil {
 		return fail("incomplete", err.Error())
 	}
@@ -260,6 +268,9 @@ type pcbCopperExtrasParse struct {
 	// paths parses unfilled stroked copper such as thermal spokes; nil means
 	// unfilled copper is unsupported and refused.
 	paths func(any) ([]pcbSourcePath, error)
+	// skipPoured leaves materialized poured copper out entirely (the request's
+	// ignorePoured): it is neither read nor an obstacle.
+	skipPoured bool
 	// layer, when non-zero, skips single-layer copper on other layers: a
 	// single-layer consumer cannot collide with it, so its geometry need not be
 	// readable. MULTI-layer cutouts are always read.
@@ -326,6 +337,9 @@ func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbB
 		}
 	}
 	for i, raw := range snap.Copper.Poured {
+		if parse.skipPoured {
+			break
+		}
 		m, ok := raw.(map[string]any)
 		if !ok {
 			return out, fmt.Errorf("materialized poured[%d] is not an object", i)
@@ -438,6 +452,9 @@ func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 		report.Reasons = pcbRouteReasons(err)
 		return err
 	}
+	if in.IgnorePoured {
+		report.Limitations = append(report.Limitations, pcbRouteIgnorePouredLimitation)
+	}
 	result, err := pcbrouting.Solve(ctx, r, clear)
 	report.Search = &result
 	if err != nil {
@@ -445,7 +462,7 @@ func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 		return err
 	}
 	if result.Status != pcbrouting.Found {
-		report.Reasons = []string{result.Reason}
+		report.Reasons = []string{pcbRouteSearchHint(result.Reason, in, snap)}
 		return fmt.Errorf("route search incomplete: %s", result.Reason)
 	}
 	report.Status = "pass"
@@ -481,4 +498,17 @@ func checkPCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 	report.Status = "pass"
 	report.LengthMil, report.Bends = pcbrouting.Metrics(c.Points)
 	return nil
+}
+
+// pcbRouteSearchHint turns a bare search reason into what to change next.
+func pcbRouteSearchHint(reason string, in pcbRouteRequest, snap *boardSnapshot) string {
+	switch reason {
+	case "grid-limit":
+		return fmt.Sprintf("grid-limit: the search box (endpoint span + 2 × maxDetourMil %.0f, at stepMil %.3g) exceeds the solver's cell cap; lower maxDetourMil or raise stepMil", in.MaxDetourMil, in.StepMil)
+	case "no-path-within-bounds":
+		if !in.IgnorePoured && snap != nil && len(snap.Copper.Poured) > 0 {
+			return "no-path-within-bounds: other-net poured copper on this layer is an obstacle; if the pours will be rebuilt after routing, retry with \"ignorePoured\": true"
+		}
+	}
+	return reason
 }

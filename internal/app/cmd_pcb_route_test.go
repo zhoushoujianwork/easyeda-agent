@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,6 +347,47 @@ func TestPCBRouteFlattensCurvedPourConservatively(t *testing.T) {
 	s.Copper.Poured = []any{map[string]any{"primitiveId": "a", "net": "A", "layer": 1.0, "fills": []any{map[string]any{"id": "f1", "source": bulge, "fill": true, "lineWidth": 0.0}}}}
 	if rep := newPCBRouteReport(nil, nil); solvePCBRoute(context.Background(), in, s, &rep) != nil || rep.Status != "pass" {
 		t.Fatalf("same-net curved pour: %+v", rep)
+	}
+}
+
+// Blue Pill (2026-12-10): a board-wide GND pour left no channel on TOP, so
+// every signal net was no-path-within-bounds. ignorePoured treats pours as
+// rebuildable and says so; the default stays conservative and names the way out.
+func TestPCBRouteIgnorePouredAndSearchHints(t *testing.T) {
+	poly := []any{140.0, 70.0, "L", 160.0, 70.0, 160.0, 90.0, 140.0, 90.0, 140.0, 70.0}
+	pour := []any{map[string]any{"primitiveId": "gnd", "net": "GND", "layer": 1.0, "fills": []any{map[string]any{"id": "f1", "source": poly, "fill": true, "lineWidth": 0.0}}}}
+	in, s := routeSolverFixture()
+	s.Copper.Poured = pour
+	in.IgnorePoured = true
+	rep := newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err != nil || rep.Status != "pass" || math.Abs(rep.LengthMil-200) > 1e-6 {
+		t.Fatalf("ignorePoured still detoured: %+v %v", rep, err)
+	}
+	if !strings.Contains(strings.Join(rep.Limitations, "\n"), "rebuild every pour") {
+		t.Fatalf("limitation missing: %v", rep.Limitations)
+	}
+	check := newPCBRouteReport(nil, nil)
+	if err := checkPCBRoute(context.Background(), in, s, rep, &check); err != nil || check.Status != "pass" {
+		t.Fatalf("independent check: %s %v", check.Status, err)
+	}
+
+	// A pour that walls off the route names ignorePoured.
+	in, s = routeSolverFixture()
+	in.MaxDetourMil = 5
+	s.Copper.Poured = []any{map[string]any{"primitiveId": "gnd", "net": "GND", "layer": 1.0, "fills": []any{map[string]any{"id": "f1",
+		"source": []any{145.0, 0.0, "L", 155.0, 0.0, 155.0, 200.0, 145.0, 200.0, 145.0, 0.0}, "fill": true, "lineWidth": 0.0}}}}
+	rep = newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || len(rep.Reasons) != 1 || !strings.Contains(rep.Reasons[0], "ignorePoured") {
+		t.Fatalf("walled-off pour: %+v %v", rep.Reasons, err)
+	}
+
+	// grid-limit says which knob to turn.
+	in, s = routeSolverFixture()
+	in.StepMil, in.MaxDetourMil = 1, 2000
+	s.Copper.Lines = []any{map[string]any{"primitiveId": "wall", "net": "OTHER", "layer": 1.0, "startX": 150.0, "startY": 65.0, "endX": 150.0, "endY": 95.0, "lineWidth": 4.0}}
+	rep = newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || len(rep.Reasons) != 1 || !strings.Contains(rep.Reasons[0], "lower maxDetourMil or raise stepMil") {
+		t.Fatalf("grid-limit hint: %+v %v", rep.Reasons, err)
 	}
 }
 
