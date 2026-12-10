@@ -88,6 +88,9 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 这样写入走线后**必须重建全部铺铜**，再 save → reload → fresh dump → 原生 DRC。`grid-limit` 表示
 搜索框（端点跨度 + 2×`maxDetourMil`，按 `stepMil` 划格）超过上限：调小 `maxDetourMil` 或调大 `stepMil`。
 结果包含原始板文件与需求 SHA256、候选路径、搜索状态和 `preview` 路径；复验要求同一输入文件版本。
+请求容错：`layer` 写 `1`/`2` 或 `"TOP"`/`"BOTTOM"` 均可；不给 `--out` 时报告写在请求旁
+（`req.json` → `req.solve.json` / `req.check.json`，另有同名 `.svg`）；搜索格数超上限时自动按 0.5 mil 阶梯放大
+`stepMil` 重搜一次，并在 `limitations` 写明实际步长（粗网格可能漏过窄通道，需要细搜就调小 `maxDetourMil`）。
 `pass` 仅证明该端点对在声明规则下的离线路径，不能代替整板连通、差分/阻抗、回流或官方 DRC。
 有限搜索失败与预算耗尽均输出 incomplete 和非零退出码；报告不包含可直接执行的写入队列。
 应用候选后仍须 typed 写入、save → reload → fresh dump → 原生 DRC；整板布线遵守[写入授权](../SKILL.md#设计与执行边界)。
@@ -139,6 +142,21 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 4. `pcb autoroute --ignore-net <已布网络>`（官方路由器）。
 5. `pcb save` → `doc reload` → `pcb drc --json` → `pcb route-diagnose --drc`。
 6. 未通网络按诊断回到布局或扇出。
+
+### 增量补线：保留已布好的铜，只补剩下的
+
+已布出的铜就是进度。整板拆光重来会把已有成果和时间一起丢掉（RP2040 实测：布到 269 段、35 孔后两次全拆，
+再跑整板 `autoroute`，2 小时内 0 根铜落盘）。规则：
+
+- **每轮布线后先落盘**：`pcb save` → `doc reload` → `pcb drc --json`，以 `Connection Error` 列出的网络为“待补清单”。
+  拆线、换策略或长时间作业之前都必须先存一次，取消或超时才不会把成果带走。
+- **只补待补清单**：逐网 `pcb route solve`（两层板加 `"maxVias": 2`，搜索失败按报告提示调参），把候选的每段 leg 与过孔写入；
+  或 `pcb autoroute --net <待补网…>`（宿主保留全部已有铜）。不要对整板再跑一次 `autoroute` 来“顺便”补几根线。
+- **只拆挡路的线**：某网确实无路时，用 `pcb route-diagnose --drc` 或 `route solve` 的失败预览找出挡住通道的那一两条网，
+  `pcb rip-up --net <这些网>` 后先布失败网、再补被拆的网。禁止 `pcb rip-up` 不带 `--net`（全板）作为常规手段；
+  整板重来只在布局本身要改时做，并写明理由。
+- **给长作业设止损**：整板 `autoroute` 单次超过 5 分钟且宿主报告布通率低于 50%，取消并回到逐网补线，
+  不再重复整板作业。
 
 `pcb fanout --escapes escapes.json --board board.json --project-uuid <uuid> [--dry-run] [--lock=false]`
 把 `status=pass` 的 escape-plan 预留路径写成真实走线与过孔。`escapes.boardSemanticSha256` 必须等于

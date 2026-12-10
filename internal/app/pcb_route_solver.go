@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -30,6 +32,44 @@ type pcbRouteRequest struct {
 	// that many new through vias of the measured via rule; Layer is then the
 	// layer tried first. 0 keeps the single-layer, zero-via contract.
 	MaxVias int `json:"maxVias,omitempty"`
+}
+
+// UnmarshalJSON accepts layer as 1/2 or the names agents naturally write
+// ("TOP", "BOTTOM", "1", "2"); unknown fields stay an error, as before.
+func (r *pcbRouteRequest) UnmarshalJSON(raw []byte) error {
+	type plain pcbRouteRequest
+	var aux struct {
+		plain
+		Layer json.RawMessage `json:"layer"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return err
+	}
+	*r = pcbRouteRequest(aux.plain)
+	r.Layer = 0
+	if len(aux.Layer) == 0 || string(aux.Layer) == "null" {
+		return nil
+	}
+	var n int
+	if err := json.Unmarshal(aux.Layer, &n); err == nil {
+		r.Layer = n
+		return nil
+	}
+	var name string
+	if err := json.Unmarshal(aux.Layer, &name); err != nil {
+		return fmt.Errorf("layer must be 1, 2, \"TOP\" or \"BOTTOM\"")
+	}
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "1", "TOP", "TOPLAYER", "TOP_LAYER", "F.CU":
+		r.Layer = 1
+	case "2", "BOTTOM", "BOTTOMLAYER", "BOTTOM_LAYER", "B.CU":
+		r.Layer = 2
+	default:
+		return fmt.Errorf("layer %q must be 1, 2, \"TOP\" or \"BOTTOM\"", name)
+	}
+	return nil
 }
 
 // pcbRouteIgnorePouredLimitation is reported whenever IgnorePoured is set.
@@ -579,6 +619,13 @@ func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 		report.Limitations = append(report.Limitations, pcbRouteIgnorePouredLimitation)
 	}
 	result, err := pcbrouting.Solve(ctx, r, clear)
+	if err == nil && result.Reason == "grid-limit" {
+		if step := pcbrouting.FitGridStep(r.From, r.To, r.Step, r.MaxDetour); step > r.Step {
+			report.Limitations = append(report.Limitations, pcbRouteStepRaised(r.Step, step))
+			r.Step = step
+			result, err = pcbrouting.Solve(ctx, r, clear)
+		}
+	}
 	report.Search = &result
 	if err != nil {
 		report.Reasons = []string{err.Error()}
@@ -610,6 +657,13 @@ func solvePCBRouteLayers(ctx context.Context, in pcbRouteRequest, snap *boardSna
 		report.Limitations = append(report.Limitations, pcbRouteIgnorePouredLimitation)
 	}
 	result, err := pcbrouting.SolveLayers(ctx, r, clear, via)
+	if err == nil && result.Reason == "grid-limit" {
+		if step := pcbrouting.FitGridStep(r.From, r.To, r.Step, r.MaxDetour); step > r.Step {
+			report.Limitations = append(report.Limitations, pcbRouteStepRaised(r.Step, step))
+			r.Step = step
+			result, err = pcbrouting.SolveLayers(ctx, r, clear, via)
+		}
+	}
 	report.LayerSearch = &result
 	if err != nil {
 		report.Reasons = []string{err.Error()}
@@ -700,6 +754,12 @@ func checkPCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 	report.Status = "pass"
 	report.LengthMil, report.Bends = pcbrouting.Metrics(c.Points)
 	return nil
+}
+
+// pcbRouteStepRaised records an automatic grid coarsening. route check does
+// not re-search, so the coarser step needs no matching change there.
+func pcbRouteStepRaised(from, to float64) string {
+	return fmt.Sprintf("search grid exceeded the cell cap at stepMil %.4g; searched at stepMil %.4g instead (a coarser grid can miss narrow channels: lower maxDetourMil to search finer)", from, to)
 }
 
 // pcbRouteSearchHint turns a bare search reason into what to change next.
