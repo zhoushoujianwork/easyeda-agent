@@ -43,8 +43,11 @@
   11.8 mil 与 10 mil，不能互相代替。`rules.spacingMil` 列出全部格值，`rules.spacingSource` 记录路径与单位。
 - 直边 POLYGON 焊盘按绝对坐标精确参与净距；含 ARC 边的不近似，报 unsupported。
 - 带孔焊盘按 `holeGeometry`（mil）与 Hole↔Track 规则参与净距，同网金属化孔除外；孔偏移或
-  旋转未采集、偏移超出 ±0.001 浮点噪声（单位未核实）、孔旋转不是 π/2 整数倍弧度时为 unknown
-  （现场 USB-C 槽孔偏移 ±0.0007、竖向旋转恰为 π/2）。SLOT 的孔长是总长（同 OVAL），按跑道形建模：脊长 = 孔长 − 孔径（现场 `["SLOT", 3.1496, 5.9055]` = 0.8 × 1.5 mm，与 Excellon 槽端点相距 0.70 mm 一致，#404）。
+  旋转未采集、偏移超出 ±0.01 噪声（单位未核实）、孔旋转不是整 90°（弧度 kπ/2 或角度 k·90 均可）时为 unknown。
+  宿主的钻孔元组单位变过：早期为 10 mil（`["SLOT", 3.1496, 5.9055]`），2026-12-10 起同一 USB-C 槽孔读作
+  mil（`["SLOT", 31.496, 59.055]`，孔旋转读作 90，偏移 ±0.003–0.007，Excellon 槽孔与焊盘中心差 ≤0.0013 mm）；
+  按焊盘铜箔尺寸逐个判定单位（`pcbmodel.DrillTupleMil`：孔不可能比焊盘大），两种单位都说不通或缺焊盘尺寸时为 unknown。
+  SLOT 的孔长是总长（同 OVAL），按跑道形建模：脊长 = 孔长 − 孔径（0.8 × 1.5 mm 槽与 Excellon 槽端点相距 0.70 mm 一致，#404）。
 - `pcb check` 的铜到板边按板框中心线（`centerlineBBox`）量，与原生 DRC 一致；渲染外框含板框线宽。
 - 任何无法精确测量的焊盘或孔逐项写入 `reasons` 并返回 `incomplete`，不再只报第一项拒绝整板。
 - 封装内部的槽孔区、禁布区和填充官方接口不暴露（快照 `unsupported.footprintNonPadPrimitives`），

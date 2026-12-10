@@ -215,9 +215,9 @@
           "rotation": 0.0,
           "padType": 0,
           "shape": [
-            "ELLIPSE",
-            10,
-            10
+            "OVAL",
+            47.2,
+            78.7
           ],
           "specialPad": [],
           "hole": [
@@ -238,8 +238,8 @@
           "holeOffsetY": -0.0003,
           "holeRotation": 1.5707963267948966,
           "metallization": true,
-          "width": 10,
-          "height": 10
+          "width": 47.2,
+          "height": 78.7
         }
       ]
     },

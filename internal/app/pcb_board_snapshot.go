@@ -55,10 +55,10 @@ type boardPad struct {
 	PadType       int      `json:"padType,omitempty"` // 0=NORMAL 1=TEST 2=MARK_POINT
 	Shape         any      `json:"shape,omitempty"`
 	SpecialPad    any      `json:"specialPad,omitempty"`
-	Hole          any      `json:"hole,omitempty"`         // raw drill tuple, 10 mil units; see enclosure.PadHoleMM
+	Hole          any      `json:"hole,omitempty"`         // raw drill tuple, 10 mil or mil; see pcbmodel.DrillTupleMil
 	HoleOffsetX   *float64 `json:"holeOffsetX,omitempty"`  // raw, unit unverified
 	HoleOffsetY   *float64 `json:"holeOffsetY,omitempty"`  // raw, unit unverified
-	HoleRotation  *float64 `json:"holeRotation,omitempty"` // degrees relative to the pad
+	HoleRotation  *float64 `json:"holeRotation,omitempty"` // relative to the pad, radians or degrees; see pcbHoleRotationDeg
 	Metallization *bool    `json:"metallization,omitempty"`
 	// Derived at capture time only (pcb_pad_geometry.go); consumers recompute
 	// from the raw fields above rather than trusting a stored projection.
