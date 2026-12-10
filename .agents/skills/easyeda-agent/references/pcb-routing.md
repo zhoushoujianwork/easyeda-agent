@@ -137,11 +137,31 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 细间距板按固定顺序走，每步都以回读为准，不放宽规则：
 
 1. `pcb routability` 通过（`fail` 先回布局，`incomplete` 先补几何）。
-2. `pcb route-critical`：电源与差分对先布并锁定。
+2. `pcb route-critical`：电源与差分对先布并锁定（硬性顺序，见下节“电源与差分先行”）。
 3. 有细间距器件时：`pcb escape-plan` → `pcb fanout`。
 4. `pcb autoroute --ignore-net <已布网络>`（官方路由器）。
 5. `pcb save` → `doc reload` → `pcb drc --json` → `pcb route-diagnose --drc`。
 6. 未通网络按诊断回到布局或扇出。
+
+### 电源与差分先行（硬性顺序）
+
+信号线占满通道后，电源干线就没有路了（RP2040 实测：先补信号、电源放最后，2 小时到点时 3V3 还剩 26 条、
+GND 17 条、VBUS 7 条未连通；USB 差分没声明约束，两线长度差 652 mil）。所以每块板都按下面的顺序走，
+上一步的验收没过，不开始下一步：
+
+1. **列出电源网和差分对**：从 `pcb nets` 和原理图取全部电源网（VBUS、VSYS、3V3、1V1 这类，含 LDO 输入输出）
+   和成对的高速网（USB_DP/USB_DM 等）；GND 单列。
+2. **声明差分对**：`pcb diff-pair create --name USB --positive <P> --negative <N>`（见下文“Length constraints”），
+   必须在任何该网的走线之前建好。
+3. **先布电源干线**：`pcb autoroute --net <全部电源网>` 或逐网 `pcb route solve`，线宽按电流取（干线不细于 20 mil，
+   需求另有要求从需求）；两层板的 GND 用 `pcb power-pour` 铺铜，并在小器件 GND 焊盘旁打回流过孔。
+   验收：`pcb save` → `doc reload` → `pcb drc --json`，`Connection Error` 里不再出现任何电源网；
+   GND 只允许剩下铺铜重铺后能连上的孤岛，并写明数量。
+4. **再布差分对**：两根一起布（`route-critical` 或 `autoroute --net <P>,<N>`），并行走、少换层；
+   `pcb report` 的 `skew` 在需求给的上限内，需求没给时 USB 按不超过 50 mil 验收，超了就改线，不进入下一步。
+5. **最后补普通信号**：按下节“增量补线”只补剩下的网，`--ignore-net` 或保留已有铜，不动前面布好的电源和差分。
+
+时间或预算有限时也按这个顺序取舍：宁可留几根普通信号未布，也不留电源网未通。
 
 ### 增量补线：保留已布好的铜，只补剩下的
 
