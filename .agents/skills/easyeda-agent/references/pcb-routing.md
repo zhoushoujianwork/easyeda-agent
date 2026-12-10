@@ -24,10 +24,11 @@
 
 ### Routing (copper tracks + vias)
 
-### 离线单层寻路与独立复验
+### 离线寻路（单层或经过孔换层）与独立复验
 
 `easyeda pcb route solve --board board.json --from request.json --out plan.json`
-读取 `pcb dump --include-copper` 快照，使用共用 Go 内核计算单层零过孔路径。
+读取 `pcb dump --include-copper` 快照，使用共用 Go 内核计算端点对路径：默认单层零过孔；
+请求加 `"maxVias": N`（1–4）后可经新过孔在 TOP/BOTTOM 间换层。
 `easyeda pcb route check --board board.json --from request.json --plan plan.json --out check.json`
 按独立需求重查端点、网、层、线宽、45°方向/转向、绕行边界和整段净距，不重新求解。
 两条命令均纯离线，不连接或写入编辑器；用户只需现有 easyeda CLI。
@@ -62,7 +63,23 @@
  "from":"U1.1","to":"J1.1","stepMil":5,"maxDetourMil":100,"maxStates":100000}
 ```
 
-板级规则必须来自真实读取；铜清单和精确几何必须完整。当前 CLI 只支持 TOP/BOTTOM，
+**换层（`maxVias`）**：单层报 `no-path-within-bounds` 且提示 `"maxVias": 2` 时，说明这一层的通道已被占满，
+加 `"maxVias": 2` 重跑即可让线在 TOP/BOTTOM 间换层（`layer` 为优先起始层）。规则：
+
+- 过孔尺寸取快照实测的 `rules.viaDiameterMil` / `viaDrillMil`，读不到时 incomplete；
+  过孔要离开所有焊盘（含同网，不做盘中孔）、各层铜、他网钻孔、槽孔与板边，新过孔之间至少隔
+  `直径 + 净距`。孔到孔间距未建模，以原生 DRC 为准。
+- 每个过孔按 `max(50, 4×过孔直径)` mil 计价：同层绕一点能通就不打孔；两端都是贴片焊盘时一般要两个孔，
+  插件焊盘可在另一层直接收尾。
+- 换层时会读取**所有层**的铺铜/填充几何（过孔穿过全部层），所以任一层铺铜含不可读几何时会 incomplete；
+  `ignorePoured` 同样对所有层生效。
+- 结果 `candidate` 不再给 `points`，改给 `legs: [{layer, points}]` 与
+  `vias: [{x, y, diameterMil, drillMil}]`，`newVias` 为新增过孔数；`legs[i]` 终点就是 `vias[i]`。
+  写入时每段 leg 在其层用 `pcb track` 逐段写、每个过孔用 `pcb via --x --y --net --hole --diameter` 写，
+  再 save → reload → fresh dump → 原生 DRC。`route check` 按同一请求复验每层每段与每个过孔位置及尺寸。
+- 预览 SVG 背景只画 `layer` 那一层的铜；另一层的 leg 用橙色、过孔用黄色圆点标出。
+
+板级规则必须来自真实读取；铜清单和精确几何必须完整。当前 CLI 只在 TOP/BOTTOM 走线（过孔为通孔），
 RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和多边形开槽。铜区描边宽度
 计入净距；铺铜/静态填充/热焊盘辐条的圆弧按弦线展开并加宽误差（见上）。
 缺测或未知形状输出 incomplete，不退化为 bbox/空障碍。

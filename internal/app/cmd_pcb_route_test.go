@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting"
 )
 
 func routeSolverFixture() (pcbRouteRequest, *boardSnapshot) {
@@ -438,4 +441,91 @@ func TestPCBRouteThermalSpokes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A TOP-only wall between the pads: single-layer search names maxVias, and
+// maxVias 2 crosses on BOTTOM through two vias of the measured via rule.
+func TestPCBRouteLayersCrossWallThroughVias(t *testing.T) {
+	wall := func(layer float64) map[string]any {
+		return map[string]any{"primitiveId": fmt.Sprintf("wall%v", layer), "net": "OTHER", "layer": layer, "startX": 150.0, "startY": 20.0, "endX": 150.0, "endY": 180.0, "lineWidth": 4.0}
+	}
+	in, s := routeSolverFixture()
+	s.Copper.Lines = []any{wall(1)}
+	rep := newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || len(rep.Reasons) != 1 || !strings.Contains(rep.Reasons[0], `"maxVias": 2`) {
+		t.Fatalf("single-layer hint: %+v %v", rep.Reasons, err)
+	}
+
+	in.MaxVias = 2
+	rep = newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err != nil || rep.Status != "pass" {
+		t.Fatalf("layered solve: %+v %v", rep, err)
+	}
+	c := rep.Candidate
+	if rep.NewVias != 2 || len(c.Legs) != 3 || c.Legs[1].Layer != 2 || len(c.Points) != 0 || c.Vias[0].DiameterMil != 16 || c.Vias[0].DrillMil != 8 {
+		t.Fatalf("want TOP→BOTTOM→TOP with two 16/8 vias: %+v", c)
+	}
+	for _, v := range c.Vias {
+		if math.Abs(v.X-150) < 8+5+2 {
+			t.Fatalf("via %v sits on the TOP wall", v)
+		}
+	}
+	if !strings.Contains(strings.Join(rep.Limitations, "\n"), "drill-to-drill") {
+		t.Fatalf("layered limitation missing: %v", rep.Limitations)
+	}
+	check := newPCBRouteReport(nil, nil)
+	if err := checkPCBRoute(context.Background(), in, s, rep, &check); err != nil || check.Status != "pass" || check.NewVias != 2 {
+		t.Fatalf("independent check: %+v %v", check, err)
+	}
+
+	// The check re-derives the via rule and the leg layers.
+	tampered := rep
+	cc := *c
+	cc.Vias = append([]pcbRouteVia(nil), c.Vias...)
+	cc.Vias[0].DiameterMil = 12
+	tampered.Candidate = &cc
+	if err := checkPCBRoute(context.Background(), in, s, tampered, &check); err == nil {
+		t.Fatal("check accepted a via smaller than the measured rule")
+	}
+	cc = *c
+	cc.Legs = append([]pcbrouting.LayerLeg(nil), c.Legs...)
+	cc.Legs[1].Layer = 1
+	tampered.Candidate = &cc
+	if err := checkPCBRoute(context.Background(), in, s, tampered, &check); err == nil {
+		t.Fatal("check accepted a middle leg moved onto the walled TOP layer")
+	}
+
+	// Walls on both layers leave no route; a missing via rule is incomplete.
+	s.Copper.Lines = []any{wall(1), wall(2)}
+	rep = newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || rep.Status != "incomplete" {
+		t.Fatalf("both layers walled: %+v %v", rep, err)
+	}
+	s.Copper.Lines = []any{wall(1)}
+	s.Rules.ViaDiameterMil = 0
+	rep = newPCBRouteReport(nil, nil)
+	if err := solvePCBRoute(context.Background(), in, s, &rep); err == nil || rep.Status != "incomplete" || !strings.Contains(strings.Join(rep.Reasons, ";"), "via drill/diameter") {
+		t.Fatalf("missing via rule: %+v %v", rep, err)
+	}
+}
+
+func TestPCBRouteLayersCLIRoundTripAndPreview(t *testing.T) {
+	in, s := routeSolverFixture()
+	in.MaxVias = 2
+	s.Copper.Lines = []any{map[string]any{"primitiveId": "wall", "net": "OTHER", "layer": 1.0, "startX": 150.0, "startY": 20.0, "endX": 150.0, "endY": 180.0, "lineWidth": 4.0}}
+	dir := t.TempDir()
+	board, request := filepath.Join(dir, "board.json"), filepath.Join(dir, "request.json")
+	plan, check := filepath.Join(dir, "plan.json"), filepath.Join(dir, "check.json")
+	writeRouteJSON(t, board, s)
+	writeRouteJSON(t, request, in)
+	var stdout, stderr bytes.Buffer
+	for _, args := range [][]string{
+		{"--host", "127.0.0.1", "--ports", "1", "pcb", "route", "solve", "--board", board, "--from", request, "--out", plan},
+		{"--host", "127.0.0.1", "--ports", "1", "pcb", "route", "check", "--board", board, "--from", request, "--plan", plan, "--out", check},
+	} {
+		if code := Run(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("code %d: %s", code, stderr.String())
+		}
+	}
+	requireRouteSVG(t, filepath.Join(dir, "plan.svg"), "PASS", "leg 1 route (layer 2)", "new via 0", "vias 2")
 }

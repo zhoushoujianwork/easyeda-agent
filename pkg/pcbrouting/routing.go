@@ -3,7 +3,8 @@
 // must use the same unit. The caller supplies measured geometry and design rules
 // through SegmentClear, including trace width, layer and copper-edge clearance.
 //
-// This kernel currently finds one single-layer, zero-via path. It does not claim
+// Solve finds one single-layer, zero-via path; SolveLayers may change layers
+// through a bounded number of new vias. Neither claims
 // whole-board connectivity, global optimality, differential-pair or return-path
 // correctness. Search exhaustion is not a proof that a physical board is unroutable.
 package pcbrouting

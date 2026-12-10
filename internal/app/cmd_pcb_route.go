@@ -14,7 +14,7 @@ import (
 
 // No appConfig is accepted. These commands cannot dispatch an editor action.
 func newPcbRouteCmd(stdout, stderr io.Writer) *cobra.Command {
-	group := &cobra.Command{Use: "route", Short: "Offline single-layer path solving and independent checking"}
+	group := &cobra.Command{Use: "route", Short: "Offline endpoint-pair path solving (single layer, or TOP/BOTTOM with new vias) and independent checking"}
 	for _, mode := range []string{"solve", "check"} {
 		var boardPath, fromPath, planPath, outPath string
 		cmd := &cobra.Command{
@@ -24,7 +24,13 @@ func newPcbRouteCmd(stdout, stderr io.Writer) *cobra.Command {
 request (mil, y-UP): net, layer, widthMil, from/to as designator.pad,
 stepMil, maxDetourMil, maxStates, units; optional ignorePoured treats poured
 copper as rebuildable (rebuild every pour after applying, then native DRC).
-TOP/BOTTOM single-layer, zero new vias.
+Default: one TOP or BOTTOM layer, zero new vias. Optional maxVias (1..4) lets
+the route change between TOP and BOTTOM through new through vias sized by the
+measured via rule ("layer" is tried first; a single-layer route is preferred
+unless a via saves more than max(50, 4 × via diameter) mil). The candidate then
+carries legs[{layer, points}] and vias[{x, y, diameterMil, drillMil}]
+instead of points: write each leg with pcb track on its layer and each via
+with pcb via, then save → reload → fresh dump → native DRC.
 The shared Go package performs bounded direction-aware search; exact measured
 geometry supplies clearance. Missing geometry and exhausted searches remain
 incomplete. This is an offline endpoint-pair proof, not whole-board autorouting
@@ -33,7 +39,8 @@ Reports are written even for rejected candidates and incomplete searches; only
 pass exits zero. A same-name SVG preview is always rendered beside the JSON.
 Check verifies provenance and geometry without rerunning solve.`,
 			Example: `  easyeda pcb route solve --board board.json --from request.json --out plan.json
-  easyeda pcb route check --board board.json --from request.json --plan plan.json --out check.json`,
+  easyeda pcb route check --board board.json --from request.json --plan plan.json --out check.json
+  # request.json with "maxVias": 2 lets the route hop to BOTTOM and back`,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				if boardPath == "" || fromPath == "" || outPath == "" || mode == "check" && planPath == "" {
 					return fmt.Errorf("--board, --from, --out and (for check) --plan are required")
