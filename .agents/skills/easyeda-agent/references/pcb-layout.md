@@ -149,6 +149,13 @@ Region/keepout 是附加约束，不是换模型的理由。既有器件已经�
 保留当前视口。截图为空、上下文不匹配或 typed 渲染不可用时，记录 `unsupported/incomplete` 并
 停止完成声明，不能手工截图补齐。正式复核图必须在属性视图恢复后生成。
 
+进入两轮自检前先做一次**一键整理**：`easyeda pcb tidy` 出方案（默认不写入），审阅移动表、
+残留冲突和被护栏留在原位的件后 `pcb tidy --apply`。它按完整包络（含丝印外框与位号）把重叠和
+不足 20mil（0.5mm，手焊 profile 更大时取大）的器件以最小位移推开，再把小件沿同网邻居收紧；
+锁定件、连接器、安装孔、天线和虚拟组成员不动，lint 判为有意堆叠的成对关系不拆。写入后它会
+新回读复核，变坏即回滚。残留冲突或超出位移预算的件说明这一区需要重排（`auto-place`/
+`place-constrained` 或修参数重算），不能当通过。整理在布线之前做：板上已有走线时默认拒绝写入。
+
 两轮自检是连续的“未修正通过”，不组成 workflow/stage 许可：
 
 - **第 1 轮：集成视觉检查。** 对整板图检查空间利用、板边/插拔方向、模块关系、禁区、器件
@@ -206,12 +213,21 @@ Layout 未完成或复核包存在未完成项时，不开始上述例外之外�
 
 ### Layout adjustment (deterministic — EasyEDA exposes no align/grid API)
 
+- `easyeda pcb tidy` — **一键整理布局**（推开重叠、留够焊接间距、收紧松散小件）。
+  `layout-lint` 的 overlap/tight 按焊盘判、DRC 不查器件本体，所以“外框/本体压在一起”的板会
+  通过检查；tidy 按完整渲染包络判并修。默认只出方案，`--apply` 写入后新回读复核（包络冲突、
+  blocking、`pcb check` finding 任一变坏即回滚并回读证实）。`--gap` 改包络间距（默认 20mil，
+  或 assembly profile 更大的 min-gap），`--max-shift` 单件位移预算（默认 400mil，超出整件留原位），
+  `--no-compact` 只推开不收紧，`--fixed U1,J2` 追加不动件，`--move-connectors` 放开板边件，
+  `--board dump.json` 对 dump 离线出方案。只平移不旋转；已有走线时拒绝 `--apply`（`--allow-routed`
+  放开后须重新布线）。密集的成品板（几百件、按渲染包络大量相擦）会留下残留并大量移动，
+  它面向新生成的布局，不用来“整理”人工定稿的板。
 - `easyeda pcb refine` — **打分驱动的布局精修环(#167 #153)**。读 `pcb layout-score` 逐维归因,
   对最弱维下确定性变换,每步后复核,`pcb check` 新增 finding 或综合分下降即**回滚该步**。
   **默认 dry-run,`--apply` 才落笔**;不可动集合取锁定件和本轮参数中明确的固定件，
   `--max-shift` 超限剔除不截断、回读证实才算 restored。当前唯一变换器 grid-snap→tidy
   (`--grid` 默认 5mil);**blocking(重叠/短路/出板框)不归它管**——先
-  `place-constrained` 等 typed 合法化动作清掉再精修；能力不足时报告 blocking 并补工具。真机环实测:65.2[blocked]→清 blocking→refine→78.6[good]。
+  `pcb tidy` / `place-constrained` 等 typed 合法化动作清掉再精修；能力不足时报告 blocking 并补工具。真机环实测:65.2[blocked]→清 blocking→refine→78.6[good]。
 - `easyeda pcb group create/add/remove/ungroup/list/move` — **虚拟编组(#173,`mode: "virtual"`)**。
   官方扩展 API 没有器件编组接口：UI 里建的组 CLI 读不到，CLI 建的组 UI 里也看不到，不得声称支持原生组。
   关系按**当前 PCB 的 documentUuid** 存进工程 workflow 状态（与原理图组同表、`kind=pcb`，多板不串组），

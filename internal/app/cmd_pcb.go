@@ -3219,6 +3219,8 @@ external router (Freerouting) would route under the antenna. The result reports
 	pcb.AddCommand(newPcbModuleOwnedCmd(stdout, stderr))
 	// ── refine: 打分驱动的精修环（默认 dry-run，按步回滚）──────────────────────
 	pcb.AddCommand(newPcbRefineCmd(cfg, &window, stdout, stderr))
+	// ── tidy: 一键整理布局（推开重叠、留焊接间距、收紧；默认 dry-run）────────────
+	pcb.AddCommand(newPcbTidyCmd(cfg, &window, stdout, stderr))
 	// ── autoroute: the official router by default; an external engine on request ─
 	// Default: eda.pcb_Document.autoRouting (pcb.route.auto), existing copper kept.
 	// With --router / FREEROUTING_CMD: export DSN → external engine → import SES → DRC.
