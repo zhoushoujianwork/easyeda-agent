@@ -1,8 +1,10 @@
 # easyeda-agent MCP
 
-Local stdio MCP adapter over the existing `easyeda` CLI/daemon. It exposes 12
+Local stdio MCP adapter over the existing `easyeda` CLI/daemon. It exposes 15
 tools: connection health, action discovery, one tool for each of the seven safe
-action domains, circuit blocks, the guarded workflow state machine, and project transfer. The
+action domains, circuit blocks, the guarded workflow state machine, project transfer,
+and three PCB layout/routing composites (`easyeda_pcb_layout_lint`, `easyeda_pcb_tidy`,
+`easyeda_pcb_autoroute`). The
 arbitrary-JavaScript debug domain is deliberately not exposed.
 
 ```bash
@@ -29,6 +31,23 @@ After registration, restart the MCP client so it discovers the new server. Run
 `easyeda_health` first, then use `easyeda_actions` to select the exact typed
 action. The Skill's inspect-before-mutate, save, reload, DRC, and workflow-gate
 rules continue to apply to MCP calls.
+
+## PCB layout and routing tools
+
+These wrap CLI composites so an agent can plan **and apply** layout work, not
+only a person in the desktop panel. All three require `project` and a PCB `doc`.
+
+- `easyeda_pcb_layout_lint` (read-only): pad-level overlap/short/off-board,
+  spacing and ratsnest crossings. Run before routing.
+- `easyeda_pcb_tidy`: one-click tidy. `apply:false` (default) returns the move
+  plan; `apply:true` pushes overlapping envelopes apart to `gapMil` (default
+  20 mil), pulls loose small parts toward their neighbours, re-reads and rolls
+  back on regression. Refuses a routed board unless `allowRouted`.
+- `easyeda_pcb_autoroute`: the official router on the named `nets` (one or two
+  per call); existing copper is kept.
+
+Every write still ends with save → reload → fresh readback (and DRC after
+routing); MCP hosts should show these as destructive tools for approval.
 
 ## DeepSeek Harness (DSH) 集成
 

@@ -222,6 +222,8 @@ Layout 未完成或复核包存在未完成项时，不开始上述例外之外�
   `--board dump.json` 对 dump 离线出方案。只平移不旋转；已有走线时拒绝 `--apply`（`--allow-routed`
   放开后须重新布线）。密集的成品板（几百件、按渲染包络大量相擦）会留下残留并大量移动，
   它面向新生成的布局，不用来“整理”人工定稿的板。
+  通过 MCP 接入时对应 `easyeda_pcb_tidy`（`apply:false` 出方案、`apply:true` 写入），布线前事实检查用
+  `easyeda_pcb_layout_lint`，按网布线用 `easyeda_pcb_autoroute`；三者都必须给 project 与 PCB doc。
 - `easyeda pcb refine` — **打分驱动的布局精修环(#167 #153)**。读 `pcb layout-score` 逐维归因,
   对最弱维下确定性变换,每步后复核,`pcb check` 新增 finding 或综合分下降即**回滚该步**。
   **默认 dry-run,`--apply` 才落笔**;不可动集合取锁定件和本轮参数中明确的固定件，
