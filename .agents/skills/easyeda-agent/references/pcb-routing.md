@@ -137,8 +137,8 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 细间距板按固定顺序走，每步都以回读为准，不放宽规则：
 
 1. `pcb routability` 通过（`fail` 先回布局，`incomplete` 先补几何）。
-2. `pcb route-critical`：电源与差分对先布并锁定（硬性顺序，见下节“电源与差分先行”）。
-3. 有细间距器件时：`pcb escape-plan` → `pcb fanout`。
+2. 有细间距器件时：`pcb escape-plan` → `pcb fanout`，先给信号留出线通道。
+3. `pcb route-critical`：电源与差分对先布并锁定（硬性顺序，见下节“电源与差分先行”）。
 4. `pcb autoroute --ignore-net <已布网络>`（官方路由器）。
 5. `pcb save` → `doc reload` → `pcb drc --json` → `pcb route-diagnose --drc`。
 6. 未通网络按诊断回到布局或扇出。
@@ -153,18 +153,22 @@ GND 17 条、VBUS 7 条未连通；USB 差分没声明约束，两线长度差 6
    和成对的高速网（USB_DP/USB_DM 等）；GND 单列。
 2. **声明差分对**：`pcb diff-pair create --name USB --positive <P> --negative <N>`（见下文“Length constraints”），
    必须在任何该网的走线之前建好。
-3. **先布电源干线**：`pcb autoroute --net <全部电源网>` 或逐网 `pcb route solve`，线宽按电流取（干线不细于 20 mil，
+3. **细间距器件先留出线通道**：有 QFN/QFP/BGA 等细间距主控时，先 `pcb escape-plan` → `pcb fanout`
+   把信号（含差分对）引出器件外围，再布电源。电源干线不得贴着细间距器件绕圈、占满其外围一圈的出线区；
+   电源脚就近打孔换层或从器件下方/另一层接入（RP2040 实测：3V3/GND 贴 QFN 走一圈，GPIO 与 USB 出不来，
+   后来把左右两段 3V3 改到底层才布通）。
+4. **再布电源干线**：逐网或一次一两个网 `pcb autoroute --net <电源网>`，或逐网 `pcb route solve`，线宽按电流取（干线不细于 20 mil，
    需求另有要求从需求）；两层板的 GND 用 `pcb power-pour` 铺铜，并在小器件 GND 焊盘旁打回流过孔。
    验收：`pcb save` → `doc reload` → `pcb drc --json`，`Connection Error` 里不再出现任何电源网；
    GND 只允许剩下铺铜重铺后能连上的孤岛，并写明数量。
-4. **再布差分对**：两根一起布（`route-critical` 或 `autoroute --net <P>,<N>`），并行走、少换层；
+5. **再布差分对**：两根一起布（`route-critical` 或 `autoroute --net <P>,<N>`），并行走、少换层；
    `pcb report` 的 `skew` 在需求给的上限内，需求没给时 USB 按不超过 50 mil 验收，超了就改线。
    **退出条件**：差分对最多换两种方法（如 `route-critical`/`autoroute` 一次，`pcb route solve` 加 `"maxVias": 2` 一次），
-   仍 no-path 就停手：用 `pcb route-diagnose --drc` 记下挡路的网和位置，把这对标成“待处理”，进入第 5 步，
+   仍 no-path 就停手：用 `pcb route-diagnose --drc` 记下挡路的网和位置，把这对标成“待处理”，进入第 6 步，
    补信号时用 `--ignore-net` 跳过它。不要在同一对上反复重试（RP2040 实测：主控侧 USB 卡 13 分钟后整轮结束，
    QSPI、晶振、GPIO 一根没布）。
-5. **最后补普通信号**：按下节“增量补线”只补剩下的网，`--ignore-net` 或保留已有铜，不动前面布好的电源和差分。
-6. **回头处理待处理项**：信号补完后回到待处理的差分对，只 `pcb rip-up --net` 诊断点名的挡路网，先布差分、再补被拆的网；
+6. **最后补普通信号**：按下节“增量补线”只补剩下的网，`--ignore-net` 或保留已有铜，不动前面布好的电源和差分。
+7. **回头处理待处理项**：信号补完后回到待处理的差分对，只 `pcb rip-up --net` 诊断点名的挡路网，先布差分、再补被拆的网；
    仍不通就在最终汇报里列出网名、原因和建议（多半要回布局给通道），不要因此删掉已布好的其他铜。
 
 时间或预算有限时也按这个顺序取舍：宁可留几根普通信号未布，也不留电源网未通。
@@ -178,7 +182,7 @@ GND 17 条、VBUS 7 条未连通；USB 差分没声明约束，两线长度差 6
 - **每轮布线后先落盘**：`pcb save` → `doc reload` → `pcb drc --json`，以 `Connection Error` 列出的网络为“待补清单”。
   拆线、换策略或长时间作业之前都必须先存一次，取消或超时才不会把成果带走。
 - **只补待补清单**：逐网 `pcb route solve`（两层板加 `"maxVias": 2`，搜索失败按报告提示调参），把候选的每段 leg 与过孔写入；
-  或 `pcb autoroute --net <待补网…>`（宿主保留全部已有铜）。不要对整板再跑一次 `autoroute` 来“顺便”补几根线。
+  或 `pcb autoroute --net <待补网…>`（宿主保留全部已有铜；一次只给一两个网，6 个以上基本布不出）。不要对整板再跑一次 `autoroute` 来“顺便”补几根线。
 - **只拆挡路的线**：某网确实无路时，用 `pcb route-diagnose --drc` 或 `route solve` 的失败预览找出挡住通道的那一两条网，
   `pcb rip-up --net <这些网>` 后先布失败网、再补被拆的网。禁止 `pcb rip-up` 不带 `--net`（全板）作为常规手段；
   整板重来只在布局本身要改时做，并写明理由。
