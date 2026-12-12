@@ -14,12 +14,13 @@ function readColor(value: unknown): Color {
 const same = (a: Color | null, b: Color | null) => a === null || b === null ? a === b
 	: (['r', 'g', 'b', 'alpha'] as const).every(k => Math.abs(a[k] - b[k]) <= 1e-6);
 
-// The editor reports a network that never had a color set as null (it draws in the default color);
-// undefined means it cannot read the network. Both come back empty from some hosts, so an empty
-// answer counts as "default" only for a network the board actually lists.
+// Null is the editor default. The SDK reserves undefined for an unavailable network.
 async function readNetColor(net: string): Promise<Color | null> {
 	const raw = await eda.pcb_Net.getNetColor(net);
-	if (raw !== null && raw !== undefined) return readColor(raw);
+	if (raw === undefined) {
+		throw new ActionError(ErrorCodes.INVALID_STATE, `Network color is unavailable for ${net}.`);
+	}
+	if (raw !== null) return readColor(raw);
 	const names = await eda.pcb_Net.getAllNetsName();
 	if (Array.isArray(names) && names.includes(net)) return null;
 	throw new ActionError(ErrorCodes.INVALID_STATE, `Network ${net} is not on this board, so its color cannot be read.`);
