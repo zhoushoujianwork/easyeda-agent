@@ -6,6 +6,7 @@ test('color preview is read-only; writes preserve alpha and verify normalized ch
 	let color = { r: 0, g: 0, b: 0, alpha: 0.5 }, writes = 0;
 	(globalThis as any).eda = { pcb_Net: {
 		getNetColor: async () => ({ ...color }),
+		getAllNets: async () => [{ color }],
 		setNetColor: async (_: string, next: typeof color) => { writes++; color = next; return true; },
 	} };
 	try {
@@ -35,6 +36,7 @@ test('silently dropped write and unavailable final readback are partial failures
 		let wrote = false;
 		(globalThis as any).eda = { pcb_Net: {
 			getNetColor: async () => { if (wrote && !drop) throw Error('readback failed'); return {r:0,g:0,b:0,alpha:1}; },
+			getAllNets: async () => [],
 			setNetColor: async () => { wrote = true; return true; },
 		} };
 		try {
@@ -49,6 +51,7 @@ test('a network that never had a color reads as default, takes a color and can b
 	let writes = 0;
 	(globalThis as any).eda = { pcb_Net: {
 		getNetColor: async () => color,
+		getAllNets: async () => [{ color }],
 		getAllNetsName: async () => ['VBUS', 'GND'],
 		setNetColor: async (_: string, next: typeof color) => { writes++; color = next; return true; },
 	} };
@@ -67,6 +70,7 @@ test('an unavailable color read cannot verify a reset even if the net still exis
 	let reads = 0;
 	(globalThis as any).eda = { pcb_Net: {
 		getNetColor: async () => reads++ === 0 ? { r: 0, g: 0, b: 0, alpha: 1 } : undefined,
+		getAllNets: async () => [],
 		getAllNetsName: async () => ['VBUS'],
 		setNetColor: async () => true,
 	} };
@@ -75,5 +79,25 @@ test('an unavailable color read cannot verify a reset even if the net still exis
 		assert.equal(result?.verified, false);
 		assert.equal(result?.partial, true);
 		assert.match(String(result?.readbackError), /unavailable/);
+	} finally { delete (globalThis as any).eda; }
+});
+
+test('byte RGB hosts use native channel units and preserve alpha on set and readback', async () => {
+	let color: { r: number; g: number; b: number; alpha: number } | null = { r: 0, g: 128, b: 255, alpha: 0.5 };
+	(globalThis as any).eda = { pcb_Net: {
+		getNetColor: async () => color,
+		getAllNetsName: async () => ['VBUS'],
+		getAllNets: async () => [{ color: { r: 0, g: 128, b: 255, alpha: 1 } }],
+		setNetColor: async (_: string, next: typeof color) => { color = next; return true; },
+	} };
+	try {
+		const result = (await pcbNetColorSet({ net: 'VBUS', color: '#FF8000' })).result;
+		assert.deepEqual(result?.before, { r: 0, g: 128 / 255, b: 1, alpha: 0.5 });
+		assert.equal(result?.verified, true);
+		assert.deepEqual(color, { r: 255, g: 128, b: 0, alpha: 0.5 });
+		assert.equal((await pcbNetColorSet({ net: 'VBUS', color: 'default' })).result?.verified, true);
+		assert.equal(color, null);
+		assert.equal((await pcbNetColorSet({ net: 'VBUS', color: '#010001' })).result?.verified, true);
+		assert.deepEqual(color, { r: 1, g: 0, b: 1, alpha: 1 });
 	} finally { delete (globalThis as any).eda; }
 });
