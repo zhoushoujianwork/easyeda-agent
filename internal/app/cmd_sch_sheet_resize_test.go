@@ -63,6 +63,9 @@ func TestResizeSheetSourceWritesWhatTheEditorWrites(t *testing.T) {
 	if sheetMatchesPlan(strings.Replace(out, `{"x":1524,"y":13`, `{"x":1039,"y":13`, 1), plan) == nil {
 		t.Fatal("accepted a frame attribute that did not move")
 	}
+	if err := sheetMatchesPlan(sheetPage("1655", "1170", 0), plan); err == nil {
+		t.Fatal("accepted the new dimensions with all title-block attributes at their old coordinates")
+	}
 	// Taller only: nothing moves sideways.
 	out, plan, err = resizeSheetSource(sheetPage("1170", "825", 0), 1170, 1000)
 	if err != nil || out != sheetPage("1170", "1000", 0) || plan.DeltaX != 0 {

@@ -41,6 +41,8 @@ type sheetResizePlan struct {
 	// time when the editor loads the page, so they are not touched here.
 	Moved []string `json:"moved"`
 	Left  []string `json:"left"`
+
+	expectedAttributeX map[string]float64
 }
 
 type sheetSourceRow struct {
@@ -154,6 +156,7 @@ func resizeSheetSource(source string, width, height int) (string, sheetResizePla
 		return "", plan, err
 	}
 	plan.Sheet, plan.From, plan.To, plan.DeltaX = frame.id, [2]int{oldWidth, oldHeight}, [2]int{width, height}, width-oldWidth
+	plan.expectedAttributeX = make(map[string]float64)
 	if width < oldWidth || height < oldHeight || (width == oldWidth && height == oldHeight) {
 		return "", plan, fmt.Errorf("the sheet is %d×%d; this command only makes a sheet larger (asked for %d×%d)", oldWidth, oldHeight, width, height)
 	}
@@ -192,6 +195,7 @@ func resizeSheetSource(source string, width, height int) (string, sheetResizePla
 			plan.Left = append(plan.Left, key)
 			continue
 		}
+		targetX := x + float64(plan.DeltaX)
 		if plan.DeltaX != 0 {
 			// The editor writes x first; a row that does not start that way is refused.
 			old := `{"x":` + strconv.FormatFloat(x, 'f', -1, 64) + ","
@@ -201,9 +205,10 @@ func resizeSheetSource(source string, width, height int) (string, sheetResizePla
 			// Only this leading x: the same text may stand again inside symbolPos.
 			line := lines[row.line]
 			cut := strings.Index(line, "||") + 2
-			lines[row.line] = line[:cut] + `{"x":` + strconv.FormatFloat(x+float64(plan.DeltaX), 'f', -1, 64) + "," + line[cut+len(old):]
+			lines[row.line] = line[:cut] + `{"x":` + strconv.FormatFloat(targetX, 'f', -1, 64) + "," + line[cut+len(old):]
 		}
 		plan.Moved = append(plan.Moved, key)
+		plan.expectedAttributeX[row.id] = targetX
 	}
 	out := strings.Join(lines, "\n")
 	// What was produced must read back as exactly the frame that was asked for.
@@ -226,10 +231,7 @@ func sheetMatchesPlan(source string, plan sheetResizePlan) error {
 	if frame.id != plan.Sheet || width != plan.To[0] || height != plan.To[1] {
 		return fmt.Errorf("the sheet reads back as %d×%d, not %d×%d", width, height, plan.To[0], plan.To[1])
 	}
-	moved := map[string]bool{}
-	for _, key := range plan.Moved {
-		moved[key] = true
-	}
+	confirmed := make(map[string]bool, len(plan.expectedAttributeX))
 	// Every attribute the frame symbol places stands its native x plus one
 	// shift, the same for all of them.
 	shift, seen := 0.0, false
@@ -243,7 +245,12 @@ func sheetMatchesPlan(source string, plan sheetResizePlan) error {
 		if !ok || !placed {
 			continue
 		}
-		delete(moved, key)
+		if expectedX, planned := plan.expectedAttributeX[row.id]; planned {
+			if x != expectedX {
+				return fmt.Errorf("sheet attribute %s has x=%g, expected %g", key, x, expectedX)
+			}
+			confirmed[row.id] = true
+		}
 		nativeX, _ := native["x"].(float64)
 		if !seen {
 			shift, seen = x-nativeX, true
@@ -251,8 +258,8 @@ func sheetMatchesPlan(source string, plan sheetResizePlan) error {
 			return fmt.Errorf("sheet attribute %s did not move with the title block", key)
 		}
 	}
-	if len(moved) > 0 {
-		return fmt.Errorf("%d sheet attributes that were to move are no longer placed by the frame symbol", len(moved))
+	if missing := len(plan.expectedAttributeX) - len(confirmed); missing > 0 {
+		return fmt.Errorf("%d sheet attributes that were to move are no longer placed by the frame symbol", missing)
 	}
 	return nil
 }
