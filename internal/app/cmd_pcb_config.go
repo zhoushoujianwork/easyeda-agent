@@ -144,6 +144,9 @@ nets are never touched, so they keep the editor default color. This is the
 project-configuration step done before layout: power rails stand out from
 signals on the canvas and in exported pictures.
 
+A net that never had a color reads back as default (null). --color default
+clears a net back to the editor default, which is how to undo a role coloring.
+
 Each net is written and read back through the same typed action; the command
 fails if any net is not confirmed. Save and reload to persist.`,
 		Args: cobra.NoArgs,
@@ -151,8 +154,8 @@ fails if any net is not confirmed. Save and reload to persist.`,
   easyeda pcb config net-color --role power --color '#FF8000' --dry-run   # list the power nets it would color
   easyeda pcb config net-color --role power --color '#FF8000'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(color) {
-				return fmt.Errorf("provide --color '#RRGGBB'")
+			if !regexp.MustCompile(`^(#[0-9a-fA-F]{6}|default)$`).MatchString(color) {
+				return fmt.Errorf("provide --color '#RRGGBB' (or default to clear back to the editor default)")
 			}
 			hasNet, hasRole := strings.TrimSpace(net) != "", strings.TrimSpace(role) != ""
 			if hasNet == hasRole {
@@ -174,7 +177,7 @@ fails if any net is not confirmed. Save and reload to persist.`,
 	}
 	cmd.Flags().StringVar(&net, "net", "", "existing exact net name")
 	cmd.Flags().StringVar(&role, "role", "", "color every net of this role: power (branch/trunk/high-current rails) or gnd")
-	cmd.Flags().StringVar(&color, "color", "", "RGB hex including #: #RRGGBB (required)")
+	cmd.Flags().StringVar(&color, "color", "", "RGB hex including #: #RRGGBB, or default to clear (required)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "read and show requested color without writing")
 	_ = cmd.MarkFlagRequired("color")
 	return cmd
