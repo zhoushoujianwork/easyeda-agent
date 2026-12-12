@@ -312,6 +312,8 @@ client/updateTime/version；显式实验规则 `dochead-volatile-v1` 仅投影�
 和网络类的规则绑定是两个独立对象，创建类不代表已经分配线宽规则。
 写后回读只证明内存状态；持久化仍需 save → reload → readback。此入口不代表支持 EDA
 全部系统偏好（网格、吸附等），也不通过恢复全局默认值来替代设置某一项。
+`net-color --role power|gnd` 按与 `pcb net-classes` 相同的网名/电压分类批量着色电源轨或地网，
+普通信号网保持默认色；逐网写入回读，任一网未确认即失败。
 
 ### 通用局部布局内核与 Lib 适配层
 

@@ -131,15 +131,35 @@ Use pcb save, doc reload, config get to verify persistence.`,
 }
 
 func newPcbConfigNetColorCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
-	var net, color string
+	var net, role, color string
 	var dryRun bool
 	cmd := &cobra.Command{
-		Use: "net-color", Short: "Set one network's RGB color, preserving transparency",
-		Args:    cobra.NoArgs,
-		Example: "  easyeda pcb config net-color --net +5V --color '#FF8000' --dry-run --project ceshi --doc PCB1",
+		Use: "net-color", Short: "Set a network's RGB color (or every power/GND net by role), preserving transparency",
+		Long: `Set one network's RGB color with --net, or color every net of a role with --role.
+
+--role power colors every net that the daemon's net-role classifier (the same
+one behind "pcb net-classes" / route-short widths) puts in power-branch,
+power-trunk or high-current; --role gnd colors ground nets. Ordinary signal
+nets are never touched, so they keep the editor default color. This is the
+project-configuration step done before layout: power rails stand out from
+signals on the canvas and in exported pictures.
+
+Each net is written and read back through the same typed action; the command
+fails if any net is not confirmed. Save and reload to persist.`,
+		Args: cobra.NoArgs,
+		Example: `  easyeda pcb config net-color --net +5V --color '#FF8000' --dry-run --project ceshi --doc PCB1
+  easyeda pcb config net-color --role power --color '#FF8000' --dry-run   # list the power nets it would color
+  easyeda pcb config net-color --role power --color '#FF8000'`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(net) == "" || !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(color) {
-				return fmt.Errorf("provide --net and --color '#RRGGBB'")
+			if !regexp.MustCompile(`^#[0-9a-fA-F]{6}$`).MatchString(color) {
+				return fmt.Errorf("provide --color '#RRGGBB'")
+			}
+			hasNet, hasRole := strings.TrimSpace(net) != "", strings.TrimSpace(role) != ""
+			if hasNet == hasRole {
+				return fmt.Errorf("provide exactly one of --net or --role power|gnd")
+			}
+			if hasRole {
+				return runPcbNetColorByRole(cfg, *window, role, color, dryRun, stdout, stderr)
 			}
 			var response bytes.Buffer
 			err := dispatch(cfg, "pcb.net.color.set", *window, map[string]any{"net": net, "color": color, "dryRun": dryRun}, &response, stderr)
@@ -152,12 +172,86 @@ func newPcbConfigNetColorCmd(cfg *appConfig, window *string, stdout, stderr io.W
 			return checkPcbConfigResponse(response.Bytes(), dryRun)
 		},
 	}
-	cmd.Flags().StringVar(&net, "net", "", "existing exact net name (required)")
+	cmd.Flags().StringVar(&net, "net", "", "existing exact net name")
+	cmd.Flags().StringVar(&role, "role", "", "color every net of this role: power (branch/trunk/high-current rails) or gnd")
 	cmd.Flags().StringVar(&color, "color", "", "RGB hex including #: #RRGGBB (required)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "read and show requested color without writing")
-	_ = cmd.MarkFlagRequired("net")
 	_ = cmd.MarkFlagRequired("color")
 	return cmd
+}
+
+// netColorRoleMatch reports whether a net belongs to a --role selection of
+// "pcb config net-color". Signal nets never match: they keep the default color.
+func netColorRoleMatch(role, net string) bool {
+	switch netRole(net) {
+	case rolePowerBranch, rolePowerTrunk, roleHighCurrent:
+		return role == "power"
+	case roleGnd:
+		return role == "gnd"
+	}
+	return false
+}
+
+func runPcbNetColorByRole(cfg *appConfig, window, role, color string, dryRun bool, stdout, stderr io.Writer) error {
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role != "power" && role != "gnd" {
+		return fmt.Errorf("--role must be power or gnd")
+	}
+	var list bytes.Buffer
+	if err := dispatch(cfg, "pcb.nets.list", window, nil, &list, stderr); err != nil {
+		_, _ = stdout.Write(list.Bytes())
+		return err
+	}
+	var listed struct {
+		Result struct {
+			Nets []map[string]any `json:"nets"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(list.Bytes(), &listed); err != nil {
+		return fmt.Errorf("decode pcb.nets.list: %w", err)
+	}
+	var targets []string
+	seen := map[string]bool{}
+	for _, n := range listed.Result.Nets {
+		name, _ := n["net"].(string)
+		if name == "" || seen[name] || !netColorRoleMatch(role, name) {
+			continue
+		}
+		seen[name] = true
+		targets = append(targets, name)
+	}
+	results := make([]json.RawMessage, 0, len(targets))
+	var failed []string
+	for _, name := range targets {
+		var response bytes.Buffer
+		err := dispatch(cfg, "pcb.net.color.set", window, map[string]any{"net": name, "color": color, "dryRun": dryRun}, &response, stderr)
+		if err == nil {
+			err = checkPcbConfigResponse(response.Bytes(), dryRun)
+		}
+		if err != nil {
+			failed = append(failed, name)
+		}
+		raw := bytes.TrimSpace(response.Bytes())
+		if !json.Valid(raw) {
+			raw, _ = json.Marshal(map[string]any{"net": name, "error": fmt.Sprint(err)})
+		}
+		results = append(results, raw)
+	}
+	key := "verified"
+	if dryRun {
+		key = "dryRun"
+	}
+	summary := map[string]any{"role": role, "color": color, "nets": targets, "count": len(targets),
+		"results": results, "failed": failed, key: len(failed) == 0}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(map[string]any{"ok": len(failed) == 0, "result": summary}); err != nil {
+		return err
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("net color not confirmed for %d net(s): %s; inspect results before retrying", len(failed), strings.Join(failed, ", "))
+	}
+	return nil
 }
 
 func checkPcbConfigResponse(data []byte, dryRun bool) error {
