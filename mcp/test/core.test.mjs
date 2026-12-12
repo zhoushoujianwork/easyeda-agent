@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildBlocksArgs,
+  buildPcbAutorouteArgs,
+  buildPcbLayoutLintArgs,
+  buildPcbTidyArgs,
   buildProjectTransferArgs,
   buildCallArgs,
   buildActionCallArgs,
@@ -101,4 +104,30 @@ test('catalogued project transfers enforce window, identity and acknowledgement'
     for (const bad of [{}, { ...input, window: '' }, { ...input, project: 'old' }, { ...input, doc: 'old' }, { window: 'w', payload: {} }]) assert.throws(() => buildActionCallArgs(action, bad));
   }
   assert.throws(() => buildActionCallArgs({ name: 'project.open', mutates: true }, { window: 'w', payload: { projectUuid: 'p', allowDiscardUnsaved: 'true' } }));
+});
+
+test('pcb tidy is pinned to project + PCB and maps options to a fixed argv', () => {
+  assert.deepEqual(buildPcbTidyArgs({ project: 'P', doc: 'PCB1' }),
+    ['--project', 'P', '--doc', 'PCB1', 'pcb', 'tidy', '--json']);
+  assert.deepEqual(
+    buildPcbTidyArgs({ project: 'P', doc: 'PCB1', window: 'w', apply: true, gapMil: 40, maxShiftMil: 200, compact: false, fixed: ['U1', 'J2'], moveConnectors: true }),
+    ['--project', 'P', '--doc', 'PCB1', '--window', 'w', 'pcb', 'tidy', '--json', '--apply', '--gap', '40', '--max-shift', '200', '--no-compact', '--fixed', 'U1,J2', '--move-connectors']);
+  for (const bad of [{ doc: 'PCB1' }, { project: 'P' }, { project: 'P', doc: 'D', gapMil: -1 }, { project: 'P', doc: 'D', fixed: ['U1 --apply'] }]) {
+    assert.throws(() => buildPcbTidyArgs(bad));
+  }
+  assert.deepEqual(buildPcbLayoutLintArgs({ project: 'P', doc: 'PCB1', minGapMil: 8 }),
+    ['--project', 'P', '--doc', 'PCB1', 'pcb', 'layout-lint', '--json', '--min-gap', '8']);
+});
+
+test('pcb autoroute requires named nets and validates router options', () => {
+  assert.deepEqual(
+    buildPcbAutorouteArgs({ project: 'P', doc: 'PCB1', nets: ['VBUS', '3V3'], ignoreNets: ['GND'], layers: [1, 2], corner: '45', optimize: 'completion', timeoutSeconds: 300 }),
+    ['--project', 'P', '--doc', 'PCB1', 'pcb', 'autoroute', '--net', 'VBUS,3V3', '--ignore-net', 'GND', '--layers', '1,2', '--corner', '45', '--optimize', 'completion', '--timeout', '300s']);
+  for (const bad of [
+    { project: 'P', doc: 'D' },
+    { project: 'P', doc: 'D', nets: [] },
+    { project: 'P', doc: 'D', nets: ['A'], layers: [0] },
+    { project: 'P', doc: 'D', nets: ['A'], corner: '30' },
+    { project: 'P', doc: 'D', nets: ['A'], timeoutSeconds: 99999 },
+  ]) assert.throws(() => buildPcbAutorouteArgs(bad));
 });

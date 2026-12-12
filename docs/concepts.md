@@ -706,6 +706,13 @@ Type-C 粗线插头的护套明显宽于母座本体(母座 ~9mm,护套 ~12-13mm
 查不到时回落到 bbox 宽 + 余量并在 finding 里标 `plug-width=fallback`——**估算值必须自曝**,
 否则用户会把一个瞎猜的宽度当实测。判据落成 `connector-plug-clearance` 规则。
 
+### 装配包络间距(tidy envelope gap)
+`pcb tidy` 的判据：器件**完整渲染包络**(含丝印外框与位号，非 IPC courtyard)在同装配面上
+至少相隔 gap(默认 20mil = 0.5mm，assembly profile 的 min-gap 更大时取大)。它与 `layout-lint`
+的焊盘级 overlap/tight 是两把尺：后者证明可制造，前者是观感与焊接余量。tidy 只修这把尺上的
+冲突(最小推开 + 沿同网邻居收紧)，结果再用 lint 纯核复算，不得新增 blocking；lint 判为
+有意堆叠(altFit)或连接器壳下垫件的成对关系豁免。
+
 ### 布局质量的可计算维度(layout dimensions)—— #167
 
 「好布局」不是玄学。审一块外包交付的 box-v2 布局(166 器件 / 4 层 / 4G+GNSS 双 RF)时,

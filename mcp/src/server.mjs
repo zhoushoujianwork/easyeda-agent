@@ -8,6 +8,9 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import {
   buildBlocksArgs,
+  buildPcbAutorouteArgs,
+  buildPcbLayoutLintArgs,
+  buildPcbTidyArgs,
   buildProjectTransferArgs,
   buildActionCallArgs,
   buildWorkflowArgs,
@@ -34,6 +37,7 @@ const server = new Server(
       'For project.create, provide an explicit window and payload.friendlyName, without project/doc routing. For other mutations, provide project and doc.',
       'Inspect before editing and run schematic/PCB checks plus native DRC after editing.',
       'Do not bypass workflow gates or use force-unsafe in real projects.',
+      'Before routing run easyeda_pcb_layout_lint; clear envelope overlaps with easyeda_pcb_tidy (plan, then apply). After any layout or routing write: save, reload, read back, then DRC.',
     ].join(' '),
   },
 );
@@ -130,6 +134,68 @@ const tools = [
   },
   ...DOMAIN_NAMES.map(domainTool),
   {
+    name: 'easyeda_pcb_layout_lint',
+    title: 'PCB placement facts before routing',
+    description: 'Read-only layout-lint of the pinned PCB: pad-level overlaps, shorts, off-board parts, tight spacing and ratsnest crossings. Run before routing; envelope (body/silk) overlaps are fixed with easyeda_pcb_tidy.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: commonRouteProperties.project,
+        doc: { type: 'string', description: 'PCB document name or UUID.' },
+        window: commonRouteProperties.window,
+        minGapMil: { type: 'number', exclusiveMinimum: 0, description: 'Pad gap in mil below which spacing is reported (default: board clearance).' },
+      },
+      required: ['project', 'doc'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'easyeda_pcb_tidy',
+    title: 'One-click PCB layout tidy',
+    description: 'Push overlapping parts apart until full envelopes (body + silk) keep gapMil (default 20 mil = 0.5 mm soldering room), then pull loose small parts toward their net neighbours. Connectors, mounting holes, antennas and locked parts stay put. apply=false (default) returns the move plan only; apply=true writes, re-reads and rolls back if conflicts, blocking findings or pcb check findings get worse. Refuses to apply on a board that already has tracks unless allowRouted. Afterwards save, reload and read back.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: commonRouteProperties.project,
+        doc: { type: 'string', description: 'PCB document name or UUID.' },
+        window: commonRouteProperties.window,
+        apply: { type: 'boolean', description: 'Write the plan to the board (default false: plan only).' },
+        gapMil: { type: 'number', exclusiveMinimum: 0, description: 'Min gap between full part envelopes in mil (default 20, or the assembly profile when larger).' },
+        maxShiftMil: { type: 'number', exclusiveMinimum: 0, description: 'Per-part displacement budget in mil (default 400).' },
+        compact: { type: 'boolean', description: 'Pull loose parts toward neighbours (default true).' },
+        fixed: { type: 'array', items: { type: 'string' }, description: 'Designators that must not move.' },
+        moveConnectors: { type: 'boolean', description: 'Allow moving connectors and mounting holes.' },
+        allowRouted: { type: 'boolean', description: 'Allow apply on a routed board (moving parts breaks tracks).' },
+      },
+      required: ['project', 'doc'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
+    name: 'easyeda_pcb_autoroute',
+    title: 'Route named PCB nets with the official router',
+    description: 'Run the official EasyEDA router on the named nets of the pinned PCB (one or two nets per call works best). Existing tracks and vias are kept; copper on any other net fails the call. Route only after the layout is reviewed and the write is authorised; then save, reload, read back and run DRC.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project: commonRouteProperties.project,
+        doc: { type: 'string', description: 'PCB document name or UUID.' },
+        window: commonRouteProperties.window,
+        nets: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Nets to route in this call.' },
+        ignoreNets: { type: 'array', items: { type: 'string' }, description: 'Nets the router must leave alone (e.g. GND to be poured).' },
+        layers: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'Copper layer ids the router may use, e.g. [1, 2].' },
+        corner: { type: 'string', enum: ['45', '90'] },
+        optimize: { type: 'string', enum: ['completion', 'faster'] },
+        timeoutSeconds: { type: 'integer', minimum: 1, maximum: 1800, description: 'Run budget; the host job is cancelled on expiry (default 600).' },
+      },
+      required: ['project', 'doc', 'nets'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  {
     name: 'easyeda_blocks',
     title: 'EasyEDA circuit blocks',
     description: 'List, search, or show an embedded proven circuit block. Does not require a running daemon.',
@@ -187,6 +253,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
     if (name === 'easyeda_blocks') {
       return toMcpResult(await runEasyeda(buildBlocksArgs(input), 30_000));
+    }
+    if (name === 'easyeda_pcb_layout_lint') {
+      return toMcpResult(await runEasyeda(buildPcbLayoutLintArgs(input), 120_000));
+    }
+    if (name === 'easyeda_pcb_tidy') {
+      return toMcpResult(await runEasyeda(buildPcbTidyArgs(input), 300_000));
+    }
+    if (name === 'easyeda_pcb_autoroute') {
+      const budget = Number.isInteger(input.timeoutSeconds) ? input.timeoutSeconds : 600;
+      return toMcpResult(await runEasyeda(buildPcbAutorouteArgs(input), (budget + 60) * 1000));
     }
     if (name === 'easyeda_workflow') {
       return toMcpResult(await runEasyeda(buildWorkflowArgs(input)));

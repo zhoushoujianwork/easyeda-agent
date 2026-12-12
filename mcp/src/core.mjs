@@ -191,3 +191,86 @@ export function buildProjectTransferArgs(input = {}) {
   } else throw new Error('operation must be open or export');
   return args;
 }
+
+// ── PCB layout/routing composites (CLI commands, not single typed actions) ──
+// Each is pinned to an explicit project + PCB doc so a write can never land on
+// whatever page happens to be in front. Inputs are validated into a fixed argv;
+// no free-form CLI options are accepted.
+
+function requireRoute(input, what) {
+  for (const key of ['project', 'doc']) {
+    if (typeof input[key] !== 'string' || !input[key].trim()) throw new Error(`${what} requires ${key}`);
+  }
+  const args = ['--project', input.project, '--doc', input.doc];
+  if (input.window) args.push('--window', input.window);
+  return args;
+}
+
+function positiveNumber(value, name) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number`);
+  return String(value);
+}
+
+function designatorList(value, name) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !/^[^\s,-][^\s,]*$/.test(item))) {
+    throw new Error(`${name} must be an array of names without spaces/commas or a leading dash`);
+  }
+  return value;
+}
+
+// pcb tidy: plan (default) or apply. Apply re-reads and rolls back on regression.
+export function buildPcbTidyArgs(input = {}) {
+  const args = [...requireRoute(input, 'pcb tidy'), 'pcb', 'tidy', '--json'];
+  if (input.apply === true) args.push('--apply');
+  const gap = positiveNumber(input.gapMil, 'gapMil');
+  if (gap) args.push('--gap', gap);
+  const shift = positiveNumber(input.maxShiftMil, 'maxShiftMil');
+  if (shift) args.push('--max-shift', shift);
+  if (input.compact === false) args.push('--no-compact');
+  const fixed = designatorList(input.fixed, 'fixed');
+  if (fixed.length) args.push('--fixed', fixed.join(','));
+  if (input.moveConnectors === true) args.push('--move-connectors');
+  if (input.allowRouted === true) args.push('--allow-routed');
+  return args;
+}
+
+export function buildPcbLayoutLintArgs(input = {}) {
+  const args = [...requireRoute(input, 'pcb layout-lint'), 'pcb', 'layout-lint', '--json'];
+  const gap = positiveNumber(input.minGapMil, 'minGapMil');
+  if (gap) args.push('--min-gap', gap);
+  return args;
+}
+
+// Official router only, a named net set per call (the Skill routes one or two
+// nets at a time); existing copper is kept by the CLI.
+export function buildPcbAutorouteArgs(input = {}) {
+  const args = [...requireRoute(input, 'pcb autoroute'), 'pcb', 'autoroute'];
+  const nets = designatorList(input.nets, 'nets');
+  if (nets.length === 0) throw new Error('pcb autoroute requires nets: route a named net set per call');
+  args.push('--net', nets.join(','));
+  const ignore = designatorList(input.ignoreNets, 'ignoreNets');
+  if (ignore.length) args.push('--ignore-net', ignore.join(','));
+  if (input.layers !== undefined) {
+    if (!Array.isArray(input.layers) || input.layers.some((layer) => !Number.isInteger(layer) || layer <= 0)) {
+      throw new Error('layers must be an array of positive layer ids');
+    }
+    if (input.layers.length) args.push('--layers', input.layers.join(','));
+  }
+  if (input.corner !== undefined) {
+    if (!['45', '90'].includes(String(input.corner))) throw new Error('corner must be 45 or 90');
+    args.push('--corner', String(input.corner));
+  }
+  if (input.optimize !== undefined) {
+    if (!['completion', 'faster'].includes(input.optimize)) throw new Error('optimize must be completion or faster');
+    args.push('--optimize', input.optimize);
+  }
+  if (input.timeoutSeconds !== undefined) {
+    if (!Number.isInteger(input.timeoutSeconds) || input.timeoutSeconds <= 0 || input.timeoutSeconds > 1800) {
+      throw new Error('timeoutSeconds must be an integer between 1 and 1800');
+    }
+    args.push('--timeout', `${input.timeoutSeconds}s`);
+  }
+  return args;
+}
