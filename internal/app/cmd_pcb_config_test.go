@@ -108,3 +108,62 @@ func TestPcbConfigExportCanRestoreRules(t *testing.T) {
 		t.Fatalf("spec=%#v", spec)
 	}
 }
+
+func TestPcbConfigNetColorByRoleColorsOnlyMatchingNets(t *testing.T) {
+	var colored []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			fmt.Fprint(w, `{"service":"easyeda-agent","windows":[{"windowId":"w1"}]}`)
+			return
+		}
+		var req struct {
+			Action  string         `json:"action"`
+			Payload map[string]any `json:"payload"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch req.Action {
+		case "pcb.nets.list":
+			fmt.Fprint(w, `{"ok":true,"result":{"nets":[{"net":"+5V"},{"net":"3V3"},{"net":"VBUS"},{"net":"GND"},{"net":"USB_DP"},{"net":"LED1"},{"net":"3V3"}]}}`)
+		case "pcb.net.color.set":
+			colored = append(colored, req.Payload["net"].(string))
+			fmt.Fprint(w, `{"ok":true,"result":{"verified":true}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	host, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
+	cfg := &appConfig{host: host, ports: port + "-" + port}
+	var stdout, stderr bytes.Buffer
+	cmd := newPcbCmd(cfg, &stdout, &stderr)
+	cmd.SetArgs([]string{"config", "net-color", "--role", "power", "--color", "#FF8000"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("%v\n%s", err, stdout.String())
+	}
+	if want := []string{"+5V", "3V3", "VBUS"}; !reflect.DeepEqual(colored, want) {
+		t.Fatalf("colored %v want %v", colored, want)
+	}
+	if !strings.Contains(stdout.String(), `"verified": true`) {
+		t.Fatalf("summary missing verified: %s", stdout.String())
+	}
+}
+
+func TestPcbConfigNetColorRoleRejectsBadSelection(t *testing.T) {
+	for _, args := range [][]string{
+		{"net-color", "--role", "signal", "--color", "#FF8000"},
+		{"net-color", "--role", "power", "--net", "+5V", "--color", "#FF8000"},
+		{"net-color", "--color", "#FF8000"},
+	} {
+		cfg, captured, cleanup := newCapturingDaemon(t)
+		var out bytes.Buffer
+		cmd := newPcbCmd(cfg, &out, &out)
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(append([]string{"config"}, args...))
+		err := cmd.Execute()
+		cleanup()
+		if err == nil || captured.action != "" {
+			t.Fatalf("args=%v err=%v action=%s", args, err, captured.action)
+		}
+	}
+}

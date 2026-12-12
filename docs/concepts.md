@@ -312,6 +312,8 @@ client/updateTime/version；显式实验规则 `dochead-volatile-v1` 仅投影�
 和网络类的规则绑定是两个独立对象，创建类不代表已经分配线宽规则。
 写后回读只证明内存状态；持久化仍需 save → reload → readback。此入口不代表支持 EDA
 全部系统偏好（网格、吸附等），也不通过恢复全局默认值来替代设置某一项。
+`net-color --role power|gnd` 按与 `pcb net-classes` 相同的网名/电压分类批量着色电源轨或地网，
+普通信号网保持默认色；逐网写入回读，任一网未确认即失败。
 
 ### 通用局部布局内核与 Lib 适配层
 
@@ -705,6 +707,13 @@ Type-C 粗线插头的护套明显宽于母座本体(母座 ~9mm,护套 ~12-13mm
 `internal/blocks/data/_plug_envelope.json`(按 device-name 子串匹配,与 `openings` 同范式)。
 查不到时回落到 bbox 宽 + 余量并在 finding 里标 `plug-width=fallback`——**估算值必须自曝**,
 否则用户会把一个瞎猜的宽度当实测。判据落成 `connector-plug-clearance` 规则。
+
+### 装配包络间距(tidy envelope gap)
+`pcb tidy` 的判据：器件**完整渲染包络**(含丝印外框与位号，非 IPC courtyard)在同装配面上
+至少相隔 gap(默认 20mil = 0.5mm，assembly profile 的 min-gap 更大时取大)。它与 `layout-lint`
+的焊盘级 overlap/tight 是两把尺：后者证明可制造，前者是观感与焊接余量。tidy 只修这把尺上的
+冲突(最小推开 + 沿同网邻居收紧)，结果再用 lint 纯核复算，不得新增 blocking；lint 判为
+有意堆叠(altFit)或连接器壳下垫件的成对关系豁免。
 
 ### 布局质量的可计算维度(layout dimensions)—— #167
 

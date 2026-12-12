@@ -584,6 +584,7 @@ non-zero; the page still exists — run 'sch save --doc <pageUuid>' or
 	{
 		var allPages, includeBBox, includePins, includeWires, includePagePrimitives, includeDeviceIdentity, stay bool
 		var page string
+		var attributeIDs, attributeParents []string
 		c := &cobra.Command{
 			Use:   "list",
 			Short: "List components on the active (or all) schematic page(s)",
@@ -600,7 +601,9 @@ not permission to substitute a similar symbol.`,
 			Example: `  easyeda sch list
   easyeda sch list --all-pages
   easyeda sch list --include-bbox
-  easyeda sch list --include-pins`,
+  easyeda sch list --include-pins
+  easyeda sch list --attribute-id a18421ecbcd354f6   # one attribute's complete record (attribute-move "expected")
+  easyeda sch list --attribute-parent <component primitiveId>   # all attributes of one part`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				if page != "" && allPages {
 					return fmt.Errorf("--page and --all-pages are mutually exclusive")
@@ -623,6 +626,10 @@ not permission to substitute a similar symbol.`,
 					payload["includeWires"] = true
 					payload["includeConnectivitySummary"] = true
 				}
+				attributeFilter := len(attributeIDs) > 0 || len(attributeParents) > 0
+				if attributeFilter {
+					includePagePrimitives = true
+				}
 				if includePagePrimitives {
 					if allPages {
 						return fmt.Errorf("--include-page-primitives requires one active page")
@@ -641,6 +648,19 @@ not permission to substitute a similar symbol.`,
 				if len(payload) == 0 {
 					return dispatch(cfg, "schematic.components.list", window, nil, stdout, stderr)
 				}
+				if attributeFilter {
+					var raw bytes.Buffer
+					if err := dispatch(cfg, "schematic.components.list", window, payload, &raw, stderr); err != nil {
+						_, _ = stdout.Write(raw.Bytes())
+						return err
+					}
+					filtered, err := filterSchListAttributes(raw.Bytes(), attributeIDs, attributeParents)
+					if err != nil {
+						return err
+					}
+					_, err = stdout.Write(filtered)
+					return err
+				}
 				return dispatch(cfg, "schematic.components.list", window, payload, stdout, stderr)
 			},
 		}
@@ -649,6 +669,8 @@ not permission to substitute a similar symbol.`,
 		c.Flags().BoolVar(&stay, "stay", false, "with --page, stay on the target page after listing instead of switching back")
 		c.Flags().BoolVar(&includeWires, "include-wires", false, "include existing wire segment geometry for composition comparison")
 		c.Flags().BoolVar(&includePagePrimitives, "include-page-primitives", false, "include complete active-page primitive IDs and native drawing state for guarded replacement")
+		c.Flags().StringSliceVar(&attributeIDs, "attribute-id", nil, "print only these active-page attribute records (CSV or repeated primitiveIds) under result.pagePrimitives.attributes, each complete enough to paste as attribute-move expected; implies --include-page-primitives")
+		c.Flags().StringSliceVar(&attributeParents, "attribute-parent", nil, "print only attributes whose ParentPrimitiveId is one of these (a part's or the sheet's primitiveId); combines with --attribute-id")
 		c.Flags().BoolVar(&includeDeviceIdentity, "include-device-identity", false, "resolve exact 32-character device-library identity for replay and composition guards (60s request budget)")
 		c.Flags().BoolVar(&includeBBox, "include-bbox", false, "attach each component's rendered extent {minX,minY,maxX,maxY}")
 		c.Flags().BoolVar(&includePins, "include-pins", false, "attach each pin's {pinName,pinNumber,x,y,noConnected,net} — the data plane for routing/connectivity checks (net is the pin's current authoritative net, null when the netlist is unavailable; a part or reuse-block instance absent from the netlist gets netSource=wire-geometry: net from the wire touching the pin, else net=null with netUnresolved naming why; output grows, esp. with --all-pages)")
