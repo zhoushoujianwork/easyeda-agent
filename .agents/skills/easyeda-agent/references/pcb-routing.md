@@ -139,9 +139,20 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 1. `pcb routability` 通过（`fail` 先回布局，`incomplete` 先补几何）。
 2. 有细间距器件时：`pcb escape-plan` → `pcb fanout`，先给信号留出线通道。
 3. `pcb route-critical`：电源与差分对先布并锁定（硬性顺序，见下节“电源与差分先行”）。
-4. `pcb autoroute --ignore-net <已布网络>`（官方路由器）。
+4. 其余信号逐网 `pcb route solve`（`--ignore-net` 已布网络与 GND），按候选写入走线与过孔；官方 `pcb autoroute` 只在用户明确要求时用（见下节）。
 5. `pcb save` → `doc reload` → `pcb drc --json` → `pcb route-diagnose --drc`。
 6. 未通网络按诊断回到布局或扇出。
+
+### AI 走线为默认，官方自动布线需用户明确要求
+
+布线默认由 Agent 自己走线：`pcb escape-plan`/`fanout` 引出、`route-critical` 布关键网、逐网 `pcb route solve`
+（两层板 `"maxVias": 2`，四层板可更多）求解后写入、必要时逐段 `pcb track`/`via`，GND 用铺铜和缝合孔。
+**不要调用** `pcb autoroute`、`pcb import-autoroute`（嘉立创官方自动布线），除非用户在本次需求里明确说可以用。
+理由：拥挤板上它多数失败、每次空等 1–3 分钟，布出的线还会挡住后续通道（ATmega328P 实测 37 次调用浪费约 21 分钟；
+禁用后全程 AI 走线最终布通，DRC 0）。
+
+层数：需求允许或用户同意四层时，优先 L2 整层 GND、L3 整层电源（3V3/5V 分区），顶底层走信号，
+电源脚与 GND 脚就近打孔接内层；两层板按下文 GND 铺铜规则。天线净空区所有层都不铺铜、不走线。
 
 ### 电源与差分先行（硬性顺序）
 
@@ -160,20 +171,20 @@ GND 17 条、VBUS 7 条未连通；USB 差分没声明约束，两线长度差 6
    已经布好的板上若细间距器件的某个脚出不来：先用 `pcb route solve`（`"maxVias": 2`）或 `route-diagnose` 找出挡在出口的
    那一两段铜，若是电源线，就只改走它在器件旁的一小段（端点、线宽不变，改完回读该电源网仍连通、间距 0），再布信号；
    不要对同一个网反复重试布线器（PowerBoost 实测：TMR 卡在 U1 第 13–15 脚之间，局部改走 VBUS 一段后 8 分钟接通）。
-4. **再布电源干线**：逐网或一次一两个网 `pcb autoroute --net <电源网>`，或逐网 `pcb route solve`，线宽按电流取（干线不细于 20 mil，
+4. **再布电源干线**：逐网 `pcb route solve` 或 `route-critical`，线宽按电流取（干线不细于 20 mil，
    需求另有要求从需求）；两层板的 GND 用 `pcb power-pour` 铺铜，并在小器件 GND 焊盘旁打回流过孔（GND 走线范围见下文“GND 只在两处走线”）。
    验收：`pcb save` → `doc reload` → `pcb drc --json`，`Connection Error` 里不再出现任何电源网；
    GND 只允许剩下铺铜重铺后能连上的孤岛，并写明数量。
-5. **再布差分对**：两根一起布（`route-critical` 或 `autoroute --net <P>,<N>`），并行走、少换层；
+5. **再布差分对**：两根一起布（`route-critical`，或 `pcb route solve` 两网同批），并行走、少换层；
    `pcb report` 的 `skew` 在需求给的上限内，需求没给时 USB 按不超过 50 mil 验收，超了就改线。
    skew 以保存重载后的原生 DRC 与 `pcb report` 为准（按整网铜长，含双面插座两组焊盘间的分支），
    不以自己算的“插座到芯片”路径长度代替（ATmega328P 实测：自算 3 mil，原生 DRC 84 mil）。
-   **退出条件**：差分对最多换两种方法（如 `route-critical`/`autoroute` 一次，`pcb route solve` 加 `"maxVias": 2` 一次），
+   **退出条件**：差分对最多换两种方法（如 `route-critical` 一次，`pcb route solve` 加 `"maxVias": 2` 一次），
    仍 no-path 就停手：用 `pcb route-diagnose --drc` 记下挡路的网和位置，把这对标成“待处理”，进入第 6 步，
    补信号时用 `--ignore-net` 跳过它。不要在同一对上反复重试（RP2040 实测：主控侧 USB 卡 13 分钟后整轮结束，
    QSPI、晶振、GPIO 一根没布）。
 6. **最后补普通信号**：按下节“增量补线”只补剩下的网，`--ignore-net` 或保留已有铜，不动前面布好的电源和差分；
-   `autoroute` 一律带 `--ignore-net GND`，不让路由器替 GND 走线。
+   `route solve` 一律排除 GND，不让求解器替 GND 走线。
 7. **回头处理待处理项**：信号补完后回到待处理的差分对，只 `pcb rip-up --net` 诊断点名的挡路网，先布差分、再补被拆的网；
    仍不通就在最终汇报里列出网名、原因和建议（多半要回布局给通道），不要因此删掉已布好的其他铜。
 
@@ -200,13 +211,13 @@ GND 线会横穿板面、挡住其他网的通道，所以 GND **只在两种情
 - **每轮布线后先落盘**：`pcb save` → `doc reload` → `pcb drc --json`，以 `Connection Error` 列出的网络为“待补清单”。
   拆线、换策略或长时间作业之前都必须先存一次，取消或超时才不会把成果带走。
 - **只补待补清单**：逐网 `pcb route solve`（两层板加 `"maxVias": 2`，搜索失败按报告提示调参），把候选的每段 leg 与过孔写入；
-  或 `pcb autoroute --net <待补网…>`（宿主保留全部已有铜；一次只给一两个网，6 个以上基本布不出）。不要对整板再跑一次 `autoroute` 来“顺便”补几根线。
+  用户明确允许官方自动布线时，才可 `pcb autoroute --net <待补网…>`（一次一两个网）。不要对整板再跑一次 `autoroute` 来“顺便”补几根线。
 - **只拆挡路的线**：某网确实无路时，用 `pcb route-diagnose --drc` 或 `route solve` 的失败预览找出挡住通道的那一两条网，
   `pcb rip-up --net <这些网>` 后先布失败网、再补被拆的网。禁止 `pcb rip-up` 不带 `--net`（全板）作为常规手段；
   整板重来只在布局本身要改时做，并写明理由。
 - **给长作业设止损**：整板 `autoroute` 单次超过 5 分钟且宿主报告布通率低于 50%，取消并回到逐网补线，
   不再重复整板作业。
-- **官方 `autoroute` 只在通道宽松时用**：细间距主控周边拥挤、或同一块板上 `autoroute` 已失败一次时，后续不再调用它，
+- **即使用户允许官方 `autoroute`，也只在通道宽松时用**：细间距主控周边拥挤、或同一块板上 `autoroute` 已失败一次时，后续不再调用它，
   改用 `pcb route solve` 逐网求解并写入。ATmega328P 实测：`autoroute` 29+8 次调用多数失败，单次空等 46–167 秒，
   三轮共浪费约 21 分钟；同一布局清空铜后只用 `route solve` 和手工走线，37 分钟布到的结果优于首轮 58 分钟。
 
@@ -270,7 +281,7 @@ Real routing primitives — **additive creates**, like the schematic
 bad layer/coords without throwing, so each action verifies a primitive came back and
 fails honestly otherwise. **PCB autosave is on** (debounced) — still **save explicitly**
 at checkpoints. 布线方式见 [`design-flow.md`](./design-flow.md) P7：关键网（RF、晶振、差分）
-按参数数据逐段写入并 `pcb track-lock`，其余信号用官方路由器 `easyeda pcb autoroute`
+按参数数据逐段写入并 `pcb track-lock`，其余信号默认逐网 `pcb route solve`；用户明确要求时才用官方路由器 `easyeda pcb autoroute`
 （`pcb.route.auto` → `eda.pcb_Document.autoRouting`，@beta，Web 4.1.78 实测可用，无弹窗）。
 它与原生「布线 → 自动布线」对话框同一引擎：已有铜一律保留，`--ignore-net` 排除待铺铜的 GND
 和已布关键网，`--layers 1,2` 限定层；返回逐网结果、新建铜计数与锁定铜是否丢失。完成后
