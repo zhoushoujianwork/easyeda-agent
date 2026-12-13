@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 3,
+  "version": "v1.26.0",
+  "result": "pass",
+  "independentReview": "pass",
+  "acceptanceScope": "cli-fixes",
+  "deferredScope": "full-design-e2e",
+  "deferredUntil": "follow-up",
+  "scopeDecision": {
+    "approvedBy": "user",
+    "version": "v1.26.0",
+    "date": "2026-12-13",
+    "summary": "用户在决策卡“要发布 easyeda 工具包 v1.26.0 吗？”上选择“发布 v1.26.0”（2026-12-13 07:12 UTC）。范围为定向现场验收：在 EdaDesk DEV（60833）的 ceshi 工程上验证 net-color 按角色着色、未设色网络与 --color default、pcb tidy 成功提交与回滚、MCP 的 layout-lint/tidy、内置 agent（本机订阅 Codex）调用 tidy 整理布局、拒绝与恢复回归，另加全量自动测试；完整设计 E2E 延期 follow-up。独立复核由另起的子 Agent 只读完成（第 1 轮 fail，补充审计记录后第 2 轮 pass）。"
+  },
+  "sha256": {
+    "test-report.md": "7828e9f51ae07e3d79c0c5f085b1d7f378c085cf99a37a5185d6740648482ddd",
+    "baseline.md": "a2ca668c7d562186c593d0596eb1e3d98fda5df1573a0b56723edcc313b9f08f",
+    "test-cases.md": "7e7520787f4ae3feffab98c0a20bf4946873a1feaa17b93ca272a13597d571bb"
+  }
+}

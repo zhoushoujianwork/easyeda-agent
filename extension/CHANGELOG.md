@@ -2,7 +2,23 @@
 
 ## [Unreleased]
 
-- 板框选择：多个 outline source 中恰好一个闭合环、其余开放残余都落在环内或环上且不穿过环时，连接器选该闭合环（EasyDuck 的 8 条 source 已在现场只读回读）；环外残余、穿越凹口仍判 `ambiguous`。仅有连接器自动测试与只读回读，未做完整设计验收。
+## [1.26.0] - 2026-12-13
+
+- 新增 `pcb tidy` 一键整理布局：按器件完整包络（本体、丝印、位号）推开重叠、留出焊接间距（默认 20 mil，手焊 assembly profile 更大时取大）并收紧松散小件。默认只出方案；`--apply` 写入后会回读复核，包络冲突、blocking 或 `pcb check` 变差时自动回滚；已布线的板子需加 `--allow-routed` 才会写入，`--fixed` 可固定指定器件（#480）。
+- MCP 新增 `easyeda_pcb_layout_lint`、`easyeda_pcb_tidy`、`easyeda_pcb_autoroute`，工具数从 12 增至 15（#480）。
+- `pcb config net-color --role power|gnd`：按网络角色批量着色（#481）；连接器把未设色的网络按默认色处理，兼容宿主返回的 0–255 通道，新增 `--color default` 清回编辑器默认色（#483）。
+- 新增 `sch sheet resize`：通过一次整页源码写入放大原理图图纸（A3…A0 或指定宽高），写前记录检查点、写后回读核对图框属性坐标（#470）。
+- `sch zone-arrange --scene`：用场景文件 `easyeda.sch.scene/v1` 离线规划，不连 daemon、不读写画布（#455）。
+- `pcb power-planes`：重建后独立回读层与铺铜，称 PLANE 但回读不是时报 `PLANE_READBACK_MISMATCH`；`--allow-signal-fallback` 只在回读确认 GND 铜仍在信号层时才算成功（#447）。
+- route：铺铜圆弧按弦线展开，`ignorePoured` 把铺铜当作可重建，搜索失败时给出下一步（#474）；请求带 `maxVias` 后可经新过孔在 TOP/BOTTOM 之间换层（#475）；修复 Pico 实测的增量补线、route solve 容错、按 id 读属性时完整记录（#476）。
+- 钻孔元组按焊盘尺寸判定单位是 10 mil 还是 mil，孔旋转接受角度，偏移噪声放宽到 0.01，USB-C 槽孔不再让布线器放弃（#472）。
+- 板框选择：多个 outline source 中恰好一个闭合环、其余开放残余都落在环内或环上且不穿过环时，连接器选该闭合环（EasyDuck 的 8 条 source 已在现场只读回读）；环外残余、穿越凹口仍判 `ambiguous`。仅有连接器自动测试与只读回读，未做完整设计验收。（#460）
+- PCB 在前台时导出网表，会直接提示先切到原理图页（`easyeda doc ls` / `doc switch`），不再报宿主内部错误（#456、#457）。
+- daemon：手动保存只取消保存开始前排入的自动保存，改用 generation 判断先后，修复 Windows 时间刻度下的误判（#458）。
+- Skill：布线改为电源与差分先行；细间距主控先 fanout 留出通道；autoroute 一次一两个网；差分对布不通时的退出条件；理顺各阶段的进入与收尾动作和 PCB 顺序，布局前按角色给电源网着色，PCB 两轮自检前先做一键整理；器件出口被电源线挡住时局部改走电源线（#477–#482）。
+- 测试：Go 测试在 Windows 上通过（#459），新增有限联合布局布线的独立精确参照（#471）。
+- 现场验收覆盖：net-color、`pcb tidy` 提交与回滚、MCP 的 lint/tidy、内置 agent 调用 tidy；#470、#447、#455、#472、#474–#476、#458 只有自动测试；完整设计 E2E 延期（见 `docs/releases/evidence/v1.26.0/`）。
+- 连接器运行时有变化（#483、#460、#456/#457），需要更新连接器，按中版本发布。
 
 ## [1.25.2] - 2026-12-09
 
