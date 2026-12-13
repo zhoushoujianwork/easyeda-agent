@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-13
+
+- Skill：拥挤板上官方 autoroute 失败一次即停，改用逐网 route solve/手工补线，不再反复空等；USB 等差分 skew 以原生 DRC 的整网长度为准，不用自算长度判定通过（#489，来自 Arduino Nano 类实测）。
+- 只改公开 Skill 文档；CLI、daemon、连接器行为与 v1.26.0 相同，按 patch 发布。
+
 ## [1.26.0] - 2026-12-13
 
 - 新增 `pcb tidy` 一键整理布局：按器件完整包络（本体、丝印、位号）推开重叠、留出焊接间距（默认 20 mil，手焊 assembly profile 更大时取大）并收紧松散小件。默认只出方案；`--apply` 写入后会回读复核，包络冲突、blocking 或 `pcb check` 变差时自动回滚；已布线的板子需加 `--allow-routed` 才会写入，`--fixed` 可固定指定器件（#480）。
