@@ -14,13 +14,16 @@
 
 ## 现场证据
 
-- [ ] C1–C4：报告引用的 SHA256 前缀与原始记录的 `SHA256SUMS` 一致；`netcolor-before-all.txt` 与 `netcolor-final-all.txt` 内容相同。
-- [ ] C3 确实覆盖了 before 为 `null` 的网络，并且 `--color default` 回读为 `null`。
-- [ ] T2：`tidy-apply.json` 中 `ok:true`、没有 `rolledBack`；之后确实有保存、重载和新回读（不是 apply 自带的回读）。
-- [ ] T3：MCP 工具数为 15，两个新工具的输出来自实时板（44 个器件），不是离线 dump。
-- [ ] A1：会话 provider 为 codex（本机订阅），不是官方模型；agent 调用了 `pcb tidy` 并在 apply 后执行了保存、重载、回读。
+- [ ] F1：报告引用的 SHA256 前缀与原始记录的 `SHA256SUMS` 一致；`netcolor-before-all.txt` 与 `netcolor-final-all.txt` 内容相同。
+- [ ] F1 确实覆盖了 before 为 `null` 的网络，并且 `--color default` 回读为 `null`。
+- [ ] F2（tidy）：`tidy-apply.json` 中 `ok:true`、没有 `rolledBack`；之后确实有保存、重载和新回读（不是 apply 自带的回读）。
+- [ ] F2（MCP）：MCP 工具数为 15，两个新工具的输出来自实时板（44 个器件），不是离线 dump。
+- [ ] F2（内置 agent）：会话 provider 为 codex（本机订阅），不是官方模型；agent 调用了 `pcb tidy` 并在 apply 后执行了保存、重载、回读。
 - [ ] L1：lint、check 的 before/final 文件哈希相同；走线、过孔、铺铜、器件对比结论成立。
 - [ ] 报告和证据目录里没有个人路径、凭据或客户数据。
+
+- [ ] E1：负对照引用的 `e1/` 原始记录确实来自不含 #483 的旧候选，且结论与本候选对照成立。
+- [ ] N1：5 个拒绝命令都退出 1，执行前后器件和颜色没有变化。
 
 ## 范围与边界
 
