@@ -166,6 +166,8 @@ GND 17 条、VBUS 7 条未连通；USB 差分没声明约束，两线长度差 6
    GND 只允许剩下铺铜重铺后能连上的孤岛，并写明数量。
 5. **再布差分对**：两根一起布（`route-critical` 或 `autoroute --net <P>,<N>`），并行走、少换层；
    `pcb report` 的 `skew` 在需求给的上限内，需求没给时 USB 按不超过 50 mil 验收，超了就改线。
+   skew 以保存重载后的原生 DRC 与 `pcb report` 为准（按整网铜长，含双面插座两组焊盘间的分支），
+   不以自己算的“插座到芯片”路径长度代替（ATmega328P 实测：自算 3 mil，原生 DRC 84 mil）。
    **退出条件**：差分对最多换两种方法（如 `route-critical`/`autoroute` 一次，`pcb route solve` 加 `"maxVias": 2` 一次），
    仍 no-path 就停手：用 `pcb route-diagnose --drc` 记下挡路的网和位置，把这对标成“待处理”，进入第 6 步，
    补信号时用 `--ignore-net` 跳过它。不要在同一对上反复重试（RP2040 实测：主控侧 USB 卡 13 分钟后整轮结束，
@@ -204,6 +206,9 @@ GND 线会横穿板面、挡住其他网的通道，所以 GND **只在两种情
   整板重来只在布局本身要改时做，并写明理由。
 - **给长作业设止损**：整板 `autoroute` 单次超过 5 分钟且宿主报告布通率低于 50%，取消并回到逐网补线，
   不再重复整板作业。
+- **官方 `autoroute` 只在通道宽松时用**：细间距主控周边拥挤、或同一块板上 `autoroute` 已失败一次时，后续不再调用它，
+  改用 `pcb route solve` 逐网求解并写入。ATmega328P 实测：`autoroute` 29+8 次调用多数失败，单次空等 46–167 秒，
+  三轮共浪费约 21 分钟；同一布局清空铜后只用 `route solve` 和手工走线，37 分钟布到的结果优于首轮 58 分钟。
 
 `pcb fanout --escapes escapes.json --board board.json --project-uuid <uuid> [--dry-run] [--lock=false]`
 把 `status=pass` 的 escape-plan 预留路径写成真实走线与过孔。`escapes.boardSemanticSha256` 必须等于
