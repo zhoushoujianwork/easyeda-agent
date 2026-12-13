@@ -48,7 +48,7 @@ func TestMaybeAutosaveFreezesResponseIdentityAndRefusesUnknownTarget(t *testing.
 				resp.MutationContext.DocumentType = "schematic"
 			}
 			req := &protocol.Request{Envelope: protocol.Envelope{WindowID: "w1"}, Action: "pcb.component.modify"}
-			s.maybeAutosave(req, resp, time.Now())
+			s.maybeAutosave(req, resp, s.autosave.mark())
 			if field == "complete" {
 				ticket := testAutosaveTicket(t, s.autosave, target)
 				resp.Context.ProjectUUID, resp.Context.DocumentUUID = "later-project", "later-document"
@@ -86,7 +86,7 @@ func TestExplicitSaveCancelsOnlyConfirmedOlderTarget(t *testing.T) {
 			target := testAutosaveTarget("w1", "pcb")
 			s.autosave.schedule(target)
 			ticket := testAutosaveTicket(t, s.autosave, target)
-			started := time.Now()
+			started := s.autosave.mark()
 			resp := testAutosaveResponse(target)
 			resp.OK, resp.Result = tc.ok, tc.result
 			s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: target.SaveAction}, resp, started)
@@ -104,7 +104,7 @@ func TestExplicitSaveCancelsOnlyConfirmedOlderTarget(t *testing.T) {
 	defer s.autosave.stop()
 	target := testAutosaveTarget("w1", "pcb")
 	s.autosave.schedule(target)
-	started := time.Now()
+	started := s.autosave.mark()
 	s.autosave.schedule(target) // a mutation completed while explicit save ran
 	newTicket := testAutosaveTicket(t, s.autosave, target)
 	resp := testAutosaveResponse(target)
@@ -118,7 +118,7 @@ func TestExplicitSaveCancelsOnlyConfirmedOlderTarget(t *testing.T) {
 	other.Context.DocumentUUID = "different-document"
 	otherResp := testAutosaveResponse(other)
 	otherResp.Result = map[string]any{"saved": true}
-	s.maybeAutosave(req, otherResp, time.Now())
+	s.maybeAutosave(req, otherResp, s.autosave.mark())
 	if !s.autosave.current(newTicket) {
 		t.Fatal("a save of another document canceled the pending document")
 	}
@@ -209,12 +209,12 @@ func TestMaybeAutosaveFailedAndReadRequestsDoNotArm(t *testing.T) {
 	defer s.autosave.stop()
 	resp := testAutosaveResponse(testAutosaveTarget("w1", "pcb"))
 	for _, action := range []string{"pcb.components.list", "pcb.save", "unknown.action"} {
-		s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "w1"}, Action: action}, resp, time.Now())
+		s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "w1"}, Action: action}, resp, s.autosave.mark())
 	}
 	resp.OK = false
-	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "w1"}, Action: "pcb.component.modify"}, resp, time.Now())
-	s.maybeAutosave(nil, resp, time.Now())
-	s.maybeAutosave(&protocol.Request{Action: "pcb.component.modify"}, nil, time.Now())
+	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "w1"}, Action: "pcb.component.modify"}, resp, s.autosave.mark())
+	s.maybeAutosave(nil, resp, s.autosave.mark())
+	s.maybeAutosave(&protocol.Request{Action: "pcb.component.modify"}, nil, s.autosave.mark())
 	if len(s.autosave.timers) != 0 {
 		t.Fatal("failed or non-mutating request armed autosave")
 	}
@@ -231,7 +231,7 @@ func TestMaybeAutosaveUsesCertifiedIdentityInsteadOfActiveDiagnostic(t *testing.
 	target := testAutosaveTarget("w1", "pcb")
 	resp := testAutosaveResponse(target)
 	resp.Context.DocumentUUID = "post-action-active-document"
-	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: "pcb.component.modify"}, resp, time.Now())
+	s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: "pcb.component.modify"}, resp, s.autosave.mark())
 	ticket := testAutosaveTicket(t, s.autosave, target)
 	if ticket.Context.DocumentUUID != target.Context.DocumentUUID || len(resp.Warnings) != 0 {
 		t.Fatalf("post-action diagnostic overrode certified target: %+v", ticket)
@@ -267,7 +267,7 @@ func TestMutationAndExplicitSaveDoNotTrustLegacyOrUncertifiedIdentity(t *testing
 				case "missing certified document":
 					resp.MutationContext.DocumentUUID = ""
 				}
-				s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: action}, resp, time.Now())
+				s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: target.WindowID}, Action: action}, resp, s.autosave.mark())
 				if !resp.OK || resp.Result["saved"] != true || len(resp.Warnings) != 1 {
 					t.Fatalf("native result was overwritten or missing warning: %+v", resp)
 				}
@@ -306,7 +306,7 @@ func TestDocumentSourceRoundtripAutosaveUsesCertifiedDocumentType(t *testing.T) 
 				case "missing document":
 					resp.MutationContext.DocumentUUID = ""
 				}
-				s.maybeAutosave(req, resp, time.Now())
+				s.maybeAutosave(req, resp, s.autosave.mark())
 				if mode == "certified" {
 					ticket := testAutosaveTicket(t, s.autosave, target)
 					if ticket.SaveAction != docType+".save" {
@@ -327,7 +327,7 @@ func TestDocumentSourceRoundtripAutosaveUsesCertifiedDocumentType(t *testing.T) 
 	s := &Server{autosave: newAutosaver(time.Hour, func(autosaveTicket) {})}
 	defer s.autosave.stop()
 	for _, action := range []string{"project.open", "debug.exec_js", "document.source.get", "view.region", "pcb.view.filter.get"} {
-		s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "w1"}, Action: action}, testAutosaveResponse(testAutosaveTarget("w1", "pcb")), time.Now())
+		s.maybeAutosave(&protocol.Request{Envelope: protocol.Envelope{WindowID: "w1"}, Action: action}, testAutosaveResponse(testAutosaveTarget("w1", "pcb")), s.autosave.mark())
 	}
 	if len(s.autosave.timers) != 0 {
 		t.Fatal("generic domain action inferred a document save")

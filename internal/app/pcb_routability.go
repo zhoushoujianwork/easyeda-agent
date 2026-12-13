@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
 )
 
 const (
@@ -352,7 +354,13 @@ func pcbRoutabilityPlatedDrillIssue(raw any, pad pcbPadP) string {
 	if !wok || !hok || !allFinite(w, h) || w <= 0 || h <= 0 {
 		return "drill size is missing, zero or not finite"
 	}
-	wMil, hMil := w*10, h*10
+	// The tuple has been 10 mil and, since 2026-12-10, mil (pcbmodel.DrillTupleMil).
+	wMil, ok := pcbmodel.DrillTupleMil(math.Min(w, h), math.Min(pad.ShapeW, pad.ShapeH))
+	if !ok {
+		return fmt.Sprintf("drill %.4gx%.4g has no unit that leaves copper on the %.2fx%.2f mil pad", w, h, pad.ShapeW, pad.ShapeH)
+	}
+	unit := wMil / math.Min(w, h)
+	wMil, hMil := w*unit, h*unit
 	if wMil >= pad.ShapeW-netPathGeomEps || hMil >= pad.ShapeH-netPathGeomEps {
 		return fmt.Sprintf("drill %.2fx%.2f mil leaves no copper on the %.2fx%.2f mil pad", wMil, hMil, pad.ShapeW, pad.ShapeH)
 	}

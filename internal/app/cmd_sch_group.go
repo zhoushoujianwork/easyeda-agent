@@ -822,6 +822,8 @@ var schGroupFlagTypes = map[string]bool{"netflag": true, "netport": true, "netla
 const (
 	schWireReadTyped     = "typed"
 	schWireReadDebugExec = "debug-exec"
+	// schWireReadScene: the wires came from a scene file, not from the editor.
+	schWireReadScene = "scene"
 )
 
 func fetchSchWirePolylines(cfg *appConfig, window, docUUID string) ([]schGroupWire, error) {

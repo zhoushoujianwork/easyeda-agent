@@ -58,8 +58,9 @@ func TestDumpPadGeometryFromSanitizedSimHolder(t *testing.T) {
 		sh.DiameterMil != 31.496 || sh.LengthMil != 59.055 {
 		t.Fatalf("noise-offset slot geometry = %+v", sh)
 	}
-	if deg := simPad(t, comps, "J2", "PEG3").HoleGeometry; deg == nil || deg.Status != "unknown" || !strings.Contains(deg.Reason, "not a multiple of π/2 radians") {
-		t.Fatalf("degree-looking holeRotation must stay unknown: %+v", deg)
+	// Since 2026-12-10 the host reports the same rotation in degrees.
+	if deg := simPad(t, comps, "J2", "PEG3").HoleGeometry; deg == nil || deg.Status != "available" || deg.RotationDeg != 90 {
+		t.Fatalf("a quarter turn in degrees is measurable: %+v", deg)
 	}
 	if legacy := simPad(t, comps, "J3", "PEG1").HoleGeometry; legacy == nil || legacy.Status != "unknown" || !strings.Contains(legacy.Reason, "not captured") {
 		t.Fatalf("missing offset capture must not be read as 0: %+v", legacy)
@@ -90,7 +91,8 @@ func TestPcbHoleRotationDeg(t *testing.T) {
 		ok   bool
 	}{
 		{0, 0, true}, {math.Pi / 2, 90, true}, {math.Pi, 180, true}, {-math.Pi / 2, 270, true},
-		{90, 0, false}, {45, 0, false}, {math.Pi / 4, 0, false}, {math.NaN(), 0, false},
+		{90, 90, true}, {180, 180, true}, {-90, 270, true},
+		{45, 0, false}, {math.Pi / 4, 0, false}, {1, 0, false}, {math.NaN(), 0, false},
 	} {
 		got, ok := pcbHoleRotationDeg(tc.in)
 		if ok != tc.ok || ok && got != tc.want {
@@ -200,7 +202,6 @@ func TestPCBRouteListsEveryUnmeasurablePad(t *testing.T) {
 		"pad J2.PEG2 drill geometry unknown: holeOffsetX is nonzero",
 		"pad J2.2 copper geometry unsupported",
 		"pad J3.PEG1 drill geometry unknown: holeOffsetX was not captured",
-		"pad J2.PEG3 drill geometry unknown: holeRotation 90 is not a multiple of π/2 radians",
 		"Hole↔Track spacing rule was not measured",
 	} {
 		if !strings.Contains(joined, want) {
@@ -210,7 +211,10 @@ func TestPCBRouteListsEveryUnmeasurablePad(t *testing.T) {
 	if strings.Contains(joined, "J2.SH1") {
 		t.Errorf("float-noise offsets must not make SH1 unmeasurable:\n%s", joined)
 	}
-	if len(rep.Reasons) != 5 {
+	if strings.Contains(joined, "J2.PEG3") {
+		t.Errorf("a degree quarter turn must not make PEG3 unmeasurable:\n%s", joined)
+	}
+	if len(rep.Reasons) != 4 {
 		t.Errorf("want one reason per item, got %d:\n%s", len(rep.Reasons), joined)
 	}
 	if !strings.Contains(strings.Join(rep.Limitations, "\n"), "footprint-internal non-pad primitives are unobservable") {
@@ -263,5 +267,36 @@ func TestSingleLayerPadHoleTupleIsNotADrill(t *testing.T) {
 	track := pcbTrack{ID: "cc1", Net: "CC1", Layer: 1, X1: 0, Y1: 117, X2: 200, Y2: 117, Width: 8}
 	if out, limits := findHoleToTrackViolations([]pcbTrack{track}, []pcbPadP{smd}, 6.93); len(out) != 0 || len(limits) != 0 {
 		t.Fatalf("no drill, no hole-to-track finding: %+v %v", out, limits)
+	}
+}
+
+// 2026-12-10 live TYPE-C-31-M-12 shell slot (Blue Pill, ceshi): the host now
+// reports the drill tuple in mil and the hole rotation in degrees, with
+// ±0.003–0.007 offset noise; the board's Excellon export puts a 0.8 mm slot,
+// 1.5 mm long, within 0.0013 mm of the pad centre.
+func TestPadHoleGeometryLiveMilTuple(t *testing.T) {
+	plated := true
+	off := func(v float64) *float64 { return &v }
+	p := boardPad{Number: "1", Layer: pcbLayerMulti, X: 179.7, Y: 1842.8, Rotation: 180, W: 47.244, H: 78.74,
+		Shape: []any{"OVAL", 47.244, 78.74}, Hole: []any{"SLOT", 31.496, 59.055},
+		HoleOffsetX: off(-0.006), HoleOffsetY: off(-0.003), HoleRotation: off(90), Metallization: &plated}
+	g := pcbPadHoleGeometry(p)
+	if g == nil || g.Status != "available" || g.DiameterMil != 31.496 || g.LengthMil != 59.055 || g.RotationDeg != 270 || g.CenterX != 179.7 {
+		t.Fatalf("live mil slot = %+v", g)
+	}
+	old := p
+	old.Hole, old.HoleRotation = []any{"SLOT", 3.1496, 5.9055}, off(math.Pi/2)
+	if g := pcbPadHoleGeometry(old); g == nil || g.Status != "available" || g.DiameterMil != 31.496 || g.LengthMil != 59.055 {
+		t.Fatalf("10 mil slot = %+v", g)
+	}
+	big := p
+	big.HoleOffsetX = off(0.05)
+	if g := pcbPadHoleGeometry(big); g == nil || g.Status != "unknown" || !strings.Contains(g.Reason, "holeOffsetX is nonzero") {
+		t.Fatalf("a real offset stays unknown: %+v", g)
+	}
+	nosize := p
+	nosize.W, nosize.H = 0, 0
+	if g := pcbPadHoleGeometry(nosize); g == nil || g.Status != "unknown" || !strings.Contains(g.Reason, "no unit consistent") {
+		t.Fatalf("a mil-sized reading without the pad size is ambiguous: %+v", g)
 	}
 }

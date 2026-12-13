@@ -3084,6 +3084,14 @@ func polygonSourcePaths(raw any) ([]pcbSourcePath, error) {
 		}
 		return out, nil
 	}
+	if command, ok := a[0].(string); ok {
+		switch command {
+		case "R":
+			return polygonSourceRect(a)
+		case "CIRCLE":
+			return nil, fmt.Errorf("polygon command %q is unsupported for emptiness proof", command)
+		}
+	}
 	if len(a) < 5 {
 		return nil, fmt.Errorf("polygon source is too short")
 	}
@@ -3151,6 +3159,81 @@ func polygonSourcePaths(raw any) ([]pcbSourcePath, error) {
 		return nil, fmt.Errorf("path has fewer than 2 points")
 	}
 	return []pcbSourcePath{{points: points, closed: closed}}, nil
+}
+
+// polygonSourceRect parses EasyEDA's rectangle source:
+// ["R", left, top, width, height, rotation?, cornerRadius?].
+// The top edge is at y=top and the rectangle extends down to top-height; this
+// matches the connector parser and the rendered bbox on live fills. Only
+// unrotated rectangles are accepted because a rotated source's pivot is not
+// verified. Rounded corners are sampled at <=2 degrees, the same bound the
+// connector uses for outline arcs.
+func polygonSourceRect(a []any) ([]pcbSourcePath, error) {
+	if len(a) < 5 || len(a) > 7 {
+		return nil, fmt.Errorf("R source requires 4 to 6 fields after the command")
+	}
+	left, lok := asFloatOK(a[1])
+	top, tok := asFloatOK(a[2])
+	width, wok := asFloatOK(a[3])
+	height, hok := asFloatOK(a[4])
+	if !lok || !tok || !wok || !hok || !allFinite(left, top, width, height) || width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("R source has invalid geometry")
+	}
+	rotation := 0.0
+	if len(a) >= 6 {
+		r, ok := asFloatOK(a[5])
+		if !ok || !allFinite(r) {
+			return nil, fmt.Errorf("R source has invalid rotation")
+		}
+		rotation = r
+	}
+	if math.Abs(math.Mod(rotation, 360)) > 1e-9 {
+		return nil, fmt.Errorf("polygon command %q is unsupported for emptiness proof: rotated R source has no verified pivot", "R")
+	}
+	radius := 0.0
+	if len(a) == 7 {
+		r, ok := asFloatOK(a[6])
+		if !ok || !allFinite(r) || r < 0 {
+			return nil, fmt.Errorf("R source has invalid corner radius")
+		}
+		radius = math.Min(r, math.Min(width/2, height/2))
+	}
+	right, bottom := left+width, top-height
+	var points [][2]float64
+	if radius <= 1e-9 {
+		points = [][2]float64{{left, top}, {right, top}, {right, bottom}, {left, bottom}}
+	} else {
+		corner := func(cx, cy, from float64) {
+			for step := 0; step <= 45; step++ {
+				angle := (from + 90*float64(step)/45) * math.Pi / 180
+				points = append(points, [2]float64{cx + radius*math.Cos(angle), cy + radius*math.Sin(angle)})
+			}
+		}
+		corner(right-radius, top-radius, 0)
+		corner(left+radius, top-radius, 90)
+		corner(left+radius, bottom+radius, 180)
+		corner(right-radius, bottom+radius, 270)
+	}
+	out := points[:0]
+	for _, p := range points {
+		if len(out) > 0 {
+			prev := out[len(out)-1]
+			if math.Hypot(p[0]-prev[0], p[1]-prev[1]) <= netPathGeomEps {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	if len(out) > 1 {
+		first, last := out[0], out[len(out)-1]
+		if math.Hypot(first[0]-last[0], first[1]-last[1]) <= netPathGeomEps {
+			out = out[:len(out)-1]
+		}
+	}
+	if len(out) < 3 {
+		return nil, fmt.Errorf("R source degenerates to fewer than 3 vertices")
+	}
+	return []pcbSourcePath{{points: out, closed: true}}, nil
 }
 
 func complexPolygonOccupiesRect(raw any, rect layoutBBox) (bool, error) {

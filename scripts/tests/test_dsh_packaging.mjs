@@ -94,7 +94,7 @@ test('packed DSH bundle installs outside the checkout and starts its actual MCP'
     await client.connect(transport);
     assert.equal(client.getServerVersion().name, 'easyeda-agent-mcp');
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 12);
+    assert.equal(listed.tools.length, 15);
     assert.ok(listed.tools.some((tool) => tool.name === 'easyeda_pcb'));
     assert.ok(!listed.tools.some((tool) => tool.name === 'easyeda_debug'));
     const discovery = await client.callTool({

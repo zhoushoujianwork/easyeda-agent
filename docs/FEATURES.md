@@ -31,7 +31,7 @@
 - 位号：`sch designators allocate/plan/verify` 按官方库前缀修复非标准名称，保留合法编号与稳定 ID；原地队列核对位置、引脚/网络/NC、导线与全工程位号。[使用合同](../.agents/skills/easyeda-agent/references/schematic-data.md)。
 - PCB：`layout-lint`、`layout-score`、`pcb check` 与 DRC 分别报告布局、质量、制造和电气事实；它们不授权或拒绝普通 action。
 - PCB 独立求解内核：公开 Go 包 `pkg/pcbrouting` 被晶振规划和 `pcb route solve/check` 共用，
-  无额外 CLI 安装；当前为单层零过孔、直线/45°有界寻路与独立路径校验（离线能力）。
+  无额外 CLI 安装；默认单层零过孔，请求加 `maxVias` 可经新过孔在 TOP/BOTTOM 换层；直线/45°有界寻路与独立路径校验（离线能力）。
   快照适配层处理真实几何/规则，未知数据、圆弧铜及有限搜索失败保持 incomplete；
   每次运行同时生成整板 SVG，覆盖目标层焊盘、铜、开槽、禁线区、搜索边界、候选线宽/净距
   和失败原因。`pkg/pcbmodel`、`pkg/pcblayout`、`pkg/pcbsolve` 进一步提供固定装配面的二层

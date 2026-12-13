@@ -1,0 +1,3 @@
+# Test fixtures are compared byte for byte (SHA256 evidence, golden files): never
+# convert their line endings on checkout, e.g. with core.autocrlf=true on Windows.
+**/testdata/** -text

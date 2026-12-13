@@ -39,6 +39,10 @@ MRV 和有限回溯；`CheckJoint` 独立确认每个 demand 恰好一个候选�
 另装 CLI。该包随仓库 Go module 分发，尚无独立 module 或稳定 v1 API 承诺。
 
 目前支持单层零过孔、八方向网格搜索与最多 45° 转向，以及非网格终点的合法接入。
+`SolveLayers` / `CheckLayers` 在同一网格上加层维度：调用方给出可走层、两端焊盘所在层、
+逐层 `LayerSegmentClear` 与过孔位置检查 `ViaSiteClear`，搜索可在轨迹移动后的网格点换层
+（不连打两个孔），每孔加 `ViaCost`，受 `MaxVias`（≤4）与新过孔间距 `ViaSpacing` 约束；
+找到后逐段平滑并用 `CheckLayers` 独立复验。结果为 `Legs`（每段一层）与 `Vias`。
 坐标、步长和绕行距离使用统一单位，数值比较容差为该单位的 `1e-6`。
 `MaxDetour` 是到端点轴对齐包围矩形的欧氏距离上限，不在对角方向额外放宽。
 搜索包含方向状态、确定性平局顺序、context 取消、状态数量预算和有界路径压缩。
@@ -46,7 +50,7 @@ MRV 和有限回溯；`CheckJoint` 独立确认每个 demand 恰好一个候选�
 `found` 证明一条可行路径，不承诺最优。其余可行性搜索结果为 `incomplete`，原因包括
 `endpoint-blocked`、`no-path-within-bounds`、`state-budget`、`grid-limit`；它们都不证明
 物理板全局无解。非法请求与 context 取消还返回 Go error。
-`Solve` 本身仍是单层零过孔。`SolveJoint` 提供多网共同选择；二层换层策略由 `pcbsolve`
+`Solve` 本身仍是单层零过孔；换层用 `SolveLayers`。`SolveJoint` 提供多网共同选择；二层换层策略由 `pcbsolve`
 使用公共单次寻路和共同检查组合。差分、等长、阻抗及回流策略仍不属于当前实现。
 
 验证：`go test ./pkg/pcbrouting`；性能采样：

@@ -17296,6 +17296,48 @@ function ringStrictlyInside(candidate: Array<[number, number]>, outer: Array<[nu
 	return true;
 }
 
+/** True when a source's own start and end coincide, i.e. it is a ring, not a fragment. */
+function decodeOutlineSource(src: unknown): { points: Array<[number, number]> | null; format: string | null; closed: boolean } {
+	if (Array.isArray(src) && src[0] === 'R') {
+		const rect = roundedRectSourceToPoints(src);
+		return { ...rect, closed: rect.points !== null };
+	}
+	const path = polygonSourceToPath(src);
+	if (!path.points) return { ...path, closed: false };
+	const [fx, fy] = path.points[0];
+	const [lx, ly] = path.points[path.points.length - 1];
+	const closed = path.points.length >= 4 && Math.abs(fx - lx) <= 1e-6 && Math.abs(fy - ly) <= 1e-6;
+	return {
+		points: closed ? path.points.slice(0, -1) : path.points,
+		format: path.format,
+		closed,
+	};
+}
+
+/** Open outline fragments must stay inside or on the ring; touching the edge is legal. */
+function fragmentInsideOrOnRing(fragment: Array<[number, number]>, ring: Array<[number, number]>): boolean {
+	if (fragment.length < 2) return false;
+	if (!fragment.every(([x, y]) => pointOnRing(x, y, ring) || pointInPolygon(x, y, ring))) return false;
+	for (let i = 1; i < fragment.length; i++) {
+		if (segmentProperlyCrossesRing(fragment[i - 1], fragment[i], ring)) return false;
+	}
+	return true;
+}
+
+/** A proper crossing only: a fragment that runs along the boundary is not crossing it. */
+function segmentProperlyCrossesRing(a: [number, number], b: [number, number], ring: Array<[number, number]>): boolean {
+	const cross = (p: [number, number], q: [number, number], r: [number, number]) =>
+		(q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const c = ring[j], d = ring[i];
+		const abC = cross(a, b, c), abD = cross(a, b, d);
+		const cdA = cross(c, d, a), cdB = cross(c, d, b);
+		if (((abC > 1e-9 && abD < -1e-9) || (abC < -1e-9 && abD > 1e-9))
+			&& ((cdA > 1e-9 && cdB < -1e-9) || (cdA < -1e-9 && cdB > 1e-9))) return true;
+	}
+	return false;
+}
+
 type SelectedBoardOutlineSource = {
 	points: Array<[number, number]> | null;
 	format: string | null;
@@ -17305,6 +17347,26 @@ type SelectedBoardOutlineSource = {
 /** Select a proven outer ring and preserve its source index for primitive metadata. */
 function selectBoardOutlineSource(sources: unknown[]): SelectedBoardOutlineSource {
 	if (!Array.isArray(sources) || sources.length === 0) return { points: null, format: 'empty', index: -1 };
+
+	// A live board may keep one complete ring and leave small open construction
+	// fragments on or inside it (EasyDuck: 8 outline sources, one closed ARC/L loop).
+	// Vertex containment plus the absence of a proper edge crossing proves the
+	// fragments add no second boundary, so the unique closed ring is the outline.
+	// Decode fragments directly: a two-point fragment has five tokens and would be
+	// rejected by polygonSourceToPoints, whose ring contract needs three vertices.
+	const decoded = sources.map(decodeOutlineSource);
+	if (sources.length > 1 && decoded.every(result => result.points)) {
+		const ringIndices = decoded.map((result, index) => result.closed ? index : -1).filter(index => index >= 0);
+		if (ringIndices.length === 1) {
+			const ringIndex = ringIndices[0];
+			const ring = decoded[ringIndex].points!;
+			const fragmentsInside = decoded.every((result, index) =>
+				index === ringIndex || fragmentInsideOrOnRing(result.points!, ring));
+			if (!fragmentsInside) return { points: null, format: `ambiguous:${sources.length}-polylines`, index: -1 };
+			return { points: ring, format: `${decoded[ringIndex].format};ring-among-open:${decoded.length}`, index: ringIndex };
+		}
+	}
+
 	let parsed = sources.map(polygonSourceToPoints);
 	const failed = parsed.find(result => !result.points);
 	if (failed) {

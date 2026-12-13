@@ -157,7 +157,7 @@ connector 在 handler 前后核对 project/doc/type 和可选 tab；漂移、缺
 显示字段名可能生成图签表格以外的属性文字；写后必须用官方整页导出核对，不能仅凭值已写入验收图面。
 失败后的幂等回读要同时核对请求的文本、字段显隐及同次整体 `--show/--hide`，不能以相同文本掩盖未生效的可见性。
 空的 `--data` 拒绝执行；整体显示未知时不自动打开，只有明确 false 才沿用文本更新时打开图签的行为。
-明细表接口不能设置纸张尺寸；换图框是独立的器件替换工作，不能用 Width/Height 伪装。
+明细表接口不能设置纸张尺寸，不能用 Width/Height 伪装；放大纸张用 `sch sheet resize`（整页源码写入，只能放大，见[放置](schematic-placement.md)）。
 
 `page-new/rename/delete` 管单页，`sch rename` 管原理图文档。compose 不隐式删除源页；
 删页应先确认目标器件/网络已经迁移，平台无程序化 undo。

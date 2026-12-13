@@ -24,10 +24,11 @@
 
 ### Routing (copper tracks + vias)
 
-### 离线单层寻路与独立复验
+### 离线寻路（单层或经过孔换层）与独立复验
 
 `easyeda pcb route solve --board board.json --from request.json --out plan.json`
-读取 `pcb dump --include-copper` 快照，使用共用 Go 内核计算单层零过孔路径。
+读取 `pcb dump --include-copper` 快照，使用共用 Go 内核计算端点对路径：默认单层零过孔；
+请求加 `"maxVias": N`（1–4）后可经新过孔在 TOP/BOTTOM 间换层。
 `easyeda pcb route check --board board.json --from request.json --plan plan.json --out check.json`
 按独立需求重查端点、网、层、线宽、45°方向/转向、绕行边界和整段净距，不重新求解。
 两条命令均纯离线，不连接或写入编辑器；用户只需现有 easyeda CLI。
@@ -42,9 +43,13 @@
   铺铜内缩用 Copper/Plane Zone↔Board Outline 格（`rules.zoneToEdgeMil`）；JLCEDA 默认二者为
   11.8 mil 与 10 mil，不能互相代替。`rules.spacingMil` 列出全部格值，`rules.spacingSource` 记录路径与单位。
 - 直边 POLYGON 焊盘按绝对坐标精确参与净距；含 ARC 边的不近似，报 unsupported。
+- 铺铜与铜层静态填充（含热焊盘辐条）的 ARC 边按弦线展开，并把描边每侧加宽弦误差上限（≤ 0.00025 mil），近似只会比真实铜大、净距判断偏保守；所以已铺铜之后仍可直接 `route solve` 补线，不必先删铺铜（#473）。挖空/槽孔区域与禁布区仍只接受直边。
 - 带孔焊盘按 `holeGeometry`（mil）与 Hole↔Track 规则参与净距，同网金属化孔除外；孔偏移或
-  旋转未采集、偏移超出 ±0.001 浮点噪声（单位未核实）、孔旋转不是 π/2 整数倍弧度时为 unknown
-  （现场 USB-C 槽孔偏移 ±0.0007、竖向旋转恰为 π/2）。SLOT 的孔长是总长（同 OVAL），按跑道形建模：脊长 = 孔长 − 孔径（现场 `["SLOT", 3.1496, 5.9055]` = 0.8 × 1.5 mm，与 Excellon 槽端点相距 0.70 mm 一致，#404）。
+  旋转未采集、偏移超出 ±0.01 噪声（单位未核实）、孔旋转不是整 90°（弧度 kπ/2 或角度 k·90 均可）时为 unknown。
+  宿主的钻孔元组单位变过：早期为 10 mil（`["SLOT", 3.1496, 5.9055]`），2026-12-10 起同一 USB-C 槽孔读作
+  mil（`["SLOT", 31.496, 59.055]`，孔旋转读作 90，偏移 ±0.003–0.007，Excellon 槽孔与焊盘中心差 ≤0.0013 mm）；
+  按焊盘铜箔尺寸逐个判定单位（`pcbmodel.DrillTupleMil`：孔不可能比焊盘大），两种单位都说不通或缺焊盘尺寸时为 unknown。
+  SLOT 的孔长是总长（同 OVAL），按跑道形建模：脊长 = 孔长 − 孔径（0.8 × 1.5 mm 槽与 Excellon 槽端点相距 0.70 mm 一致，#404）。
 - `pcb check` 的铜到板边按板框中心线（`centerlineBBox`）量，与原生 DRC 一致；渲染外框含板框线宽。
 - 任何无法精确测量的焊盘或孔逐项写入 `reasons` 并返回 `incomplete`，不再只报第一项拒绝整板。
 - 封装内部的槽孔区、禁布区和填充官方接口不暴露（快照 `unsupported.footprintNonPadPrimitives`），
@@ -58,11 +63,34 @@
  "from":"U1.1","to":"J1.1","stepMil":5,"maxDetourMil":100,"maxStates":100000}
 ```
 
-板级规则必须来自真实读取；铜清单和精确几何必须完整。当前 CLI 只支持 TOP/BOTTOM，
+**换层（`maxVias`）**：单层报 `no-path-within-bounds` 且提示 `"maxVias": 2` 时，说明这一层的通道已被占满，
+加 `"maxVias": 2` 重跑即可让线在 TOP/BOTTOM 间换层（`layer` 为优先起始层）。规则：
+
+- 过孔尺寸取快照实测的 `rules.viaDiameterMil` / `viaDrillMil`，读不到时 incomplete；
+  过孔要离开所有焊盘（含同网，不做盘中孔）、各层铜、他网钻孔、槽孔与板边，新过孔之间至少隔
+  `直径 + 净距`。孔到孔间距未建模，以原生 DRC 为准。
+- 每个过孔按 `max(50, 4×过孔直径)` mil 计价：同层绕一点能通就不打孔；两端都是贴片焊盘时一般要两个孔，
+  插件焊盘可在另一层直接收尾。
+- 换层时会读取**所有层**的铺铜/填充几何（过孔穿过全部层），所以任一层铺铜含不可读几何时会 incomplete；
+  `ignorePoured` 同样对所有层生效。
+- 结果 `candidate` 不再给 `points`，改给 `legs: [{layer, points}]` 与
+  `vias: [{x, y, diameterMil, drillMil}]`，`newVias` 为新增过孔数；`legs[i]` 终点就是 `vias[i]`。
+  写入时每段 leg 在其层用 `pcb track` 逐段写、每个过孔用 `pcb via --x --y --net --hole --diameter` 写，
+  再 save → reload → fresh dump → 原生 DRC。`route check` 按同一请求复验每层每段与每个过孔位置及尺寸。
+- 预览 SVG 背景只画 `layer` 那一层的铜；另一层的 leg 用橙色、过孔用黄色圆点标出。
+
+板级规则必须来自真实读取；铜清单和精确几何必须完整。当前 CLI 只在 TOP/BOTTOM 走线（过孔为通孔），
 RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和多边形开槽。铜区描边宽度
-计入净距；圆弧铜/轮廓、非实心填充和热焊盘辐条暂拒绝，避免用未补偿的近似证明净距。
+计入净距；铺铜/静态填充/热焊盘辐条的圆弧按弦线展开并加宽误差（见上）。
 缺测或未知形状输出 incomplete，不退化为 bbox/空障碍。
+已铺铜的板上异网铺铜默认是障碍；整板 GND 铺铜会让信号线无路可走（报告会提示）。铺铜会在重建时
+避让新走线，所以补线时可在请求里加 `"ignorePoured": true`：铺铜不参与求解，报告写入对应限制。
+这样写入走线后**必须重建全部铺铜**，再 save → reload → fresh dump → 原生 DRC。`grid-limit` 表示
+搜索框（端点跨度 + 2×`maxDetourMil`，按 `stepMil` 划格）超过上限：调小 `maxDetourMil` 或调大 `stepMil`。
 结果包含原始板文件与需求 SHA256、候选路径、搜索状态和 `preview` 路径；复验要求同一输入文件版本。
+请求容错：`layer` 写 `1`/`2` 或 `"TOP"`/`"BOTTOM"` 均可；不给 `--out` 时报告写在请求旁
+（`req.json` → `req.solve.json` / `req.check.json`，另有同名 `.svg`）；搜索格数超上限时自动按 0.5 mil 阶梯放大
+`stepMil` 重搜一次，并在 `limitations` 写明实际步长（粗网格可能漏过窄通道，需要细搜就调小 `maxDetourMil`）。
 `pass` 仅证明该端点对在声明规则下的离线路径，不能代替整板连通、差分/阻抗、回流或官方 DRC。
 有限搜索失败与预算耗尽均输出 incomplete 和非零退出码；报告不包含可直接执行的写入队列。
 应用候选后仍须 typed 写入、save → reload → fresh dump → 原生 DRC；整板布线遵守[写入授权](../SKILL.md#设计与执行边界)。
@@ -109,11 +137,73 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 细间距板按固定顺序走，每步都以回读为准，不放宽规则：
 
 1. `pcb routability` 通过（`fail` 先回布局，`incomplete` 先补几何）。
-2. `pcb route-critical`：电源与差分对先布并锁定。
-3. 有细间距器件时：`pcb escape-plan` → `pcb fanout`。
+2. 有细间距器件时：`pcb escape-plan` → `pcb fanout`，先给信号留出线通道。
+3. `pcb route-critical`：电源与差分对先布并锁定（硬性顺序，见下节“电源与差分先行”）。
 4. `pcb autoroute --ignore-net <已布网络>`（官方路由器）。
 5. `pcb save` → `doc reload` → `pcb drc --json` → `pcb route-diagnose --drc`。
 6. 未通网络按诊断回到布局或扇出。
+
+### 电源与差分先行（硬性顺序）
+
+信号线占满通道后，电源干线就没有路了（RP2040 实测：先补信号、电源放最后，2 小时到点时 3V3 还剩 26 条、
+GND 17 条、VBUS 7 条未连通；USB 差分没声明约束，两线长度差 652 mil）。所以每块板都按下面的顺序走，
+上一步的验收没过，不开始下一步：
+
+1. **列出电源网和差分对**：从 `pcb nets` 和原理图取全部电源网（VBUS、VSYS、3V3、1V1 这类，含 LDO 输入输出）
+   和成对的高速网（USB_DP/USB_DM 等）；GND 单列。
+2. **声明差分对**：`pcb diff-pair create --name USB --positive <P> --negative <N>`（见下文“Length constraints”），
+   必须在任何该网的走线之前建好。
+3. **细间距器件先留出线通道**：有 QFN/QFP/BGA 等细间距主控时，先 `pcb escape-plan` → `pcb fanout`
+   把信号（含差分对）引出器件外围，再布电源。电源干线不得贴着细间距器件绕圈、占满其外围一圈的出线区；
+   电源脚就近打孔换层或从器件下方/另一层接入（RP2040 实测：3V3/GND 贴 QFN 走一圈，GPIO 与 USB 出不来，
+   后来把左右两段 3V3 改到底层才布通）。
+   已经布好的板上若细间距器件的某个脚出不来：先用 `pcb route solve`（`"maxVias": 2`）或 `route-diagnose` 找出挡在出口的
+   那一两段铜，若是电源线，就只改走它在器件旁的一小段（端点、线宽不变，改完回读该电源网仍连通、间距 0），再布信号；
+   不要对同一个网反复重试布线器（PowerBoost 实测：TMR 卡在 U1 第 13–15 脚之间，局部改走 VBUS 一段后 8 分钟接通）。
+4. **再布电源干线**：逐网或一次一两个网 `pcb autoroute --net <电源网>`，或逐网 `pcb route solve`，线宽按电流取（干线不细于 20 mil，
+   需求另有要求从需求）；两层板的 GND 用 `pcb power-pour` 铺铜，并在小器件 GND 焊盘旁打回流过孔（GND 走线范围见下文“GND 只在两处走线”）。
+   验收：`pcb save` → `doc reload` → `pcb drc --json`，`Connection Error` 里不再出现任何电源网；
+   GND 只允许剩下铺铜重铺后能连上的孤岛，并写明数量。
+5. **再布差分对**：两根一起布（`route-critical` 或 `autoroute --net <P>,<N>`），并行走、少换层；
+   `pcb report` 的 `skew` 在需求给的上限内，需求没给时 USB 按不超过 50 mil 验收，超了就改线。
+   **退出条件**：差分对最多换两种方法（如 `route-critical`/`autoroute` 一次，`pcb route solve` 加 `"maxVias": 2` 一次），
+   仍 no-path 就停手：用 `pcb route-diagnose --drc` 记下挡路的网和位置，把这对标成“待处理”，进入第 6 步，
+   补信号时用 `--ignore-net` 跳过它。不要在同一对上反复重试（RP2040 实测：主控侧 USB 卡 13 分钟后整轮结束，
+   QSPI、晶振、GPIO 一根没布）。
+6. **最后补普通信号**：按下节“增量补线”只补剩下的网，`--ignore-net` 或保留已有铜，不动前面布好的电源和差分；
+   `autoroute` 一律带 `--ignore-net GND`，不让路由器替 GND 走线。
+7. **回头处理待处理项**：信号补完后回到待处理的差分对，只 `pcb rip-up --net` 诊断点名的挡路网，先布差分、再补被拆的网；
+   仍不通就在最终汇报里列出网名、原因和建议（多半要回布局给通道），不要因此删掉已布好的其他铜。
+
+时间或预算有限时也按这个顺序取舍：宁可留几根普通信号未布，也不留电源网未通。
+一处布不通不是结束任务的理由：预算和时间还有余量时，跳过它继续把能布的网布完，最后统一汇报未完成项。
+
+### GND 只在两处走线，其余交给铺铜和缝合孔
+
+GND 线会横穿板面、挡住其他网的通道，所以 GND **只在两种情况主动走线**：
+
+1. **电源芯片的回流**：LDO/DCDC 的输入、输出电容 GND 与芯片 GND/EP 之间的短回流线（含必要的 EP 地过孔），
+   随电源模块一起参数化布好。
+2. **晶振包地**：晶振和负载电容外围的 GND 包地线与其过孔围栏（见[设计流程](design-flow.md)“晶振包地净空”）。
+
+其余 GND 焊盘**一律不走线**：只在焊盘旁打短桩回流过孔（dog-bone）接到另一层，靠两面 GND 铺铜
+（`pcb power-pour` / `pour-rebuild`）和缝合过孔连通。`autoroute`、`route solve`、`route-short` 都排除 GND
+（`--ignore-net GND`），不要 `--net GND` 整网自动布。验收看铺铜重建后的 DRC：GND 的 `Connection Error`
+只剩铺铜连不上的孤岛时，补过孔或缝合孔，不补 GND 长线。
+
+
+已布出的铜就是进度。整板拆光重来会把已有成果和时间一起丢掉（RP2040 实测：布到 269 段、35 孔后两次全拆，
+再跑整板 `autoroute`，2 小时内 0 根铜落盘）。规则：
+
+- **每轮布线后先落盘**：`pcb save` → `doc reload` → `pcb drc --json`，以 `Connection Error` 列出的网络为“待补清单”。
+  拆线、换策略或长时间作业之前都必须先存一次，取消或超时才不会把成果带走。
+- **只补待补清单**：逐网 `pcb route solve`（两层板加 `"maxVias": 2`，搜索失败按报告提示调参），把候选的每段 leg 与过孔写入；
+  或 `pcb autoroute --net <待补网…>`（宿主保留全部已有铜；一次只给一两个网，6 个以上基本布不出）。不要对整板再跑一次 `autoroute` 来“顺便”补几根线。
+- **只拆挡路的线**：某网确实无路时，用 `pcb route-diagnose --drc` 或 `route solve` 的失败预览找出挡住通道的那一两条网，
+  `pcb rip-up --net <这些网>` 后先布失败网、再补被拆的网。禁止 `pcb rip-up` 不带 `--net`（全板）作为常规手段；
+  整板重来只在布局本身要改时做，并写明理由。
+- **给长作业设止损**：整板 `autoroute` 单次超过 5 分钟且宿主报告布通率低于 50%，取消并回到逐网补线，
+  不再重复整板作业。
 
 `pcb fanout --escapes escapes.json --board board.json --project-uuid <uuid> [--dry-run] [--lock=false]`
 把 `status=pass` 的 escape-plan 预留路径写成真实走线与过孔。`escapes.boardSemanticSha256` 必须等于

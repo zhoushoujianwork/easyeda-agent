@@ -30,18 +30,18 @@ url: https://github.com/zhoushoujianwork/easyeda-agent
 name: zhoushoujianwork/easyeda-agent
 category: tools
 description:
-  en: 'EasyEDA Pro (JLC EDA) automation for DSH: an MCP bridge with 12 tools plus an agent skill that drives the local easyeda CLI through typed schematic, PCB, project and system actions - inspect before mutate, save/reload/check gates and native DRC. Requires the easyeda CLI and the EDA connector extension.'
-  zh: '给 DSH 的嘉立创 EDA 专业版（EasyEDA Pro）自动化：12 个工具的 MCP 桥接加一份 agent skill，经本地 easyeda CLI 执行类型化的原理图、PCB、工程与系统动作，先查后改，带保存/重载/检查门禁与原生 DRC。需先安装 easyeda CLI 与 EDA 连接器扩展。'
+  en: 'EasyEDA Pro (JLC EDA) automation for DSH: an MCP bridge with 15 tools plus an agent skill that drives the local easyeda CLI through typed schematic, PCB, project and system actions - inspect before mutate, save/reload/check gates and native DRC. Requires the easyeda CLI and the EDA connector extension.'
+  zh: '给 DSH 的嘉立创 EDA 专业版（EasyEDA Pro）自动化：15 个工具的 MCP 桥接加一份 agent skill，经本地 easyeda CLI 执行类型化的原理图、PCB、工程与系统动作，先查后改，带保存/重载/检查门禁与原生 DRC。需先安装 easyeda CLI 与 EDA 连接器扩展。'
 ```
 
-描述里的数字是可核对的事实（打包测试断言 12 个工具），审核会逐条对照代码；改动工具面时
+描述里的数字是可核对的事实（打包测试断言 15 个工具），审核会逐条对照代码；改动工具面时
 同一 PR 里改这一行描述即可，不要夸大。分类选 `tools`：插件暴露的是操作能力，不是 UI、
 模型或流程编排。
 
 ## 提交与核验
 
 1. Fork `awesome-dsh-plugin/awesome-dsh-plugin`，从 `main` 建分支，只加上面那一个文件。
-2. PR 标题 `Add zhoushoujianwork/easyeda-agent`，正文写：插件做什么、12 个工具与来源、
+2. PR 标题 `Add zhoushoujianwork/easyeda-agent`，正文写：插件做什么、15 个工具与来源、
    安装前置（`easyeda` CLI + 连接器）、以及本仓库已声明 `dsh.bundle` 且带 `dsh-plugin`
    topic。CI 只校验形式（manifest、仓库年龄 ≥1 天、YAML、README 重新生成），合并前维护者
    会读代码核对描述。

@@ -375,7 +375,7 @@ LLM/Skill 可以把用户需求和器件资料整理为可审查的约束，求�
 | 二层边界 | [layout.go](../pkg/pcblayout/layout.go)的请求校验调用 `board.Validate(true)`；`Demand.MaxVias <= 2` | 多层当前明确未开放，修改应覆盖模型/检查/生成整条链 |
 | 路径候选 | [geometry.go](../pkg/pcbsolve/geometry.go)通常每个允许层求一条路线；换层策略枚举端点附近有限孔位与三段路径 | A2 有明确改善空间，但不能宣称某个尚未构造的反例已被解决 |
 | 独立复验 | `pcbsolve.Check` 从原板与 moves 重建候选，不调用 `Solve`；`routeChecker/segmentClear` 等几何判定被两条路径复用 | 对篡改与控制流错误有效；无法独立发现同一几何实现的共同错误 |
-| 精确参照 | [solve_test.go](../pkg/pcbsolve/solve_test.go)已有两个偏移、两条固定水平路线的手写独立枚举 | 已有起点，A1 要扩展覆盖而非从零重复造例；尚非通用联合 oracle |
+| 精确参照 | [finite_oracle_test.go](../pkg/pcbsolve/finite_oracle_test.go)独立枚举 2～4 个移动组的有限位姿与手写路径集合，自带几何/层/过孔判定，覆盖直连、替代路径、二层换层、无解与预算耗尽；[solve_test.go](../pkg/pcbsolve/solve_test.go)保留最早的窄例 | 有限模型内可给出最优或无解证据，并核对生产候选的合法性与目标向量；仍不覆盖区域、平面和多层，生产漏解案例单列挑战集 |
 | 数据完整性 | [model.go](../pkg/pcbmodel/model.go)有层角色、平面网络、region 和过孔起止层；没有完整孔型/逐层 padstack/介质/回流表达 | 足够作为扩展骨架，尚不足以约束一般多层物理问题 |
 | 几何规则 | 当前全局 Rules 加逐需求 Width；两层孔按当前整体规则检查 | 多层网类/层相关净距和孔工艺不能靠循环更多层解决 |
 | 宿主交付 | CLI 有 solve/check/render，历史记录有 layout-only 保存重载；完整内部铜 Apply 等仍列为待办 | 算法 PR 可以先成立，但产品能力升级还需要独立集成工作 |

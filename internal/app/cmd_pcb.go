@@ -373,6 +373,10 @@ func parseCopperAreaObstacles(fillsRaw, pouredRaw []any) ([]pcbCopperArea, error
 			if fillID == "" {
 				fillID = fmt.Sprintf("%s:%d", id, j)
 			}
+			filled, ok := fill["fill"].(bool)
+			if !ok || !filled {
+				return nil, fmt.Errorf("materialized poured %s fill %s is an unfilled stroke; the area-only board model requires filled copper", id, fillID)
+			}
 			contours, err := polygonSourceContours(fill["source"])
 			if err != nil {
 				return nil, fmt.Errorf("materialized poured %s fill %s geometry is unknown: %w", id, fillID, err)
@@ -3215,6 +3219,8 @@ external router (Freerouting) would route under the antenna. The result reports
 	pcb.AddCommand(newPcbModuleOwnedCmd(stdout, stderr))
 	// ── refine: 打分驱动的精修环（默认 dry-run，按步回滚）──────────────────────
 	pcb.AddCommand(newPcbRefineCmd(cfg, &window, stdout, stderr))
+	// ── tidy: 一键整理布局（推开重叠、留焊接间距、收紧；默认 dry-run）────────────
+	pcb.AddCommand(newPcbTidyCmd(cfg, &window, stdout, stderr))
 	// ── autoroute: the official router by default; an external engine on request ─
 	// Default: eda.pcb_Document.autoRouting (pcb.route.auto), existing copper kept.
 	// With --router / FREEROUTING_CMD: export DSN → external engine → import SES → DRC.
@@ -4437,8 +4443,10 @@ applies the type change: the net-bound GND fill survives the flip and DRC stays 
 (0 Plane-Zone/via clashes). The power layer stays 信号层 so its net pour is an ordinary
 positive plane — matching the common customer stackup (GND=内电层, VCC/3V3=信号层).
 Hosts whose pcb_Layer.modifyLayer rejects the type change (e.g. 4.1.100, tracked in
-easyeda-api-sdk#44) leave GND as a signal-layer pour; the command fails by default
-unless --gnd-plane=false or --allow-signal-fallback explicitly accepts that result.
+easyeda-api-sdk#44) leave GND on a signal layer. The command fails by default.
+Use --gnd-plane=false to choose a signal layer up front. With --allow-signal-fallback,
+success requires a fresh readback of the SIGNAL layer and the GND pours made by
+this run. In every mode the host must report rebuilding all pours it listed.
 
 Validated on ceshi: DRC 31 → 0, No-Connection → 0. Run AFTER auto-place + outline-fit
 + route-short (signals). Two power nets sharing one plane layer re-create the conflict
@@ -4459,8 +4467,8 @@ current/target layer counts without mutation. Missing layer evidence always refu
 		c.Flags().IntVar(&powerLayer, "power-layer", 16, "inner layer id for the power plane (16=Inner2)")
 		c.Flags().BoolVar(&gndPlane, "gnd-plane", true, "flip the GND inner layer to 内电层/PLANE after pouring (customer-stackup correct)")
 		c.Flags().BoolVar(&allowSignalFallback, "allow-signal-fallback", false,
-			"accept a host that rejects the PLANE type change: keep the poured GND as a signal-layer pour and succeed with degraded=true. "+
-				"Off by default so a missing 内电层 is never reported as success; use --gnd-plane=false to choose that stackup up front. "+
+			"accept a host that rejects the PLANE type change after verifying the SIGNAL layer, GND pours and rebuild. "+
+				"Returns degraded=true on verified fallback. Use --gnd-plane=false to choose a signal layer up front. "+
 				"Tracked host limitation: easyeda-api-sdk#44")
 		c.Flags().BoolVar(&dryRun, "dry-run", false, "print the plan (nets→layers, pad counts) without mutating")
 		c.Flags().BoolVar(&allowStackupChange, "allow-stackup-change", false,

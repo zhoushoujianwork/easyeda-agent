@@ -402,7 +402,7 @@ func TestCrystalGuardRejectsExistingArcStaticFillAndPouredCopper(t *testing.T) {
 			add: func(s *boardSnapshot) {
 				s.Copper.Poured = append(s.Copper.Poured, map[string]any{
 					"primitiveId": "poured-block", "net": "BLOCK", "layer": 1.0,
-					"fills": []any{map[string]any{"id": "island", "source": polygon}},
+					"fills": []any{map[string]any{"id": "island", "fill": true, "source": polygon}},
 				})
 			},
 			want: "other-net poured copper",

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
 )
 
 // PlanComponent is one placed part from a board readback, already in mm.
@@ -32,8 +34,9 @@ type PlanPad struct {
 	HoleKnown bool
 }
 
-// PadHoleMM converts the host's raw drill tuple (["ROUND", d, d] in 10 mil
-// units) to a round-hole diameter in mm. padMinMil, when > 0, is the pad's
+// PadHoleMM converts the host's raw drill tuple (["ROUND", d, d], 10 mil or,
+// since 2026-12-10, mil; see pcbmodel.DrillTupleMil) to a round-hole diameter
+// in mm. padMinMil, when > 0, is the pad's
 // smaller side in mil: a drill must be smaller than its pad, which is how the
 // 10 mil unit was established (a 66.9 mil header pad reads 4.3308 = 1.1 mm).
 // ok is false for slots, malformed tuples or an implausible size.
@@ -46,8 +49,9 @@ func PadHoleMM(raw any, padMinMil float64) (mm float64, ok bool) {
 	if !isNum || !(d > 0) {
 		return 0, false
 	}
-	mil := d * 10
-	if padMinMil > 0 && mil >= padMinMil {
+	// The tuple has been 10 mil and, since 2026-12-10, mil.
+	mil, ok := pcbmodel.DrillTupleMil(d, padMinMil)
+	if !ok || padMinMil > 0 && mil >= padMinMil {
 		return 0, false
 	}
 	return mil * 0.0254, true

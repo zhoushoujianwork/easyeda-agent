@@ -1258,6 +1258,10 @@ func stripArtifactNesting(p string) string {
 				}
 				return "."
 			}
+			if trimmed == filepath.VolumeName(clean) {
+				// "C:" alone is the current directory of drive C, not its root.
+				return trimmed + sep
+			}
 			return trimmed
 		}
 	}

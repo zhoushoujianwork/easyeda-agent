@@ -134,7 +134,7 @@ func TestDocumentSourceProbeReadPreviewAndLegacyDoNotAutosave(t *testing.T) {
 		if requestMutates(req) {
 			resp.MutationContextAvailable, resp.MutationContext = nil, nil
 		}
-		s.maybeAutosave(req, resp, time.Now())
+		s.maybeAutosave(req, resp, s.autosave.mark())
 	}
 	if len(s.autosave.timers) != 0 {
 		t.Fatal("source probe armed autosave")
@@ -161,7 +161,7 @@ func TestMaybeAutosave_DryRunDoesNotArm(t *testing.T) {
 		Envelope: protocol.Envelope{WindowID: "w1"},
 		Action:   "pcb.page.clear",
 		Payload:  map[string]any{"dryRun": true},
-	}, testAutosaveResponse(target), time.Now())
+	}, testAutosaveResponse(target), s.autosave.mark())
 	time.Sleep(40 * time.Millisecond)
 	if n := armed.Load(); n != 0 {
 		t.Errorf("a dry-run preview must not arm autosave, fired %d save(s)", n)
@@ -172,7 +172,7 @@ func TestMaybeAutosave_DryRunDoesNotArm(t *testing.T) {
 		Envelope: protocol.Envelope{WindowID: "w1"},
 		Action:   "pcb.page.clear",
 		Payload:  map[string]any{"dryRun": false},
-	}, testAutosaveResponse(target), time.Now())
+	}, testAutosaveResponse(target), s.autosave.mark())
 	time.Sleep(40 * time.Millisecond)
 	if n := armed.Load(); n != 1 {
 		t.Errorf("a real pcb.page.clear must arm exactly 1 autosave, got %d", n)

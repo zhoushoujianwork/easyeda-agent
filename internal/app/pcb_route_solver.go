@@ -1,7 +1,9 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -22,28 +24,90 @@ type pcbRouteRequest struct {
 	StepMil       float64 `json:"stepMil"`
 	MaxDetourMil  float64 `json:"maxDetourMil"`
 	MaxStates     int     `json:"maxStates"`
+	// IgnorePoured treats materialized poured copper as rebuildable: a pour
+	// re-floods around new tracks when rebuilt, so it is not an obstacle here.
+	// The caller must rebuild every pour and run native DRC after applying.
+	IgnorePoured bool `json:"ignorePoured,omitempty"`
+	// MaxVias > 0 lets the route change between TOP and BOTTOM through up to
+	// that many new through vias of the measured via rule; Layer is then the
+	// layer tried first. 0 keeps the single-layer, zero-via contract.
+	MaxVias int `json:"maxVias,omitempty"`
 }
+
+// UnmarshalJSON accepts layer as 1/2 or the names agents naturally write
+// ("TOP", "BOTTOM", "1", "2"); unknown fields stay an error, as before.
+func (r *pcbRouteRequest) UnmarshalJSON(raw []byte) error {
+	type plain pcbRouteRequest
+	var aux struct {
+		plain
+		Layer json.RawMessage `json:"layer"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return err
+	}
+	*r = pcbRouteRequest(aux.plain)
+	r.Layer = 0
+	if len(aux.Layer) == 0 || string(aux.Layer) == "null" {
+		return nil
+	}
+	var n int
+	if err := json.Unmarshal(aux.Layer, &n); err == nil {
+		r.Layer = n
+		return nil
+	}
+	var name string
+	if err := json.Unmarshal(aux.Layer, &name); err != nil {
+		return fmt.Errorf("layer must be 1, 2, \"TOP\" or \"BOTTOM\"")
+	}
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "1", "TOP", "TOPLAYER", "TOP_LAYER", "F.CU":
+		r.Layer = 1
+	case "2", "BOTTOM", "BOTTOMLAYER", "BOTTOM_LAYER", "B.CU":
+		r.Layer = 2
+	default:
+		return fmt.Errorf("layer %q must be 1, 2, \"TOP\" or \"BOTTOM\"", name)
+	}
+	return nil
+}
+
+// pcbRouteIgnorePouredLimitation is reported whenever IgnorePoured is set.
+const pcbRouteIgnorePouredLimitation = "poured copper was ignored (ignorePoured): rebuild every pour after applying and confirm with native DRC; the old pour fill would otherwise short the new track"
 
 type pcbRouteCandidate struct {
 	Net      string       `json:"net"`
 	Layer    int          `json:"layer"`
 	WidthMil float64      `json:"widthMil"`
-	Points   [][2]float64 `json:"points"`
+	Points   [][2]float64 `json:"points,omitempty"`
+	// Legs and Vias replace Points for a layered (maxVias > 0) request: write
+	// each leg as tracks on its layer and each via at its center.
+	Legs []pcbrouting.LayerLeg `json:"legs,omitempty"`
+	Vias []pcbRouteVia         `json:"vias,omitempty"`
+}
+
+type pcbRouteVia struct {
+	X           float64 `json:"x"`
+	Y           float64 `json:"y"`
+	DiameterMil float64 `json:"diameterMil"`
+	DrillMil    float64 `json:"drillMil"`
 }
 
 type pcbRouteReport struct {
-	SchemaVersion int                `json:"schemaVersion"`
-	Status        string             `json:"status"`
-	BoardSHA256   string             `json:"boardSha256"`
-	RequestSHA256 string             `json:"requestSha256"`
-	PlanSHA256    string             `json:"planSha256,omitempty"`
-	Preview       string             `json:"preview"`
-	Candidate     *pcbRouteCandidate `json:"candidate,omitempty"`
-	Search        *pcbrouting.Result `json:"search,omitempty"`
-	LengthMil     float64            `json:"lengthMil"`
-	Bends         int                `json:"bends"`
-	Reasons       []string           `json:"reasons,omitempty"`
-	Limitations   []string           `json:"limitations"`
+	SchemaVersion int                     `json:"schemaVersion"`
+	Status        string                  `json:"status"`
+	BoardSHA256   string                  `json:"boardSha256"`
+	RequestSHA256 string                  `json:"requestSha256"`
+	PlanSHA256    string                  `json:"planSha256,omitempty"`
+	Preview       string                  `json:"preview"`
+	Candidate     *pcbRouteCandidate      `json:"candidate,omitempty"`
+	Search        *pcbrouting.Result      `json:"search,omitempty"`
+	LayerSearch   *pcbrouting.LayerResult `json:"layerSearch,omitempty"`
+	LengthMil     float64                 `json:"lengthMil"`
+	Bends         int                     `json:"bends"`
+	NewVias       int                     `json:"newVias"`
+	Reasons       []string                `json:"reasons,omitempty"`
+	Limitations   []string                `json:"limitations"`
 }
 
 func newPCBRouteReport(board, request []byte) pcbRouteReport {
@@ -106,27 +170,45 @@ func pcbRouteGeometryIssues(snap *boardSnapshot, net string) (pcbRouteIssues, []
 	return issues, holes
 }
 
-func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting.Request, pcbrouting.SegmentClear, string, error) {
-	r := pcbrouting.Request{Step: in.StepMil, MaxDetour: in.MaxDetourMil, MaxStates: in.MaxStates}
-	fail := func(status, reason string) (pcbrouting.Request, pcbrouting.SegmentClear, string, error) {
-		return r, nil, status, fmt.Errorf("%s", reason)
+// pcbRouteSetup is the measured geometry shared by single-layer and
+// layered route requests.
+type pcbRouteSetup struct {
+	r        pcbrouting.Request
+	g        *pcbEscapeContext
+	holes    []pcbHoleGeometry
+	from, to pcbPadP
+}
+
+// pcbRouteMaxVias bounds new vias per request; a short endpoint pair never
+// needs more and each via multiplies the search space.
+const pcbRouteMaxVias = 4
+
+func preparePCBRouteSetup(in pcbRouteRequest, snap *boardSnapshot) (*pcbRouteSetup, string, error) {
+	s := &pcbRouteSetup{r: pcbrouting.Request{Step: in.StepMil, MaxDetour: in.MaxDetourMil, MaxStates: in.MaxStates}}
+	fail := func(status, reason string) (*pcbRouteSetup, string, error) {
+		return s, status, fmt.Errorf("%s", reason)
 	}
 	if in.SchemaVersion != 1 || in.Units != "mil" || strings.TrimSpace(in.Net) == "" || in.From == "" || in.To == "" || in.From == in.To || !allFinite(in.WidthMil) || in.WidthMil <= 0 {
 		return fail("fail", "route request requires schemaVersion 1, units mil, net, distinct from/to pads and finite positive widthMil")
 	}
-	if err := r.Validate(); err != nil {
+	if err := s.r.Validate(); err != nil {
 		return fail("fail", err.Error())
 	}
 	if in.Layer != 1 && in.Layer != 2 {
 		return fail("incomplete", "route solver currently supports TOP/BOTTOM only")
 	}
-	if snap == nil || len(snap.Partial) > 0 || snap.Components == nil || snap.CopperLayers < 1 || in.Layer == 2 && snap.CopperLayers < 2 {
+	if in.MaxVias < 0 || in.MaxVias > pcbRouteMaxVias {
+		return fail("fail", fmt.Sprintf("maxVias must be 0..%d", pcbRouteMaxVias))
+	}
+	layered := in.MaxVias > 0
+	if snap == nil || len(snap.Partial) > 0 || snap.Components == nil || snap.CopperLayers < 1 || (in.Layer == 2 || layered) && snap.CopperLayers < 2 {
 		return fail("incomplete", "route solver needs a complete measured snapshot and stackup")
 	}
 	issues, holes := pcbRouteGeometryIssues(snap, in.Net)
 	if len(issues) > 0 {
-		return r, nil, "incomplete", issues
+		return s, "incomplete", issues
 	}
+	s.holes = holes
 	// Fill and poured copper come only from pcbBoardCopperExtras below, which
 	// keeps stroke widths and unfilled paths (thermal spokes); the polygon-only
 	// area parser would reject a 2-point spoke as an invalid polygon.
@@ -134,6 +216,7 @@ func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting
 	if err != nil {
 		return fail(status, err.Error())
 	}
+	s.g = g
 	if err := validateCrystalFenceContour(snap.Outline.Points); err != nil {
 		return fail("incomplete", "invalid board outline: "+err.Error())
 	}
@@ -151,21 +234,30 @@ func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting
 	if a.Net != in.Net || z.Net != in.Net {
 		return fail("fail", "route endpoint net differs from the independent request")
 	}
-	if !padLayerMatches(a.Layer, in.Layer) || !padLayerMatches(z.Layer, in.Layer) {
-		return fail("incomplete", "endpoint needs an unsupported layer transition")
+	if !layered && (!padLayerMatches(a.Layer, in.Layer) || !padLayerMatches(z.Layer, in.Layer)) {
+		return fail("incomplete", "endpoint needs a layer transition; set maxVias to allow new vias")
 	}
-	r.From, r.To = [2]float64{a.X, a.Y}, [2]float64{z.X, z.Y}
-	if err := r.Validate(); err != nil {
+	if layered && (len(pcbRoutePadLayers(a)) == 0 || len(pcbRoutePadLayers(z)) == 0) {
+		return fail("incomplete", "route endpoint copper is on no TOP/BOTTOM layer")
+	}
+	s.from, s.to = a, z
+	s.r.From, s.r.To = [2]float64{a.X, a.Y}, [2]float64{z.X, z.Y}
+	if err := s.r.Validate(); err != nil {
 		return fail("fail", err.Error())
 	}
 	// These stricter capability checks are local to the new command. Existing
 	// planners retain their own contracts. In particular, never turn arc chords,
-	// thermal-spoke strokes or missing cutout geometry into free space.
-	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: pcbRouteExactContours, paths: pcbRouteExactPaths, layer: in.Layer})
+	// thermal-spoke strokes or missing cutout geometry into free space. A
+	// layered route reads every layer: its vias cross all of them.
+	extrasLayer := in.Layer
+	if layered {
+		extrasLayer = 0
+	}
+	extras, err := pcbBoardCopperExtras(snap, pcbCopperExtrasParse{contours: pcbRouteExactContours, paths: pcbRouteExactPaths, layer: extrasLayer, flattenStrokedArcs: true, skipPoured: in.IgnorePoured})
 	if err != nil {
 		return fail("incomplete", err.Error())
 	}
-	slots, strokes := extras.slots, extras.strokes
+	g.slots, g.strokes = extras.slots, extras.strokes
 	for _, raw := range snap.Copper.Regions {
 		m := raw.(map[string]any)
 		for _, rule := range m["ruleType"].([]any) {
@@ -180,31 +272,107 @@ func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting
 			}
 		}
 	}
-	clear, err := g.clear(pcbEscapeDemand{Net: in.Net, Layer: in.Layer, WidthMil: in.WidthMil}, nil)
-	if err != nil {
-		return fail("incomplete", err.Error())
+	return s, "", nil
+}
+
+// pcbRoutePadLayers lists the routable layers (TOP, BOTTOM) a pad's copper is on.
+func pcbRoutePadLayers(p pcbPadP) []int {
+	var out []int
+	for _, l := range []int{1, 2} {
+		if padLayerMatches(p.Layer, l) {
+			out = append(out, l)
+		}
 	}
-	return r, func(a, z [2]float64) bool {
+	return out
+}
+
+// segmentClear checks one track segment of the request's net and width on a
+// layer: exact copper, pads, no-wires areas, cutouts, stroked copper and
+// other-net drills.
+func (s *pcbRouteSetup) segmentClear(in pcbRouteRequest, layer int) (pcbrouting.SegmentClear, error) {
+	clear, err := s.g.clear(pcbEscapeDemand{Net: in.Net, Layer: layer, WidthMil: in.WidthMil}, nil)
+	if err != nil {
+		return nil, err
+	}
+	rules := s.g.snap.Rules
+	return func(a, z [2]float64) bool {
 		if !clear(a, z) {
 			return false
 		}
-		for _, hole := range holes {
-			if hole.segmentGap(a, z) < in.WidthMil/2+snap.Rules.HoleToTrackMil-netPathGeomEps {
-				return false
-			}
-		}
-		for _, slot := range slots {
-			if copperAreaSegmentDistance(slot, a, z) < in.WidthMil/2+pcbSlotClearanceMil(snap.Rules)-netPathGeomEps {
-				return false
-			}
-		}
-		for _, stroke := range strokes {
-			if stroke.area.Net != in.Net && stroke.area.Layer == in.Layer && stroke.segmentDistance(a, z) < in.WidthMil/2+snap.Rules.ClearanceMil-netPathGeomEps {
+		for _, hole := range s.holes {
+			if hole.segmentGap(a, z) < in.WidthMil/2+rules.HoleToTrackMil-netPathGeomEps {
 				return false
 			}
 		}
 		return true
-	}, "", nil
+	}, nil
+}
+
+func preparePCBRouteRequest(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting.Request, pcbrouting.SegmentClear, string, error) {
+	s, status, err := preparePCBRouteSetup(in, snap)
+	if err != nil {
+		return s.r, nil, status, err
+	}
+	if in.MaxVias > 0 {
+		return s.r, nil, "fail", fmt.Errorf("maxVias > 0 needs the layered route solver")
+	}
+	clear, err := s.segmentClear(in, in.Layer)
+	if err != nil {
+		return s.r, nil, "incomplete", err
+	}
+	return s.r, clear, "", nil
+}
+
+// preparePCBRouteLayers builds a TOP/BOTTOM request that may add up to
+// in.MaxVias through vias of the measured via rule. in.Layer is tried first.
+func preparePCBRouteLayers(in pcbRouteRequest, snap *boardSnapshot) (pcbrouting.LayerRequest, pcbrouting.LayerSegmentClear, pcbrouting.ViaSiteClear, string, error) {
+	var lr pcbrouting.LayerRequest
+	s, status, err := preparePCBRouteSetup(in, snap)
+	if err != nil {
+		return lr, nil, nil, status, err
+	}
+	rules := snap.Rules
+	if !allFinite(rules.ViaDrillMil, rules.ViaDiameterMil) || rules.ViaDrillMil <= 0 || rules.ViaDiameterMil <= rules.ViaDrillMil {
+		return lr, nil, nil, "incomplete", fmt.Errorf("via drill/diameter rule was not measured; re-dump with live rules")
+	}
+	layers := []int{in.Layer, 3 - in.Layer}
+	lr = pcbrouting.LayerRequest{From: s.r.From, To: s.r.To, FromLayers: pcbRoutePadLayers(s.from), ToLayers: pcbRoutePadLayers(s.to), Layers: layers,
+		Step: in.StepMil, MaxDetour: in.MaxDetourMil, MaxStates: in.MaxStates, MaxVias: in.MaxVias,
+		ViaCost: pcbRouteViaCostMil(rules), ViaSpacing: rules.ViaDiameterMil + rules.ClearanceMil}
+	if err := lr.Validate(); err != nil {
+		return lr, nil, nil, "fail", err
+	}
+	clears := map[int]pcbrouting.SegmentClear{}
+	for _, l := range layers {
+		if clears[l], err = s.segmentClear(in, l); err != nil {
+			return lr, nil, nil, "incomplete", err
+		}
+	}
+	site, err := s.g.viaSiteChecker(in.Net, rules.ViaDiameterMil, nil, nil)
+	if err != nil {
+		return lr, nil, nil, "incomplete", err
+	}
+	radius := rules.ViaDiameterMil / 2
+	return lr, func(layer int, a, z pcbrouting.Point) bool {
+			clear := clears[layer]
+			return clear != nil && clear(a, z)
+		}, func(p pcbrouting.Point) bool {
+			if !site(p[0], p[1]) {
+				return false
+			}
+			for _, hole := range s.holes {
+				if hole.segmentGap(p, p) < radius+rules.HoleToTrackMil-netPathGeomEps {
+					return false
+				}
+			}
+			return true
+		}, "", nil
+}
+
+// pcbRouteViaCostMil is the detour length one new via is worth: a via costs
+// board area on every layer and a drill, so a short same-layer detour wins.
+func pcbRouteViaCostMil(r *boardRules) float64 {
+	return math.Max(50, 4*r.ViaDiameterMil)
 }
 
 // pcbStrokedArea is materialized copper drawn with a stroke: copper extends
@@ -260,17 +428,35 @@ type pcbCopperExtrasParse struct {
 	// paths parses unfilled stroked copper such as thermal spokes; nil means
 	// unfilled copper is unsupported and refused.
 	paths func(any) ([]pcbSourcePath, error)
+	// skipPoured leaves materialized poured copper out entirely (the request's
+	// ignorePoured): it is neither read nor an obstacle.
+	skipPoured bool
 	// layer, when non-zero, skips single-layer copper on other layers: a
 	// single-layer consumer cannot collide with it, so its geometry need not be
 	// readable. MULTI-layer cutouts are always read.
 	layer int
+	// flattenStrokedArcs, when set, reads ARC edges of stroked copper (static
+	// fills on a copper layer and poured copper) as chords instead of refusing
+	// them, and widens that copper's stroke by pcbRouteArcMarginMil on each
+	// side so it still covers the true arc (#473). Cutouts stay exact.
+	flattenStrokedArcs bool
 }
+
+// pcbRouteArcMarginMil bounds how far a flattened ARC chord can sit inside the
+// true arc: flattenNetPathArc keeps every sagitta <= netPathGeomEps/4. Adding
+// it to each side of the stroke makes the chord polygon cover the real copper,
+// so clearance against it stays conservative.
+const pcbRouteArcMarginMil = netPathGeomEps / 4
 
 // pcbBoardCopperExtras reads the slot cutouts and stroke widths that
 // parseCopperAreaObstacles drops. Unknown stroke width, fill semantics or
 // cutout geometry is an error (incomplete), never free space.
 func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbBoardExtras, error) {
 	contours := parse.contours
+	strokeContours, strokePaths, strokeMargin := parse.contours, parse.paths, 0.0
+	if parse.flattenStrokedArcs {
+		strokeContours, strokePaths, strokeMargin = polygonSourceContours, polygonSourcePaths, 2*pcbRouteArcMarginMil
+	}
 	var out pcbBoardExtras
 	for i, raw := range snap.Copper.Fills {
 		m, ok := raw.(map[string]any)
@@ -292,21 +478,28 @@ func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbB
 		if !ok || !allFinite(stroke) || stroke < 0 || m["fillMode"] != "solid" {
 			return out, fmt.Errorf("fill/cutout needs known solid fill mode and nonnegative stroke width")
 		}
-		cs, err := contours(m["source"])
-		if err != nil {
-			return out, err
-		}
 		id := asString(m["primitiveId"])
 		if layer == pcbLayerMulti {
 			if stroke != 0 {
 				return out, fmt.Errorf("stroked cutout boundary is unsupported")
 			}
+			cs, err := contours(m["source"])
+			if err != nil {
+				return out, err
+			}
 			out.slots = append(out.slots, pcbCopperArea{ID: id, Kind: "slot", Layer: layer, Contours: cs})
 		} else {
-			out.strokes = append(out.strokes, pcbStrokedArea{area: pcbCopperArea{ID: id, Kind: "static fill", Net: asString(m["net"]), Layer: layer, Contours: cs}, width: stroke, filled: true})
+			cs, err := strokeContours(m["source"])
+			if err != nil {
+				return out, err
+			}
+			out.strokes = append(out.strokes, pcbStrokedArea{area: pcbCopperArea{ID: id, Kind: "static fill", Net: asString(m["net"]), Layer: layer, Contours: cs}, width: stroke + strokeMargin, filled: true})
 		}
 	}
 	for i, raw := range snap.Copper.Poured {
+		if parse.skipPoured {
+			break
+		}
 		m, ok := raw.(map[string]any)
 		if !ok {
 			return out, fmt.Errorf("materialized poured[%d] is not an object", i)
@@ -335,7 +528,7 @@ func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbB
 				return out, fmt.Errorf("materialized poured fill[%d] is not an object", j)
 			}
 			filled, known := fill["fill"].(bool)
-			if !known || !filled && parse.paths == nil {
+			if !known || !filled && strokePaths == nil {
 				return out, fmt.Errorf("poured fill/stroke semantics unknown or unsupported")
 			}
 			width, ok := asFloatOK(fill["lineWidth"])
@@ -347,17 +540,17 @@ func pcbBoardCopperExtras(snap *boardSnapshot, parse pcbCopperExtrasParse) (pcbB
 				id = fmt.Sprintf("%s:%d", pouredID, j)
 			}
 			area := pcbCopperArea{ID: id, Kind: "poured copper", Net: asString(m["net"]), Layer: int(layerN)}
-			stroke := pcbStrokedArea{area: area, width: width, filled: filled}
+			stroke := pcbStrokedArea{area: area, width: width + strokeMargin, filled: filled}
 			var err error
 			if filled {
-				if stroke.area.Contours, err = contours(fill["source"]); err != nil {
+				if stroke.area.Contours, err = strokeContours(fill["source"]); err != nil {
 					return out, err
 				}
 			} else {
 				if width <= 0 {
 					return out, fmt.Errorf("unfilled poured path %s needs a positive stroke width", id)
 				}
-				if stroke.paths, err = parse.paths(fill["source"]); err != nil {
+				if stroke.paths, err = strokePaths(fill["source"]); err != nil {
 					return out, fmt.Errorf("unfilled poured path %s: %w", id, err)
 				}
 			}
@@ -413,20 +606,33 @@ func pcbRouteExactPaths(raw any) ([]pcbSourcePath, error) {
 }
 
 func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot, report *pcbRouteReport) error {
+	if in.MaxVias > 0 {
+		return solvePCBRouteLayers(ctx, in, snap, report)
+	}
 	r, clear, status, err := preparePCBRouteRequest(in, snap)
 	if err != nil {
 		report.Status = status
 		report.Reasons = pcbRouteReasons(err)
 		return err
 	}
+	if in.IgnorePoured {
+		report.Limitations = append(report.Limitations, pcbRouteIgnorePouredLimitation)
+	}
 	result, err := pcbrouting.Solve(ctx, r, clear)
+	if err == nil && result.Reason == "grid-limit" {
+		if step := pcbrouting.FitGridStep(r.From, r.To, r.Step, r.MaxDetour); step > r.Step {
+			report.Limitations = append(report.Limitations, pcbRouteStepRaised(r.Step, step))
+			r.Step = step
+			result, err = pcbrouting.Solve(ctx, r, clear)
+		}
+	}
 	report.Search = &result
 	if err != nil {
 		report.Reasons = []string{err.Error()}
 		return err
 	}
 	if result.Status != pcbrouting.Found {
-		report.Reasons = []string{result.Reason}
+		report.Reasons = []string{pcbRouteSearchHint(result.Reason, in, snap)}
 		return fmt.Errorf("route search incomplete: %s", result.Reason)
 	}
 	report.Status = "pass"
@@ -435,11 +641,97 @@ func solvePCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 	return nil
 }
 
+// pcbRouteLayersLimitation is reported for every layered request.
+const pcbRouteLayersLimitation = "new vias use the measured via rule and clear copper, pads, drills, cutouts and the board edge on every layer; drill-to-drill spacing and via-in-pad are not modelled (vias never sit in a pad); confirm with native DRC"
+
+func solvePCBRouteLayers(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot, report *pcbRouteReport) error {
+	report.Limitations[0] = "offline TOP/BOTTOM endpoint-pair proof with new through vias; no editor writes or saved-state evidence"
+	report.Limitations = append(report.Limitations, pcbRouteLayersLimitation)
+	r, clear, via, status, err := preparePCBRouteLayers(in, snap)
+	if err != nil {
+		report.Status = status
+		report.Reasons = pcbRouteReasons(err)
+		return err
+	}
+	if in.IgnorePoured {
+		report.Limitations = append(report.Limitations, pcbRouteIgnorePouredLimitation)
+	}
+	result, err := pcbrouting.SolveLayers(ctx, r, clear, via)
+	if err == nil && result.Reason == "grid-limit" {
+		if step := pcbrouting.FitGridStep(r.From, r.To, r.Step, r.MaxDetour); step > r.Step {
+			report.Limitations = append(report.Limitations, pcbRouteStepRaised(r.Step, step))
+			r.Step = step
+			result, err = pcbrouting.SolveLayers(ctx, r, clear, via)
+		}
+	}
+	report.LayerSearch = &result
+	if err != nil {
+		report.Reasons = []string{err.Error()}
+		return err
+	}
+	if result.Status != pcbrouting.Found {
+		report.Reasons = []string{pcbRouteSearchHint(result.Reason, in, snap)}
+		return fmt.Errorf("route search incomplete: %s", result.Reason)
+	}
+	report.Status = "pass"
+	report.Candidate = pcbRouteLayeredCandidate(in, snap, result.Legs, result.Vias)
+	report.LengthMil, report.Bends, report.NewVias = result.Length, result.Bends, len(result.Vias)
+	return nil
+}
+
+func pcbRouteLayeredCandidate(in pcbRouteRequest, snap *boardSnapshot, legs []pcbrouting.LayerLeg, vias []pcbrouting.Point) *pcbRouteCandidate {
+	c := &pcbRouteCandidate{Net: in.Net, Layer: in.Layer, WidthMil: in.WidthMil, Legs: legs}
+	if len(legs) > 0 {
+		c.Layer = legs[0].Layer
+	}
+	for _, v := range vias {
+		c.Vias = append(c.Vias, pcbRouteVia{X: v[0], Y: v[1], DiameterMil: snap.Rules.ViaDiameterMil, DrillMil: snap.Rules.ViaDrillMil})
+	}
+	return c
+}
+
 func checkPCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot, plan pcbRouteReport, report *pcbRouteReport) error {
 	fail := func(status, reason string) error {
 		report.Status = status
 		report.Reasons = []string{reason}
 		return fmt.Errorf("%s", reason)
+	}
+	if in.MaxVias > 0 {
+		report.Limitations[0] = "offline TOP/BOTTOM endpoint-pair proof with new through vias; no editor writes or saved-state evidence"
+		report.Limitations = append(report.Limitations, pcbRouteLayersLimitation)
+		r, clear, via, status, err := preparePCBRouteLayers(in, snap)
+		if err != nil {
+			report.Status, report.Reasons = status, pcbRouteReasons(err)
+			return err
+		}
+		if plan.SchemaVersion != 1 || plan.BoardSHA256 != report.BoardSHA256 || plan.RequestSHA256 != report.RequestSHA256 {
+			return fail("fail", "plan provenance differs from board/request inputs")
+		}
+		c := plan.Candidate
+		if c != nil {
+			copied := *c
+			report.Candidate = &copied
+		}
+		if plan.Status != "pass" || c == nil || c.Net != in.Net || c.WidthMil != in.WidthMil || len(c.Points) != 0 || len(c.Legs) == 0 {
+			return fail("fail", "plan candidate is missing or differs from requested net/width/layered form")
+		}
+		vias := make([]pcbrouting.Point, len(c.Vias))
+		for i, v := range c.Vias {
+			if v.DiameterMil != snap.Rules.ViaDiameterMil || v.DrillMil != snap.Rules.ViaDrillMil {
+				return fail("fail", fmt.Sprintf("via %d size differs from the measured via rule", i))
+			}
+			vias[i] = pcbrouting.Point{v.X, v.Y}
+		}
+		if c.Layer != c.Legs[0].Layer {
+			return fail("fail", "candidate layer differs from its first leg")
+		}
+		if err := pcbrouting.CheckLayers(ctx, r, c.Legs, vias, clear, via); err != nil {
+			return fail("fail", err.Error())
+		}
+		report.Status = "pass"
+		report.LengthMil, report.Bends = pcbrouting.LayerMetrics(c.Legs)
+		report.NewVias = len(vias)
+		return nil
 	}
 	r, clear, status, err := preparePCBRouteRequest(in, snap)
 	if err != nil {
@@ -453,7 +745,7 @@ func checkPCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 	if c != nil {
 		report.Candidate = &pcbRouteCandidate{Net: c.Net, Layer: c.Layer, WidthMil: c.WidthMil, Points: append([][2]float64(nil), c.Points...)}
 	}
-	if plan.Status != "pass" || c == nil || c.Net != in.Net || c.Layer != in.Layer || c.WidthMil != in.WidthMil {
+	if plan.Status != "pass" || c == nil || c.Net != in.Net || c.Layer != in.Layer || c.WidthMil != in.WidthMil || len(c.Legs) != 0 || len(c.Vias) != 0 {
 		return fail("fail", "plan candidate is missing or differs from requested net/layer/width")
 	}
 	if err := pcbrouting.Check(ctx, r, c.Points, clear); err != nil {
@@ -462,4 +754,26 @@ func checkPCBRoute(ctx context.Context, in pcbRouteRequest, snap *boardSnapshot,
 	report.Status = "pass"
 	report.LengthMil, report.Bends = pcbrouting.Metrics(c.Points)
 	return nil
+}
+
+// pcbRouteStepRaised records an automatic grid coarsening. route check does
+// not re-search, so the coarser step needs no matching change there.
+func pcbRouteStepRaised(from, to float64) string {
+	return fmt.Sprintf("search grid exceeded the cell cap at stepMil %.4g; searched at stepMil %.4g instead (a coarser grid can miss narrow channels: lower maxDetourMil to search finer)", from, to)
+}
+
+// pcbRouteSearchHint turns a bare search reason into what to change next.
+func pcbRouteSearchHint(reason string, in pcbRouteRequest, snap *boardSnapshot) string {
+	switch reason {
+	case "grid-limit":
+		return fmt.Sprintf("grid-limit: the search box (endpoint span + 2 × maxDetourMil %.0f, at stepMil %.3g) exceeds the solver's cell cap; lower maxDetourMil or raise stepMil", in.MaxDetourMil, in.StepMil)
+	case "no-path-within-bounds":
+		if !in.IgnorePoured && snap != nil && len(snap.Copper.Poured) > 0 {
+			return "no-path-within-bounds: other-net poured copper on this layer is an obstacle; if the pours will be rebuilt after routing, retry with \"ignorePoured\": true"
+		}
+		if in.MaxVias == 0 && snap != nil && snap.CopperLayers >= 2 {
+			return "no-path-within-bounds: this layer has no free channel; retry with \"maxVias\": 2 to let the route change layers through new vias"
+		}
+	}
+	return reason
 }

@@ -74,6 +74,29 @@ func renderPCBRouteSVG(w io.Writer, snap *boardSnapshot, in pcbRouteRequest, rep
 			fmt.Fprintf(w, `<circle cx="%.2f" cy="%.2f" r="%.2f" fill="#f8fafc" stroke="%s" stroke-width="1.5"><title>candidate point %d: %.3f, %.3f mil</title></circle>`+"\n", xp(p[0]), yp(p[1]), math.Max(2.2, report.Candidate.WidthMil*scale/2), candidateColor, i, p[0], p[1])
 		}
 	}
+	if c := report.Candidate; c != nil && len(c.Legs) > 0 {
+		clearance := 0.0
+		if snap != nil && snap.Rules != nil {
+			clearance = snap.Rules.ClearanceMil
+		}
+		for i, leg := range c.Legs {
+			// The background shows in.Layer's copper; legs on the other layer are dashed.
+			color := "#38bdf8"
+			if leg.Layer != in.Layer {
+				color = "#f97316"
+			}
+			if report.Status != "pass" {
+				color = "#fb7185"
+			}
+			pts := leg.Points
+			renderPCBRoutePolyline(w, pts, xp, yp, color, math.Max(2, (c.WidthMil+2*clearance)*scale), .16, fmt.Sprintf("leg %d clearance envelope (layer %d)", i, leg.Layer))
+			renderPCBRoutePolyline(w, pts, xp, yp, color, math.Max(2.5, c.WidthMil*scale), 1, fmt.Sprintf("leg %d route (layer %d)", i, leg.Layer))
+		}
+		for i, v := range c.Vias {
+			fmt.Fprintf(w, `<circle cx="%.2f" cy="%.2f" r="%.2f" fill="#facc15" fill-opacity=".85" stroke="#f8fafc" stroke-width="1.2"><title>new via %d: %.3f, %.3f mil · Ø%.3f / drill %.3f</title></circle>`+"\n", xp(v.X), yp(v.Y), math.Max(3, v.DiameterMil*scale/2), i, v.X, v.Y, v.DiameterMil, v.DrillMil)
+			fmt.Fprintf(w, `<circle cx="%.2f" cy="%.2f" r="%.2f" fill="#07111f"/>`+"\n", xp(v.X), yp(v.Y), math.Max(1.2, v.DrillMil*scale/2))
+		}
+	}
 	if fromOK {
 		renderPCBRouteEndpoint(w, fromPad, in.From, "FROM", xp, yp, scale, "#facc15")
 	}
@@ -86,11 +109,20 @@ func renderPCBRouteSVG(w io.Writer, snap *boardSnapshot, in pcbRouteRequest, rep
 		reason = reason[:147] + "..."
 	}
 	metric := fmt.Sprintf("layer %d · width %.3f mil", in.Layer, in.WidthMil)
+	if in.MaxVias > 0 {
+		metric = fmt.Sprintf("TOP/BOTTOM (shown: layer %d) · width %.3f mil · ≤%d new vias", in.Layer, in.WidthMil, in.MaxVias)
+	}
 	if report.Candidate != nil {
 		metric += fmt.Sprintf(" · length %.3f mil · bends %d", report.LengthMil, report.Bends)
+		if in.MaxVias > 0 {
+			metric += fmt.Sprintf(" · vias %d", report.NewVias)
+		}
 	}
 	if report.Search != nil {
 		metric += fmt.Sprintf(" · states %d/%d", report.Search.States, in.MaxStates)
+	}
+	if report.LayerSearch != nil {
+		metric += fmt.Sprintf(" · states %d/%d", report.LayerSearch.States, in.MaxStates)
 	}
 	fmt.Fprintf(w, `<rect x="24" y="18" width="1052" height="58" rx="12" fill="#0f172a" stroke="#334155"/><circle cx="48" cy="42" r="7" fill="%s"/><text x="64" y="47" font-family="Arial,PingFang SC,sans-serif" font-size="20" font-weight="700" fill="#f8fafc">%s · %s → %s</text><text x="64" y="68" font-family="Arial,PingFang SC,sans-serif" font-size="12" fill="#94a3b8">%s</text>`+"\n", statusColor, html.EscapeString(strings.ToUpper(report.Status)), html.EscapeString(in.From), html.EscapeString(in.To), html.EscapeString(metric))
 	if reason != "" {
@@ -134,6 +166,11 @@ func pcbRouteRenderBounds(snap *boardSnapshot, candidate *pcbRouteCandidate) lay
 	if candidate != nil {
 		for _, p := range candidate.Points {
 			add(p[0], p[1])
+		}
+		for _, leg := range candidate.Legs {
+			for _, p := range leg.Points {
+				add(p[0], p[1])
+			}
 		}
 	}
 	if !set || b.MaxX <= b.MinX || b.MaxY <= b.MinY {
