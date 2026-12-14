@@ -780,6 +780,7 @@ so in a single-design project you can just run 'easyeda pcb new-board'.`,
 		c.Flags().StringVar(&layer, "layer", "", "filter by layer (e.g. TOP, BOTTOM)")
 		c.Flags().BoolVar(&includeBBox, "include-bbox", false, "attach each component's rendered extent {minX,minY,maxX,maxY} + center {x,y} (bbox geometric center, CLI-computed)")
 		c.Flags().BoolVar(&includePads, "include-pads", false, "attach each component's pads (net-by-name surface)")
+		acceptJSONFlag(c)
 		pcb.AddCommand(c)
 	}
 
