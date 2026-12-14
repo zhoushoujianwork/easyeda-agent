@@ -23,8 +23,11 @@
 
 工程删除以精确 UUID、预期名称、团队和当前目录清单预检，不是关闭标签或清空板内对象。
 `project delete --dry-run` 只读；实际删除须明确确认且拒绝删除承载调用的参考工程。
-官方 SDK 的 `deleteProject` 标为 internal，运行时缺失即 unsupported，不走 GUI 或脚本兜底；
-删除尝试后回读未知或部分成功不能盲目重试，仍需真实重载后复核清单。
+官方 SDK 的 `deleteProject` 标为 internal，运行时缺失或属于已记录的宿主 no-op 版本（`4.1.78`、`4.1.128`）时，
+预检报告 `supported:false`、`hostStatus:unsupported`、`reason:HOST_DELETE_PROJECT_NOOP` 及工程列表手动删除提示；
+其余未知宿主版本保留 `hostStatus:unknown`。实际删除仍只尝试一次，不因版本预检拒绝调用；
+若宿主返回非 `true`（如 `officialReturn:false`）或目标仍在，回执报告 `hostStatus:unsupported`、`reason:HOST_DELETE_PROJECT_NOOP`
+与工程列表手动删除提示，保留 `deleted:null`、`verified:false`、`partial:true`，不盲目重试，也不走 GUI 或脚本兜底。
 
 `daemon serve-isolated` 是显式临时验收服务：独立端口、新建状态目录、自身 PID、审计与工件，
 不探测/替换既有 daemon、不写共享 PID、不自动同步 Skill、不自动保存参考工程；端口占用直接失败。

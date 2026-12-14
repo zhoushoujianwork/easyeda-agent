@@ -110,6 +110,16 @@
 | 当前用法 | 用 `sch page-rename --page <fresh-page-uuid> --name <name>`；仍必须官方返回 `true` 且 fresh 页名一致，拒绝/未知不得报成功或自动重试写入。图签 `@Page Name` 是平台投影字段，不作替代写入路径。 |
 | 归因边界 | 未确定上游在哪个版本改变行为，也未证明旧失败的唯一根因；不宣称全部版本或名称组合已修复，无需为本次通过制造代码修复。 |
 
+### P-05 `dmt_Project.deleteProject`：Web 4.1.78 与 EdaDesk 4.1.128 返回 `false` 且工程清单不变（#496）
+
+| 栏 | 内容 |
+|---|---|
+| 现象 | Web 4.1.78 与 EdaDesk 4.1.128（#496，`beforeCount=105`→`afterCount=105`，`removed=[]`）上对非活动工程调用 `eda.dmt_Project.deleteProject(uuid)` 返回 `false`，真实重载后工程仍在。 |
+| 最小复现 | **❌ 尚未剥离为纯 `eda.*` 脚本**：当前仅通过 CLI/连接器观察到上述宿主行为，未定位上游根因，暂不向 `pro-api-sdk` 提单。 |
+| 我方绕行 | `project.delete_preview` 对已记录版本（`4.1.78`、`4.1.128`）报告 `supported:false`、`hostStatus:unsupported`、`reason:HOST_DELETE_PROJECT_NOOP` 与工程列表手动删除提示；`project.delete` 仍只尝试一次并 fail-closed，回执与 CLI 在 `officialReturn=false` 时提示到工程列表手动删除。 |
+| 绕行的残余风险 | 自动化清理无法在这些宿主版本上完成整工程删除，仍需人工在工程列表删除。 |
+| 需要官方给什么 | 暂不上报；需先确认纯 `eda.*` 最小复现与权限/版本边界。 |
+
 ---
 
 ## 官方对「AI 提单」的态度(重要方法论)

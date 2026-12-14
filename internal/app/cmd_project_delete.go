@@ -39,7 +39,7 @@ func newProjectDeleteCmd(cfg *appConfig, stdout, stderr io.Writer, window *strin
 				return err
 			}
 			if !dryRun && !projectDeletionVerified(output.Bytes()) {
-				return fmt.Errorf("project deletion is unverified or partial; preserve the response and do not retry blindly")
+				return projectDeletionError(output.Bytes())
 			}
 			return nil
 		}}
@@ -49,6 +49,19 @@ func newProjectDeleteCmd(cfg *appConfig, stdout, stderr io.Writer, window *strin
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "read-only identity and API-support preflight")
 	c.Flags().BoolVar(&yes, "yes", false, "confirm deletion of this exact UUID/name/team")
 	return c
+}
+
+func projectDeletionError(data []byte) error {
+	const base = "project deletion is unverified or partial; preserve the response and do not retry blindly"
+	var response struct {
+		Result map[string]any `json:"result"`
+	}
+	if json.Unmarshal(data, &response) == nil {
+		if officialReturn, ok := response.Result["officialReturn"].(bool); ok && !officialReturn {
+			return fmt.Errorf("%s; delete the project manually in the EasyEDA project list (请在嘉立创EDA工程列表手动删除)", base)
+		}
+	}
+	return fmt.Errorf("%s", base)
 }
 
 func projectDeletionVerified(data []byte) bool {
