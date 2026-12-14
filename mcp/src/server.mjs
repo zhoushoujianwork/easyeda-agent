@@ -176,7 +176,7 @@ const tools = [
   {
     name: 'easyeda_pcb_autoroute',
     title: 'Route named PCB nets with the official router',
-    description: 'Run the official EasyEDA router on the named nets of the pinned PCB (one or two nets per call works best). Existing tracks and vias are kept; copper on any other net fails the call. Route only after the layout is reviewed and the write is authorised; then save, reload, read back and run DRC.',
+    description: 'Off by default: routing is done by the agent (route-critical, route solve, tracks and vias; GND by pour and stitching vias). Call this only when the user explicitly asked for autorouting in this conversation, passing their words as userRequest. Runs the official EasyEDA router on the named nets of the pinned PCB (one or two nets per call works best). Existing tracks and vias are kept; copper on any other net fails the call. Route only after the layout is reviewed and the write is authorised; then save, reload, read back and run DRC.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -189,8 +189,9 @@ const tools = [
         corner: { type: 'string', enum: ['45', '90'] },
         optimize: { type: 'string', enum: ['completion', 'faster'] },
         timeoutSeconds: { type: 'integer', minimum: 1, maximum: 1800, description: 'Run budget; the host job is cancelled on expiry (default 600).' },
+        userRequest: { type: 'string', minLength: 1, description: "The user's own words in this conversation explicitly asking for autorouting. Required; without it the call is refused." },
       },
-      required: ['project', 'doc', 'nets'],
+      required: ['project', 'doc', 'nets', 'userRequest'],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },

@@ -249,6 +249,10 @@ export function buildPcbAutorouteArgs(input = {}) {
   const args = [...requireRoute(input, 'pcb autoroute'), 'pcb', 'autoroute'];
   const nets = designatorList(input.nets, 'nets');
   if (nets.length === 0) throw new Error('pcb autoroute requires nets: route a named net set per call');
+  const userRequest = typeof input.userRequest === 'string' ? input.userRequest.trim() : '';
+  if (!userRequest) {
+    throw new Error('pcb autoroute is off by default: route with the agent (route-critical / route solve / track / via) unless the user explicitly asked for autorouting; then pass their words as userRequest');
+  }
   args.push('--net', nets.join(','));
   const ignore = designatorList(input.ignoreNets, 'ignoreNets');
   if (ignore.length) args.push('--ignore-net', ignore.join(','));
@@ -272,5 +276,6 @@ export function buildPcbAutorouteArgs(input = {}) {
     }
     args.push('--timeout', `${input.timeoutSeconds}s`);
   }
+  args.push('--user-requested', userRequest);
   return args;
 }

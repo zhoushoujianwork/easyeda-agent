@@ -41,8 +41,8 @@ func newPcbFanoutCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *
 		Use:   "fanout",
 		Short: "Write a passing escape-plan as real tracks and vias, prove them by readback and lock them",
 		Long: `Turn the reservations of a passing 'pcb escape-plan' report into copper, ahead
-of signal routing, so the official router ('pcb autoroute') continues from the
-fanout end points.
+of signal routing, so 'pcb route-critical' / 'pcb route solve' continue from
+the fanout end points.
 
 Each reserved polyline becomes consecutive straight tracks (zero-length pieces
 skipped) with the route's width on its EasyEDA layer; each via is created at
@@ -68,7 +68,7 @@ them. The report lists fanoutNets, segments, vias and locked. A lock failure
 keeps the report and exits non-zero. --dry-run reads and compares only.
 
 The command does not save, rebuild pours or run DRC. Save → 'easyeda doc reload'
-→ a fresh 'pcb dump --include-copper' must follow before autoroute or
+→ a fresh 'pcb dump --include-copper' must follow before further routing or
 'pcb routability'. A non-zero exit means the board was not proven to match; do
 not save.`,
 		Example: `  easyeda pcb dump --include-copper --out board.json
