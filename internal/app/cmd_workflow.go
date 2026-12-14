@@ -109,7 +109,7 @@ func workflowNext(st *pcbStageState, f workflowFacts) (next, why string) {
 		return "easyeda pcb layout-lint --gate",
 			"legacy P6 diagnostic record is absent (does not block routing)"
 	case f.RoutedLines == 0:
-		return "easyeda pcb route-short   (or autoroute)",
+		return "easyeda pcb route-critical   (then pcb route solve per net; autoroute only if the user asked)",
 			"legacy checklist reached the routing step (P7; diagnostic only)"
 	case !st.Has(stagePostRouteChecked):
 		return "easyeda workflow advance   (runs the pcb-check gate)",

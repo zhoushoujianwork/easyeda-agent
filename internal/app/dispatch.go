@@ -1277,6 +1277,11 @@ func postAction(cfg *appConfig, action, window string, payload any, timeout time
 	if err := dryRunGuard(action); err != nil {
 		return nil, err
 	}
+	// 官方自动布线默认关闭（autoroute_consent.go）：启动/导入须带用户原话。
+	payload, err := gateAutorouteAction(action, payload)
+	if err != nil {
+		return nil, err
+	}
 
 	// --doc guard: pin the action (mutating OR read — see docGuardApplies) to
 	// the requested page first. Skipped for the guard's own navigation actions

@@ -44,7 +44,9 @@ only a person in the desktop panel. All three require `project` and a PCB `doc`.
   20 mil), pulls loose small parts toward their neighbours, re-reads and rolls
   back on regression. Refuses a routed board unless `allowRouted`.
 - `easyeda_pcb_autoroute`: the official router on the named `nets` (one or two
-  per call); existing copper is kept.
+  per call); existing copper is kept. Off by default: routing is done by the
+  agent, and the tool requires `userRequest` (the user's own words asking for
+  autorouting), which it passes as `--user-requested`.
 
 Every write still ends with save → reload → fresh readback (and DRC after
 routing); MCP hosts should show these as destructive tools for approval.

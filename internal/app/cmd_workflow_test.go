@@ -16,7 +16,7 @@ func TestWorkflowAdvanceBlocked(t *testing.T) {
 		nextConfirmLayout  = "easyeda pcb stage confirm-layout --note \"...\""
 		nextOutlineFit     = "easyeda pcb outline-fit"
 		nextConfirmOutline = "easyeda pcb stage confirm-outline --note \"...\""
-		nextRoute          = "easyeda pcb route-short   (or autoroute)"
+		nextRoute          = "easyeda pcb route-critical   (then pcb route solve per net; autoroute only if the user asked)"
 		nextAdvance        = "easyeda workflow advance   (runs the pcb-check gate)"
 		nextDelivery       = "easyeda pcb silk-align && pcb drc && pcb save   (P9/P10 delivery)"
 	)

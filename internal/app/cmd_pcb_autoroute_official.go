@@ -65,7 +65,7 @@ const (
 )
 
 func runOfficialAutoroute(cfg *appConfig, window string, nets, ignoreNets []string, layers []int, corner, optimize string,
-	timeout time.Duration, jobID string, stdout, stderr io.Writer) error {
+	timeout time.Duration, jobID, userRequested string, stdout, stderr io.Writer) error {
 	call := func(action string, payload map[string]any) (map[string]any, error) {
 		res, err := requestActionTimed(cfg, action, window, payload, autorouteJobCallTimeout)
 		if res == nil {
@@ -89,6 +89,7 @@ func runOfficialAutoroute(cfg *appConfig, window string, nets, ignoreNets []stri
 		return err
 	}
 	fmt.Fprintf(stderr, "official auto-route job (existing copper kept): %v\n", payload)
+	payload = withAutorouteConsent(payload, userRequested)
 	started, err := call("pcb.route.auto.start", payload)
 	if err != nil {
 		if autorouteJobUnsupported(err) {

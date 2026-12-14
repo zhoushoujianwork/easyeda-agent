@@ -265,7 +265,7 @@ func runPCBFanout(b pcbFanoutBoard, plan *pcbFanoutPlan, passes int, dryRun, loc
 		rep.OK = false
 		return rep, fmt.Errorf("%d via(s) on the board do not match the plan size/position after write (first: net %s %s); not locking, inspect before saving", len(rep.Mismatches), rep.Mismatches[0].Net, rep.Mismatches[0].Kind)
 	}
-	rep.Next = "not saved: run `easyeda pcb save`, `easyeda doc reload`, then read the copper back with a fresh `easyeda pcb dump --include-copper` before `easyeda pcb autoroute`"
+	rep.Next = "not saved: run `easyeda pcb save`, `easyeda doc reload`, then read the copper back with a fresh `easyeda pcb dump --include-copper` before routing the rest (`easyeda pcb route-critical` / `pcb route solve`)"
 	if !lock {
 		return rep, nil
 	}
