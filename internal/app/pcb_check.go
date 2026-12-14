@@ -294,6 +294,12 @@ type pcbCheckSummary struct {
 	// 插拔通道禁布：器件挡在卧贴插口的开口前方，插头进不来。
 	ConnectorMatingBlocked int `json:"connectorMatingBlocked"`
 	ConnectorOpeningInward int `json:"connectorOpeningInward"`
+	// Routing-tidiness rules (pcb_check_routing.go) — all advisory.
+	ShortSegments    int `json:"shortSegments"`
+	LongDiagonals    int `json:"longDiagonals"`
+	TJunctions       int `json:"tJunctions"`
+	TrackBetweenPads int `json:"trackBetweenPads"`
+	ReturnViaFar     int `json:"returnViaFar"`
 	// Level totals come only from tallyPcbCheckLevels: errors+warnings+infos
 	// == total == len(findings)+omitted. Omitted findings are ERROR-level
 	// clearance violations beyond the listing cap; they are counted, not listed.
@@ -421,6 +427,11 @@ func analyzePcbCheckFull(pads []pcbPadP, tracks []pcbTrack, vias []pcbViaP, arcs
 	rep.Findings = append(rep.Findings, findViaIssues(tracks, vias)...)
 	rep.Findings = append(rep.Findings, findWidthMismatch(tracks, pads)...)
 	rep.Findings = append(rep.Findings, findDuplicateSegments(tracks)...)
+	rep.Findings = append(rep.Findings, findShortSegments(routed)...)
+	rep.Findings = append(rep.Findings, findLongDiagonals(routed)...)
+	rep.Findings = append(rep.Findings, findTJunctions(routed, vias, pads)...)
+	rep.Findings = append(rep.Findings, findTrackBetweenPads(routed, pads)...)
+	rep.Findings = append(rep.Findings, findReturnViaFar(vias)...)
 	rep.Findings = append(rep.Findings, findParallelCoupling(tracks, couplingW, diffPairs)...)
 	rep.Findings = append(rep.Findings, findSilkscreenFlipped(silk)...)
 	rep.Findings = append(rep.Findings, findSilkOverPad(silk, pads)...)
@@ -458,6 +469,16 @@ func analyzePcbCheckFull(pads []pcbPadP, tracks []pcbTrack, vias []pcbViaP, arcs
 			rep.Summary.ViaInPad++
 		case "fiducial-missing":
 			rep.Summary.FiducialMissing++
+		case "short-segment":
+			rep.Summary.ShortSegments++
+		case "long-diagonal":
+			rep.Summary.LongDiagonals++
+		case "t-junction":
+			rep.Summary.TJunctions++
+		case "track-between-pads":
+			rep.Summary.TrackBetweenPads++
+		case "return-via-far":
+			rep.Summary.ReturnViaFar++
 		}
 	}
 	tallyPcbCheckLevels(&rep)
@@ -2648,9 +2669,9 @@ func renderPcbCheckReport(rep pcbCheckReport, w io.Writer) {
 		fmt.Fprintln(w, "  ✓ no DFM issues found")
 		return
 	}
-	fmt.Fprintf(w, "  ERROR=%d WARN=%d INFO=%d  |  dangling=%d acute=%d nonOrtho=%d overPad=%d clearance=%d silkFlipped=%d overlapVia=%d singleLayerVia=%d widthMismatch=%d dupSegment=%d coupling=%d antennaKeepout=%d netlessPour=%d viaCrossesPlane=%d floatingIsland=%d powerNotPoured=%d netlessViaInPad=%d widthUnderSpec=%d silkOverPad=%d silkOffBoard=%d decapTooFar=%d viaInPad=%d copperNearEdge=%d fiducialMissing=%d zoneViolation=%d zoneClaimsStale=%d internalOnEdge=%d plugClearance=%d matingBlocked=%d openingInward=%d\n",
+	fmt.Fprintf(w, "  ERROR=%d WARN=%d INFO=%d  |  dangling=%d acute=%d nonOrtho=%d overPad=%d clearance=%d silkFlipped=%d overlapVia=%d singleLayerVia=%d widthMismatch=%d dupSegment=%d coupling=%d antennaKeepout=%d netlessPour=%d viaCrossesPlane=%d floatingIsland=%d powerNotPoured=%d netlessViaInPad=%d widthUnderSpec=%d silkOverPad=%d silkOffBoard=%d decapTooFar=%d viaInPad=%d copperNearEdge=%d fiducialMissing=%d zoneViolation=%d zoneClaimsStale=%d internalOnEdge=%d plugClearance=%d matingBlocked=%d openingInward=%d shortSegment=%d longDiagonal=%d tJunction=%d betweenPads=%d returnViaFar=%d\n",
 		s.Errors, s.Warnings, s.Infos,
-		s.DanglingEnds, s.AcuteAngles, s.NonOrthogonal, s.TrackOverPad, s.Clearance, s.SilkscreenFlipped, s.OverlappingVias, s.SingleLayerVias, s.WidthMismatches, s.DuplicateSegments, s.ParallelCoupling, s.AntennaKeepout, s.NetlessPours, s.ViaCrossesPlane, s.FloatingIslands, s.PowerNotPoured, s.NetlessViaInPad, s.WidthUnderSpec, s.SilkOverPad, s.SilkOffBoard, s.DecapTooFar, s.ViaInPad, s.CopperNearEdge, s.FiducialMissing, s.ZoneViolation, s.ZoneClaimsStale, s.InternalOnEdge, s.ConnectorPlugClearance, s.ConnectorMatingBlocked, s.ConnectorOpeningInward)
+		s.DanglingEnds, s.AcuteAngles, s.NonOrthogonal, s.TrackOverPad, s.Clearance, s.SilkscreenFlipped, s.OverlappingVias, s.SingleLayerVias, s.WidthMismatches, s.DuplicateSegments, s.ParallelCoupling, s.AntennaKeepout, s.NetlessPours, s.ViaCrossesPlane, s.FloatingIslands, s.PowerNotPoured, s.NetlessViaInPad, s.WidthUnderSpec, s.SilkOverPad, s.SilkOffBoard, s.DecapTooFar, s.ViaInPad, s.CopperNearEdge, s.FiducialMissing, s.ZoneViolation, s.ZoneClaimsStale, s.InternalOnEdge, s.ConnectorPlugClearance, s.ConnectorMatingBlocked, s.ConnectorOpeningInward, s.ShortSegments, s.LongDiagonals, s.TJunctions, s.TrackBetweenPads, s.ReturnViaFar)
 	for _, f := range rep.Findings {
 		loc := ""
 		if f.At != nil {
