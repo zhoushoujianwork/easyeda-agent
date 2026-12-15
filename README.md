@@ -5,79 +5,133 @@
 <h1 align="center">easyeda-agent</h1>
 
 <p align="center">
-  嘉立创 EDA 专业版（EasyEDA Pro）的开源 AI 自动化工具：从数据手册、原理图到 PCB 布局与检查。
+  <b>一段话需求 → 一块能过 DRC 的 PCB。</b><br/>
+  让 Claude Code、Codex 等 AI Agent 直接在嘉立创 EDA 专业版里选型、画原理图、布局布线，并逐步回读核对。
 </p>
 
 <p align="center">
-  <a href="https://easyeda-agent.daboluo.cc"><b>项目官网</b></a> ·
-  <a href="https://eda.daboluo.cc/#desktop"><b>下载 EdaDesk Desktop</b></a> ·
-  <a href="https://github.com/zhoushoujianwork/easyeda-agent/releases"><b>Releases</b></a> ·
-  <a href="https://jlc-ext.com/item/zhoushoujian/easyeda-agent-connector"><b>立创插件市场</b></a> ·
+  <a href="https://github.com/zhoushoujianwork/easyeda-agent/actions/workflows/ci.yml"><img src="https://github.com/zhoushoujianwork/easyeda-agent/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/zhoushoujianwork/easyeda-agent/releases/latest"><img src="https://img.shields.io/github/v/release/zhoushoujianwork/easyeda-agent?label=release" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT" /></a>
+  <a href="https://github.com/zhoushoujianwork/easyeda-agent/stargazers"><img src="https://img.shields.io/github/stars/zhoushoujianwork/easyeda-agent?style=flat" alt="Stars" /></a>
+</p>
+
+<p align="center">
+  <a href="docs/showcase-boards.md"><b>实测案例</b></a> ·
   <a href="docs/quick-start.md"><b>快速开始</b></a> ·
-  <a href="docs/cli-STATUS.md"><b>CLI Status</b></a> ·
+  <a href="docs/FEATURES.md"><b>功能清单</b></a> ·
+  <a href="docs/README.md"><b>文档导航</b></a> ·
+  <a href="https://eda.daboluo.cc/#desktop"><b>EdaDesk 桌面版</b></a> ·
   <a href="README.en.md">English</a>
 </p>
 
-![easyeda-agent workflow](docs/assets/easyeda-agent-workflow.svg)
+## 一段话需求，Agent 做出来的板子
 
-`easyeda-agent` 是 EasyEDA Pro（嘉立创 EDA 专业版）的 AI 自动化层。你可以直接描述想做的
-电路或要修的问题，Agent 会读取真实工程数据，通过官方 `eda.*` API 完成操作，并在写入前后
-检查器件身份、引脚网络、几何、DRC 和保存状态。
+下面每块板都只给了 Agent 一段需求原文——**没有参考原理图、BOM、网表或坐标**。选型、读手册、原理图、布局、布线和保存都由 Agent 完成，
+结果以保存重载后的回读和嘉立创原生 DRC 为准。
 
-## 推荐体验：EdaDesk Desktop
+<table>
+  <tr>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md#atmega328p-开发板arduino-nano-类"><img src="docs/assets/boards/nano-3d.jpg" alt="ATmega328P 开发板 3D" /></a></td>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md#esp32-c3-原生-usb-小板"><img src="docs/assets/boards/esp32c3-pcb.jpg" alt="ESP32-C3 小板" /></a></td>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md#锂电充电--5v-升压板powerboost-类"><img src="docs/assets/boards/powerboost-pcb.jpg" alt="锂电充电升压板" /></a></td>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md#usb-c-pd-诱骗板"><img src="docs/assets/boards/pd-pcb.jpg" alt="USB-C PD 诱骗板" /></a></td>
+  </tr>
+  <tr>
+    <td align="center"><b>ATmega328P + CH340C</b><br/>2 层 · DRC 0 · 全部连通</td>
+    <td align="center"><b>ESP32-C3 原生 USB</b><br/>4 层 · 全部连通 · 天线净空</td>
+    <td align="center"><b>锂电充电 + 5V 升压</b><br/>2 层 36×23 mm · DRC 0</td>
+    <td align="center"><b>USB-C PD 诱骗</b><br/>2 层 · DRC 0 · 约 29 分钟</td>
+  </tr>
+</table>
 
-[EdaDesk](https://eda.daboluo.cc/) 是基于 easyeda-agent 的 AI 电路设计工作台，
-在一个窗口中管理工程、与 AI 对话，并查看原理图、PCB 和三维结果。
+还有一块 **CH340 USB 转串口板：39 分钟一次跑通，DRC 0，零人工干预**。每块板的需求原文、用时、人工介入和没做好的地方，
+都写在 [实测案例](docs/showcase-boards.md) 里。
 
-| 使用方式 | 适合谁 | 从哪里开始 |
-|---|---|---|
-| **EdaDesk Desktop** | 希望直接使用桌面工作台，集中查看工程、对话与工具执行 | [官网下载安装包与查看安装说明](https://eda.daboluo.cc/#desktop) · [GitHub 发行仓库](https://github.com/zhoushoujianwork/edadesk-release) |
-| **easyeda-agent CLI / Skill / MCP** | 已使用 Codex、Claude Code 等 AI 客户端，或需要脚本与工具集成 | [下方安装步骤](#安装与开始使用) · [快速开始](docs/quick-start.md) · [MCP 接入](mcp/README.md) |
+## 三步开始
 
-### 下载、注册与开始使用
+**1. 安装 CLI 和 Skill**（自动识别 Claude Code、Codex、Codex Desktop）
 
-1. 从 [Desktop 官网](https://eda.daboluo.cc/#desktop) 下载 **macOS Apple Silicon** 或
-   **Windows x64** 安装包。国内用户优先使用官网腾讯云下载，也可从独立的
-   [GitHub Releases](https://github.com/zhoushoujianwork/edadesk-release/releases/latest) 获取安装包与 SHA256 校验文件；当前版本与安装要求以官网和发行说明为准。
-2. 在应用中选择「登录 EdaDesk」，进入官网托管的浏览器登录/注册页，按页面提示选择
-   **微信小程序或 Google**。核对桌面与浏览器中的确认码并明确授权后，返回桌面继续。
-   也可先访问[官网登录入口](https://eda.daboluo.cc/login?next=/my)；首次 Google 登录需确认创建独立账号，
-   已有账号请先用原方式登录，再到个人中心绑定 Google，账号不会按邮箱自动合并。
-3. 在[个人中心](https://eda.daboluo.cc/my)查看账号、可用额度和实际用量。
-   官方模型服务按实际用量扣费，也可使用已安装并登录的本机智能体或自带模型；
-   试用资格、额度和计价以官网当前规则及账号实际状态为准。
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/zhoushoujianwork/easyeda-agent/main/install.sh | bash
+```
 
-### 发行仓库与反馈
+```powershell
+# Windows PowerShell
+irm https://raw.githubusercontent.com/zhoushoujianwork/easyeda-agent/main/install.ps1 | iex
+```
 
-**[edadesk-release](https://github.com/zhoushoujianwork/edadesk-release)** 是公开的安装包发布与问题反馈仓库，
-不包含 EdaDesk 源码。EdaDesk 为独立的专有软件；本仓库的 easyeda-agent 继续按下方开源许可提供。
+**2. 安装连接器**：在 [立创插件市场](https://jlc-ext.com/item/zhoushoujian/easyeda-agent-connector) 安装
+EDA Agent Connector（或从 [Releases](https://github.com/zhoushoujianwork/easyeda-agent/releases/latest) 下载 `.eext` 导入），
+打开工程并启用 **设置 → 允许外部交互**，然后检查：
 
-- Desktop 安装和使用问题、功能建议：到[发行仓库 Issues](https://github.com/zhoushoujianwork/edadesk-release/issues/new/choose)提交，或使用应用内 Feedback。
-- CLI / Skill / MCP / 连接器问题：到 [easyeda-agent Issues](https://github.com/zhoushoujianwork/easyeda-agent/issues)提交。
-- 账号、充值和账单问题：使用[官网反馈](https://eda.daboluo.cc/feedback.html)或应用内 Feedback；公开 Issue 请勿附上密钥、登录凭据或私人工程。
+```bash
+easyeda health   # 逐项列出 daemon、连接器、EasyEDA 与工程是否就绪，没就绪会告诉你下一步
+```
+
+**3. 对 Agent 说需求**：
+
+```text
+请使用 easyeda-agent，在当前工程里做一块 CH340C USB 转 TTL 串口小板：USB-C 输入，
+3.3V/5V 跳线可选，引出 GND/VCC/TXD/RXD/DTR/RTS 排针，两层板尽量小。
+自行选型并核对数据手册，完成原理图、布局、布线和丝印，最后跑 DRC 并保存。
+```
+
+> 只想装 Skill（例如在其他 Agent 宿主里）：`npx skills add zhoushoujianwork/easyeda-agent --skill easyeda-agent`。
+> Skill 仍需本机 `easyeda` CLI，按第 1 步安装即可。安装细节、代理与排障见 [快速开始](docs/quick-start.md)；
+> MCP 接入见 [mcp/README.md](mcp/README.md)。
+
+## 不想配环境？用 EdaDesk 桌面版
+
+[EdaDesk](https://eda.daboluo.cc/) 是基于 easyeda-agent 的 AI 电路设计工作台：工程、AI 对话、原理图/PCB/3D 预览在一个窗口里，
+内置工具自动安装与更新，可用本机 Codex / Claude Code 或官方模型服务，并能把 AI 的设计过程导出成延时 GIF。
+支持 macOS Apple Silicon 与 Windows x64，[官网下载](https://eda.daboluo.cc/#desktop) · [下载、登录与反馈说明](docs/edadesk-desktop.md)。
 
 ## 它能做什么
 
-| 使用场景 | 能力 |
+| 场景 | 能力 |
 |---|---|
-| **拿 PDF / 尺寸图建库** | 读取型号、引脚和封装证据，创建 Symbol、Footprint、Device 和可选 3D Model；校验来源、焊盘依据和 pin↔pad 映射。[实战：AS07 私有库与框外丝印](docs/examples/as07-m1101d-sma/README.md) |
-| **从需求做到一块板** | 从自然语言需求完成选型、原理图、分区布局、PCB、板框、叠层、布线、铺铜、丝印、DRC 和制造检查 |
-| **原理图器件标准化** | 用 LCSC C 号或准确型号替换非标准器件，保留位号、位置和 PCB 同步身份；报告引脚差异并指导重新接线 |
-| **原理图整理与修复** | 读取完整连接图，检查悬空、短路、跨页网名、NC、位号和模块归属，重新排版并回读验证 |
-| **PCB 布局与布线** | 模块感知自动布局、板框贴合、规则感知短线布线、过孔、铺铜、4 层电源平面、天线 keepout |
-| **丝印调整** | 自动避开焊盘、器件体、禁区、板框和其他标签；添加板注、接口名、LED 极性及 SVG Logo |
-| **复用成熟电路** | 从内置电路块库复用 CH340、ESP32 自动下载、按键、USB Hub、降压等拓扑，放件、连线并对账 |
-| **检查与交付** | 原理图连接与几何检查、PCB DRC/DFM、BOM、网表、制造文件、截图、审计日志和显式保存 |
+| **从需求做到一块板** | 选型、读数据手册、原理图、分区布局、板框、叠层、AI 逐段布线、铺铜、丝印、DRC 与保存 |
+| **拿 PDF / 尺寸图建库** | 从数据手册提取引脚与封装证据，创建 Symbol、Footprint、Device，校验 pin↔pad 映射。[实战：AS07 私有库](docs/examples/as07-m1101d-sma/README.md) |
+| **原理图整理与修复** | 读取完整连接图，检查悬空、短路、跨页网名、位号与模块归属，按模块重新排版并逐脚回读 |
+| **器件标准化** | 用 LCSC C 号或准确型号替换非标准器件，保留位号、位置和 PCB 同步身份 |
+| **PCB 布局与布线** | 模块感知布局、`pcb tidy` 一键推开重叠、规则感知走线与换层过孔、4 层电源平面、天线 keepout |
+| **走线质量检查** | `pcb check` 查碎线段、长斜线、T 型分叉、穿器件、回流地孔过远等官方 DRC 不管的问题 |
+| **丝印与交付** | 丝印避让焊盘与板框、板注与 Logo；BOM、网表、制造文件、截图与审计日志 |
+| **复用成熟电路** | 内置 CH340、ESP32 自动下载、USB Hub、降压等电路块，放件、连线并对账 |
 
-当前可用范围与检查进度见 [CLI Status](docs/cli-STATUS.md)，完整能力见 [功能清单](docs/FEATURES.md)，命令索引见
-[原理图 CLI](docs/cli/schematic.md) 和 [PCB CLI](docs/cli/pcb.md)。
+完整能力与边界见 [功能清单](docs/FEATURES.md)，当前可用范围见 [CLI Status](docs/cli-STATUS.md)。
 
-## 直接这样告诉 Agent
+## 为什么可靠
 
-安装完成后，不需要先学习 CLI。把需求和必要的文件交给支持 Skill 的 Agent，并明确使用
-`easyeda-agent`。
+直接往编辑器里丢 JavaScript 很难审查，也说不清哪一步失败了。easyeda-agent 把能力封装成有明确输入输出的 **typed actions**：
 
-### 用 PDF 创建器件库
+- **写前核对**：目标工程、页面、器件身份和源数据对不上就不写；
+- **写后回读**：引脚、网络、几何和对象绑定逐项回读，不凭截图或 Agent 自述判断成功；
+- **分项检查**：原理图 `layout-lint → check → bridge-check → DRC`，PCB `layout-lint → check → 官方 DRC`；
+- **不盲目重试**：部分成功、超时和无法确认的结果会停下来报告；
+- **显式保存**：关键节点保存并重载回读，自动保存只是安全网。
+
+```text
+AI Agent + easyeda-agent Skill        工作流、设计规则、参考案例
+        │
+        ▼
+easyeda CLI + 本地 daemon              typed actions · 校验 · 审计 · 产物
+        │
+        ▼
+EDA Agent Connector (.eext)           运行在 EasyEDA 内，调用官方 eda.* API
+        │
+        ▼
+嘉立创 EDA 专业版工程
+```
+
+细节见 [架构说明](docs/architecture.md) 与 [协议说明](docs/protocol.md)。
+
+## 更多提示词
+
+<details>
+<summary>用 PDF 创建器件库</summary>
 
 ```text
 请使用 easyeda-agent，根据附件 ABC123.pdf 为完整型号 ABC123-QFN 建库。
@@ -87,11 +141,12 @@
 只有手册确实存在多个无法消歧的封装或缺少关键尺寸时再问我。
 ```
 
-这个流程使用 `easyeda lib device validate --spec …` 在打开或修改 EasyEDA 前检查数据手册
-证据、几何和引脚映射，再由 `lib device build` 创建完整资产。规格契约见
-[数据手册驱动的自动建库](.agents/skills/easyeda-agent/references/library-authoring.md)。
+规格契约见 [数据手册驱动的自动建库](.agents/skills/easyeda-agent/references/library-authoring.md)。
 
-### 做一块 ESP32 最小系统板
+</details>
+
+<details>
+<summary>做一块 ESP32-S3 四层最小系统板</summary>
 
 ```text
 请使用 easyeda-agent，在项目 ceshi 中完成一块 ESP32-S3-WROOM-1 最小系统板：
@@ -100,10 +155,12 @@
 请自行选型并核对数据手册，从原理图、布局、布线、铺铜、丝印一直做到 DRC 和保存完成。
 ```
 
-完整实战与真实截图见
-[一份需求文档 → ESP32-S3 四层板](docs/showcase-esp32-mini.md)。
+完整实战见 [一份需求文档 → ESP32-S3 四层板](docs/showcase-esp32-mini.md)。
 
-### 调整当前 PCB 的丝印
+</details>
+
+<details>
+<summary>整理当前 PCB 的丝印</summary>
 
 ```text
 请使用 easyeda-agent 检查当前 PCB 的全部位号和自由丝印。把压焊盘、超板框、重叠、
@@ -111,7 +168,10 @@
 完成后运行 pcb check 和官方 DRC，导出一张复核图并保存。
 ```
 
-### 标准化原理图器件
+</details>
+
+<details>
+<summary>标准化原理图器件</summary>
 
 ```text
 请使用 easyeda-agent 扫描当前原理图，把无准确料号、非标准符号或封装不一致的器件列出来。
@@ -120,7 +180,10 @@
 bridge-check 和官方 DRC。最后输出替换清单和仍无法确定的器件。
 ```
 
-### 检查并修复已有工程
+</details>
+
+<details>
+<summary>全面检查并修复已有工程</summary>
 
 ```text
 请使用 easyeda-agent 全面检查当前原理图和 PCB。先读取真实器件、引脚、网络、板框、叠层和
@@ -128,163 +191,68 @@ DRC 规则，再修复可以确定的问题。不要凭截图猜连接；所有�
 保存，并把仍需人工决策的问题单独列出。
 ```
 
-## 效果展示
+</details>
 
-### 从模块尺寸图到个人私有库
+## 更多效果
 
-**需求：** 按用户提供的 AS07-M1101D-SMA 尺寸与引脚图创建个人库，原理图保持双排引脚的
-左右顺序；封装标注引脚名和型号，丝印全部放在模块覆盖区域外，安装后仍可查看，并收紧、对齐。
+<details>
+<summary>数据驱动的原理图组合（门禁控制板）</summary>
 
-**结果：** 已创建并保存 Symbol、Footprint 和 Device，核对 8 个引脚与 8 个通孔焊盘映射；
-修正符号边框闭合和引脚方向。封装左侧用两列脚号＋名称，列间距约 0.5 mm，靠框一列距框
-约 0.6 mm；型号居中放在框外上方，实际文字包围盒回读无重叠。
-最终按用户要求使用普通引脚线和未定义类型，1 脚使用独立圆形标记；保留用户清理 NC 后的状态。
-
-![AS07 原理图符号：与用户引脚图一致的左右顺序](docs/examples/as07-m1101d-sma/symbol.png)
-
-这次输入是用户尺寸图，不是完整原厂 PDF；焊盘与部分偏移采用明确假设计算。
-尚未验证实物装配、放置实例和 PCB DRC，不作为生产就绪证明。
-[查看原始需求图、封装预览、规格与回读结果](docs/examples/as07-m1101d-sma/README.md)。
-
-### 嘉立创 PCB 初级考试第十八期：AT32F415 Layout
-
-当前参数化 Layout 基线包含 69 个器件、15 个功能区和 90 × 50 mm 圆角板框，用于验证
-“样例关系 → 算法候选 → AI 选择 → typed 写入 → 回读”的布局方法。该图展示布局阶段结果，
-不代表整板布线或生产检查已经完成。
-
-<p align="center">
-  <img src="docs/assets/demo-at32f415-exam-layout.png" width="820" alt="嘉立创 PCB 初级考试第十八期 AT32F415 学习板参数化 Layout" />
-</p>
-
-标准考试来源：**嘉立创 PCB 初级考试题第十八期**。执行步骤、参数和验证边界见
-[260919 AT32F415 考试执行指导](docs/260919-exam-execution-guide.md)。
-
-### ESP32-S3 四层板（历史案例）
-
-Agent 完成原理图到 PCB 的完整流程，包括模块布局、圆角板框、4 层电源结构、天线净空、
-规则感知布线、铺铜和丝印整理。
-
-![AI 在 EasyEDA 中完成 PCB 布局、板框和铺铜](docs/assets/demo-pcb-layout.gif)
-
-| 板框贴合 | 丝印避让 |
-|---|---|
-| <img src="docs/assets/demo-outline-before.png" width="300" alt="板框贴合前"/> → <img src="docs/assets/demo-outline-after.png" width="300" alt="板框贴合后"/> | <img src="docs/assets/demo-silk-before.png" width="300" alt="丝印整理前"/> → 整理结果见成品板 |
-
-### 数据驱动的原理图组合
-
-Agent 先在本地连接数据中核对器件、引脚和网络，再计算模块内部布局并写回 EasyEDA；粉色虚线框
-表示独立功能区，Apply 后逐脚回读，而不是仅凭截图判断成功。
+Agent 先在本地连接数据中核对器件、引脚和网络，再计算模块内部布局并写回 EasyEDA；粉色虚线框表示独立功能区，Apply 后逐脚回读。
 
 ![门禁控制板的电源与 RF 主控原理图](docs/images/access-control-power-rf.png)
 
 ![原理图实际 Apply 过程](docs/assets/access-control-sch-apply.gif)
 
-## 安装与开始使用
+</details>
 
-本节面向 CLI / Skill / MCP 用户；桌面工作台用户可先按 [Desktop 官网](https://eda.daboluo.cc/#desktop) 的说明安装。
+<details>
+<summary>从模块尺寸图到个人私有库（AS07-M1101D-SMA）</summary>
 
-easyeda-agent 由三部分组成：`easyeda` CLI/daemon、运行在 EasyEDA 内的
-**EDA Agent Connector**，以及安装在 AI 客户端中的 `easyeda-agent` Skill。
+按用户提供的尺寸与引脚图创建 Symbol、Footprint 和 Device，核对 8 个引脚与 8 个通孔焊盘映射，丝印全部放在模块覆盖区域外。
+输入是尺寸图而非完整原厂 PDF，焊盘采用明确假设计算，未做实物装配验证。[查看需求图、规格与回读结果](docs/examples/as07-m1101d-sma/README.md)。
 
-### 1. 安装 CLI 和 Skill
+![AS07 原理图符号](docs/examples/as07-m1101d-sma/symbol.png)
 
-macOS / Linux：
+</details>
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/zhoushoujianwork/easyeda-agent/main/install.sh | bash
-```
+<details>
+<summary>嘉立创 PCB 初级考试第十八期：AT32F415 参数化布局</summary>
 
-原生 Windows（Windows PowerShell 5.1 或 PowerShell 7）：
+69 个器件、15 个功能区、90 × 50 mm 圆角板框，验证“样例关系 → 算法候选 → AI 选择 → typed 写入 → 回读”的布局方法；
+仅为布局阶段结果。[执行指导](docs/260919-exam-execution-guide.md)。
 
-```powershell
-irm https://raw.githubusercontent.com/zhoushoujianwork/easyeda-agent/main/install.ps1 | iex
-```
+<img src="docs/assets/demo-at32f415-exam-layout.png" width="720" alt="AT32F415 学习板参数化 Layout" />
 
-两个脚本行为一致：先取 `checksums.txt`，全部资产校验 SHA-256、核对 CLI `--version`
-与 Skill `metadata.version` 之后才替换已安装文件；环境变量 `EASYEDA_VERSION`、
-`EASYEDA_INSTALL_DIR`、`EASYEDA_INSTALL_SKILLS`、`EASYEDA_SKILL_PRESERVE`、
-`EASYEDA_GITHUB_PROXY` 同样生效。安装器会识别 Codex、Codex Desktop 和 Claude Code，
-并打印连接器下载地址。
+</details>
 
-install.ps1 默认装到 `%USERPROFILE%\.local\bin`，不会自作主张改 PATH：目录不在用户
-PATH 上时只打印添加命令，需要自动添加用 `-AddToPath`（下载成文件运行）或
-`$env:EASYEDA_ADD_TO_PATH=1`（管道运行）；机器级 PATH 始终不动。手工安装步骤见
-[快速开始](docs/quick-start.md)。
+<details>
+<summary>ESP32-S3 四层板与丝印整理（历史案例）</summary>
 
-### 2. 安装连接器
+![AI 在 EasyEDA 中完成 PCB 布局、板框和铺铜](docs/assets/demo-pcb-layout.gif)
 
-从 [立创插件市场](https://jlc-ext.com/item/zhoushoujian/easyeda-agent-connector) 安装，或从
-[最新 GitHub Release](https://github.com/zhoushoujianwork/easyeda-agent/releases/latest) 下载
-`easyeda-agent-connector.eext` 后在 EasyEDA Pro 的扩展管理器中导入。
+| 板框贴合 | 丝印避让 |
+|---|---|
+| <img src="docs/assets/demo-outline-before.png" width="300" alt="板框贴合前"/> → <img src="docs/assets/demo-outline-after.png" width="300" alt="板框贴合后"/> | <img src="docs/assets/demo-silk-before.png" width="300" alt="丝印整理前"/> |
 
-### 3. 打开工程并检查
-
-打开目标 EasyEDA 工程，并启用 **设置 → 允许外部交互**，然后运行：
-
-```bash
-easyeda health
-```
-
-它逐项列出 daemon、连接器、版本、EasyEDA 宿主、工程与标签页是否就绪，未就绪项直接给出下一步。
-daemon 不用手动常驻：任何 `easyeda` 命令发现它没在运行时会自动在后台启动（日志在
-`~/.easyeda-agent/daemon.log`；`EASYEDA_NO_AUTOSTART=1` 关闭）。需要安装对账时再运行
-`easyeda update --check --exit-code`。
-
-项目主线要求 **EasyEDA Pro V4**，推荐升级到已验证的 **V4.1.60 或更新 V4**。
-`easyeda health` 会在 `hostCompatibility` 中单独报告宿主产品版本；V3 环境应先升级再做现场写入。
-V4 适配进度和边界见 [V4 开发台账](docs/v4-development.md)。
-
-版本差异会作为诊断输出，不作为设计动作的许可。Connector 若缺少当前动作或协议不兼容，
-按诊断升级对应组件；Skill 内容更新后让客户端重新加载它。
-
-更详细的安装、升级、代理和排障步骤见 [快速开始](docs/quick-start.md)。
-
-## 为什么它适合 Agent
-
-直接把任意 JavaScript 丢进编辑器很难审查，也难确认部分失败。easyeda-agent 把常用能力封装成
-有明确输入输出的 typed actions，并在工作流中加入：
-
-- 写入前检查目标工程、页面、器件身份和源数据；
-- 写入后回读引脚、网络、几何和对象绑定；
-- 原理图 `layout-lint → check → bridge-check → DRC` 分项报告事实与差异；
-- PCB 使用真实 DRC 规则完成布局、布线、铺铜和制造检查；
-- 对部分成功、超时和无法确认的结果停止盲目重试；
-- 自动保存作为安全网，关键节点仍显式保存。
-
-```text
-AI Agent / Skill
-       │
-       ▼
-easyeda CLI + local daemon
-       │ typed actions / audit / artifacts
-       ▼
-EDA Agent Connector (.eext)
-       │ official eda.* API
-       ▼
-EasyEDA Pro project
-```
-
-架构与协议细节见 [架构说明](docs/architecture.md) 和 [协议说明](docs/protocol.md)。
+</details>
 
 ## 能力边界
 
-- 稠密板的完整迷宫自动布线需要外部 Freerouting；内置路由器适合短线和清晰局部连接。
-- EasyEDA 扩展 API 不提供编程式 undo，项目通过源数据、写前守卫、回读和失败回滚降低风险。
-- 受控阻抗所需的介质厚度、Er 和铜厚无法从当前 `eda.*` API 完整读取，不能自动声称阻抗合格。
-- PDF 自动建库仍以具体型号和原厂证据为准；扫描模糊、封装后缀不明或缺少焊盘依据时会暂停询问。
+- 需要 **EasyEDA Pro V4**（推荐 V4.1.60 或更新），`easyeda health` 会单独报告宿主版本。
+- 稠密板布线仍可能需要多轮迭代；官方自动布线默认不调用，只在你明确要求时使用。
+- EasyEDA 扩展 API 没有编程式 undo，项目用源数据、写前守卫、回读和失败回滚降低风险。
+- 受控阻抗所需的介质厚度、Er 和铜厚无法从当前 API 完整读取，不会自动声称阻抗合格。
+- PDF 建库以具体型号和原厂证据为准；封装后缀不明或缺少焊盘依据时会停下来问你。
+- 实测案例均未做实物打样与上电测试。
 
-当前能力与边界见 [功能清单](docs/FEATURES.md) 和 [CLI 索引](docs/cli/README.md)。
-过往调研和实测结果集中在 [历史证据索引](docs/reviews/README.md)。
+## 反馈与参与
 
-## 开发与贡献
-
-- PCB 算法贡献：[四个公共 Go 包、数学问题与可认领任务](docs/pcb-solver-community-design.md)；`make pcb-solver-test` 可离线运行，无需 EDA。
-- 文档导航与信息归属：[docs/README.md](docs/README.md)
-- 跨项目查询、维护 Skill 和多客户端兼容：[Agent 协作设计](docs/agent-collaboration.md)
-- 开发环境：[docs/dev-environment.md](docs/dev-environment.md)
+- CLI / Skill / MCP / 连接器问题：[easyeda-agent Issues](https://github.com/zhoushoujianwork/easyeda-agent/issues)
+- EdaDesk 桌面版问题：[edadesk-release Issues](https://github.com/zhoushoujianwork/edadesk-release/issues/new/choose) 或应用内 Feedback
+- PCB 算法贡献：[公共 Go 包、数学问题与可认领任务](docs/pcb-solver-community-design.md)（`make pcb-solver-test` 无需 EDA 即可运行）
 - 电路块贡献：[standard-blocks-contributing.md](.agents/skills/easyeda-agent/references/standard-blocks-contributing.md)
-- Skill 入口：[.agents/skills/easyeda-agent/SKILL.md](.agents/skills/easyeda-agent/SKILL.md)
-- 仓库结构与开发约定：[AGENTS.md](AGENTS.md)
+- 开发环境与仓库约定：[dev-environment.md](docs/dev-environment.md) · [AGENTS.md](AGENTS.md) · [Skill 入口](.agents/skills/easyeda-agent/SKILL.md)
 
 感谢嘉立创 EDA 专业版开放扩展接口，也感谢
 [@jlceda/pro-api-types](https://www.npmjs.com/package/@jlceda/pro-api-types)、
@@ -298,7 +266,5 @@ EasyEDA Pro project
 Apache-2.0，详见 [NOTICE](NOTICE)。
 
 ## Star History
-
-感谢每一颗 star。
 
 [![Star History Chart](https://api.star-history.com/svg?repos=zhoushoujianwork/easyeda-agent&type=Date)](https://www.star-history.com/#zhoushoujianwork/easyeda-agent&Date)
