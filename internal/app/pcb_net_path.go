@@ -107,6 +107,9 @@ type pcbNetPathNode struct {
 	shapeRound     float64
 	shapeSides     int
 	arcAngle       float64
+	// contours is the exact straight-edged copper of a POLYGON pad in absolute
+	// board mil (#473); nil for every other shape.
+	contours [][][2]float64
 }
 
 func newPcbNetPathCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
@@ -546,10 +549,10 @@ func parseNetPathPadShape(m map[string]any, p *pcbPadP, prefix string) error {
 		if shape[1] == nil {
 			return fmt.Errorf("%s.shape POLYGON source is missing", prefix)
 		}
-		p.ShapeIssue = "POLYGON pad geometry is not supported by pcb net-path"
 		// Pad POLYGON sources are absolute board mil (live dump, see
 		// testdata/pcb_polygon_pad). Straight-edged sources are exact copper for
-		// clearance; ARC edges stay unknown rather than being chord-flattened.
+		// clearance and net-path contact; ARC edges stay unknown rather than
+		// being chord-flattened.
 		if contours, err := pcbRouteExactContours(shape[1]); err == nil {
 			p.Contours = contours
 			// W/H are consumed as an envelope centered on the pad origin; a
@@ -557,8 +560,8 @@ func parseNetPathPadShape(m map[string]any, p *pcbPadP, prefix string) error {
 			if w, h := pcbPolygonCenteredExtent(contours, p.X, p.Y); p.W <= 0 || p.H <= 0 {
 				p.W, p.H = w, h
 			}
-		} else {
-			p.ShapeIssue += "; exact clearance unavailable: " + err.Error()
+		} else if err != nil {
+			p.ShapeIssue = "POLYGON pad geometry is not supported by pcb net-path; exact clearance unavailable: " + err.Error()
 		}
 	case "":
 		return fmt.Errorf("%s.shape name is empty", prefix)
@@ -641,7 +644,7 @@ func analyzePcbNetPath(pads []pcbPadP, tracks []pcbTrack, arcs []pcbArc, vias []
 	}
 	var unknownSameNet []string
 	for _, p := range pads {
-		if p.Net != net || p.ShapeOK {
+		if p.Net != net || p.exactClearanceKnown() {
 			continue
 		}
 		ref := netPathPadLabel(p)
@@ -1081,7 +1084,7 @@ func buildNetPathNodes(pads []pcbPadP, tracks []pcbTrack, arcs []pcbArc, vias []
 	var nodes []pcbNetPathNode
 	var ps []pcbPadP
 	for _, p := range pads {
-		if p.Net == net && p.ShapeOK {
+		if p.Net == net && p.exactClearanceKnown() {
 			ps = append(ps, p)
 		}
 	}
@@ -1092,6 +1095,9 @@ func buildNetPathNodes(pads []pcbPadP, tracks []pcbTrack, arcs []pcbArc, vias []
 	for _, p := range ps {
 		ref := netPathPadLabel(p)
 		n := pcbNetPathNode{kind: "pad", id: p.ID, ref: ref, net: p.Net, layer: p.Layer, x: p.X, y: p.Y, w: p.ShapeW, h: p.ShapeH, rotation: p.Rotation, shape: p.Shape, shapeRound: p.ShapeRound, shapeSides: p.ShapeSides}
+		if !p.ShapeOK && p.exactPolygon() {
+			n.shape, n.contours = "POLYGON", p.Contours
+		}
 		if p.Designator != "" && p.Number != "" {
 			byRef[strings.ToLower(ref)] = len(nodes)
 		}
@@ -1203,6 +1209,12 @@ func netPathCopperLayer(layer int) bool {
 }
 
 func trackTouchesPad(track, pad pcbNetPathNode) bool {
+	if pad.shape == "POLYGON" {
+		// Exact copper: zero when the track enters the outline, else the
+		// shortest edge distance. Unknown contours never prove contact.
+		return len(pad.contours) > 0 && copperAreaSegmentDistance(pcbCopperArea{Contours: pad.contours},
+			[2]float64{track.x1, track.y1}, [2]float64{track.x2, track.y2}) <= track.width/2+netPathGeomEps
+	}
 	x1, y1 := netPathPadLocal(pad, track.x1, track.y1)
 	x2, y2 := netPathPadLocal(pad, track.x2, track.y2)
 	r := track.width/2 + netPathGeomEps
@@ -1222,6 +1234,10 @@ func trackTouchesPad(track, pad pcbNetPathNode) bool {
 }
 
 func pointTouchesPad(x, y float64, pad pcbNetPathNode, radius float64) bool {
+	if pad.shape == "POLYGON" {
+		pt := [2]float64{x, y}
+		return len(pad.contours) > 0 && copperAreaSegmentDistance(pcbCopperArea{Contours: pad.contours}, pt, pt) <= radius+netPathGeomEps
+	}
 	lx, ly := netPathPadLocal(pad, x, y)
 	r := radius + netPathGeomEps
 	switch pad.shape {
@@ -1239,7 +1255,19 @@ func pointTouchesPad(x, y float64, pad pcbNetPathNode, radius float64) bool {
 
 func padsTouch(a, b pcbNetPathNode) bool {
 	// Direct pad-to-pad contact is uncommon. Prove only overlap of inscribed
-	// circles, a conservative subset valid for every supported pad shape.
+	// circles, a conservative subset valid for every supported pad shape. A
+	// POLYGON pad uses its exact outline against the other pad's inscribed
+	// circle; two polygons are not proven (rare, and never invented).
+	if a.shape == "POLYGON" && b.shape == "POLYGON" {
+		return false
+	}
+	if b.shape == "POLYGON" {
+		a, b = b, a
+	}
+	if a.shape == "POLYGON" {
+		r := netPathPadInnerRadius(b)
+		return r > 0 && pointTouchesPad(b.x, b.y, a, r)
+	}
 	return math.Hypot(a.x-b.x, a.y-b.y) <= netPathPadInnerRadius(a)+netPathPadInnerRadius(b)+netPathGeomEps
 }
 
