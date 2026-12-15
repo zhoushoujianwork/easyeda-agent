@@ -4,7 +4,7 @@ description: "通过本地 easyeda CLI、daemon 和连接器操作嘉立创EDA�
 license: MIT
 metadata:
   author: zhoushoujianwork
-  version: "1.26.1"
+  version: "1.26.2"
   homepage: "https://github.com/zhoushoujianwork/easyeda-agent"
 ---
 
@@ -53,6 +53,9 @@ metadata:
   （见[电源与差分先行](references/pcb-routing.md#电源与差分先行硬性顺序)）。
 - 布线是增量的：每轮先 save → reload → DRC 落盘，只补 `Connection Error` 里的网络，只拆点名挡路的网；
   不把整板拆光重来当常规手段（见[增量补线](references/pcb-routing.md#增量补线保留已布好的铜只补剩下的)）。
+- 默认由 AI 走线：`pcb route solve`、`route-critical`、`fanout`、逐段走线、过孔与铺铜；**不调用嘉立创官方自动布线**
+  （`pcb autoroute`、`import-autoroute`），除非用户在本次需求里明确要求用它（见[AI 走线为默认](references/pcb-routing.md#ai-走线为默认官方自动布线需用户明确要求)）。
+  CLI 默认拒绝这两个命令，只有带 `--user-requested "<用户原话>"` 才放行；不要自己编原话。
 - 写入授权：用户已给出范围或判定规则（如“完成布线”“删孤立过孔”）时，按新鲜回读筛选目标对象，
   直接提出写入批次，把目标、dry-run 计数和影响写进执行计划与审批理由，不再停下来口头确认。
   宿主提供审批卡或 Auto 模式时，由宿主按原有权限判定该批次；没有宿主审批能力时，整板布线和破坏性操作

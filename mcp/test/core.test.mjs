@@ -121,10 +121,12 @@ test('pcb tidy is pinned to project + PCB and maps options to a fixed argv', () 
 
 test('pcb autoroute requires named nets and validates router options', () => {
   assert.deepEqual(
-    buildPcbAutorouteArgs({ project: 'P', doc: 'PCB1', nets: ['VBUS', '3V3'], ignoreNets: ['GND'], layers: [1, 2], corner: '45', optimize: 'completion', timeoutSeconds: 300 }),
-    ['--project', 'P', '--doc', 'PCB1', 'pcb', 'autoroute', '--net', 'VBUS,3V3', '--ignore-net', 'GND', '--layers', '1,2', '--corner', '45', '--optimize', 'completion', '--timeout', '300s']);
+    buildPcbAutorouteArgs({ project: 'P', doc: 'PCB1', nets: ['VBUS', '3V3'], ignoreNets: ['GND'], layers: [1, 2], corner: '45', optimize: 'completion', timeoutSeconds: 300, userRequest: '可以用自动布线' }),
+    ['--project', 'P', '--doc', 'PCB1', 'pcb', 'autoroute', '--net', 'VBUS,3V3', '--ignore-net', 'GND', '--layers', '1,2', '--corner', '45', '--optimize', 'completion', '--timeout', '300s', '--user-requested', '可以用自动布线']);
   for (const bad of [
     { project: 'P', doc: 'D' },
+    { project: 'P', doc: 'D', nets: ['A'] },
+    { project: 'P', doc: 'D', nets: ['A'], userRequest: '  ' },
     { project: 'P', doc: 'D', nets: [] },
     { project: 'P', doc: 'D', nets: ['A'], layers: [0] },
     { project: 'P', doc: 'D', nets: ['A'], corner: '30' },

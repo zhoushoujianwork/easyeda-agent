@@ -178,8 +178,8 @@ S1 采集数据、S5 核对事实时，先把 brief 拆进这四类，再分别�
   要求；CAN 终端电阻保持跨接拓扑，近端 ESD 仍须靠近接口。
 - 从焊盘端部出线，窄焊盘按允许最小宽度缩颈，使用直线或 45°转折。电源按电流区分主干和支路；
   去耦必须对应真实电源脚，且保留短而清楚的回流路径。
-- `route-short`、官方路由器 `pcb autoroute`（`autoRouting`，Agent 可直接调用，不必请用户点
-  菜单）和外部路由器都是可选执行手段；稠密板默认官方路由器。先布关键网并 `pcb track-lock`，
+- 默认由 Agent 走线（`route solve`、`route-critical`、`fanout`、逐段走线）；官方路由器 `pcb autoroute`
+  （`autoRouting`）只在用户本次明确要求时调用（见[布线](pcb-routing.md#ai-走线为默认官方自动布线需用户明确要求)）。先布关键网并 `pcb track-lock`，
   再用 `--ignore-net` 排除它们和待铺铜的 GND；完成后按网络回读并运行连接、间距与制造检查，
   不以“命令成功”或路由器 `success:true` 代替布通。
 - 两层板按设计建立上下层 GND 铜和缝合；多层板依据已确认层叠处理内电层。via、plane 或铜面

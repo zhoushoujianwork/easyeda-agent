@@ -780,6 +780,7 @@ so in a single-design project you can just run 'easyeda pcb new-board'.`,
 		c.Flags().StringVar(&layer, "layer", "", "filter by layer (e.g. TOP, BOTTOM)")
 		c.Flags().BoolVar(&includeBBox, "include-bbox", false, "attach each component's rendered extent {minX,minY,maxX,maxY} + center {x,y} (bbox geometric center, CLI-computed)")
 		c.Flags().BoolVar(&includePads, "include-pads", false, "attach each component's pads (net-by-name surface)")
+		acceptJSONFlag(c)
 		pcb.AddCommand(c)
 	}
 
@@ -3115,14 +3116,23 @@ external router (Freerouting) would route under the antenna. The result reports
 		pcb.AddCommand(c)
 	}
 	{
-		var format string
+		var format, userRequested string
 		c := &cobra.Command{
 			Use:   "import-autoroute <file>",
-			Short: "Import a routed result (Specctra .ses / autoroute .json) into the active PCB",
-			Args:  cobra.ExactArgs(1),
-			Example: `  easyeda pcb import-autoroute design.ses
-  easyeda pcb import-autoroute route.json --format json`,
+			Short: "Import a routed result (Specctra .ses / autoroute .json) into the active PCB — only when the user explicitly asked for autorouting",
+			Long: `Import an autorouter result into the active PCB.
+
+Off by default: routing is done by the agent (pcb route-critical, pcb route solve,
+pcb fanout, pcb track/via; GND by pour + stitching vias). Pass --user-requested
+with the user's own words only when the user explicitly asked for autorouting
+in this conversation; without it the command refuses before touching the board.`,
+			Args: cobra.ExactArgs(1),
+			Example: `  easyeda pcb import-autoroute design.ses --user-requested "用户：这块板可以用自动布线"
+  easyeda pcb import-autoroute route.json --format json --user-requested "<用户原话>"`,
 			RunE: func(cmd *cobra.Command, args []string) error {
+				if err := requireAutorouteConsent("pcb import-autoroute", userRequested); err != nil {
+					return err
+				}
 				data, err := os.ReadFile(args[0])
 				if err != nil {
 					return fmt.Errorf("read routed file: %w", err)
@@ -3139,10 +3149,11 @@ external router (Freerouting) would route under the antenna. The result reports
 					"format":     format,
 					"fileName":   filepath.Base(args[0]),
 				}
-				return dispatch(cfg, "pcb.import_autoroute", window, payload, stdout, stderr)
+				return dispatch(cfg, "pcb.import_autoroute", window, withAutorouteConsent(payload, userRequested), stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&format, "format", "", "ses | json (default: inferred from extension)")
+		c.Flags().StringVar(&userRequested, "user-requested", "", "required: the user's own words explicitly asking for autorouting in this conversation")
 		pcb.AddCommand(c)
 	}
 	{
@@ -3232,11 +3243,20 @@ external router (Freerouting) would route under the antenna. The result reports
 		var corner, optimize string
 		var routeTimeout time.Duration
 		var jobID string
-		var forceReason, forceUnsafeReason string
+		var forceReason, forceUnsafeReason, userRequested string
 		c := &cobra.Command{
 			Use:   "autoroute",
-			Short: "Auto-route the active PCB with the official EasyEDA router (or an external engine via --router)",
-			Long: `Default: run the official router — the same engine as the native
+			Short: "Auto-route with the official EasyEDA router — off by default, only when the user explicitly asked",
+			Long: `Off by default. Routing is done by the agent: pcb escape-plan/fanout, then
+pcb route-critical for power and differential pairs, then pcb route solve per net
+(written as tracks/vias), pcb track/via for the rest, GND by pcb power-pour plus
+stitching vias. On crowded boards the official router mostly fails and each run
+waits 1–3 minutes. Pass --user-requested with the user's own words only when the
+user explicitly asked for autorouting in this conversation; without it the
+command refuses before touching the board. Following or cancelling a running job
+(--job) needs no consent.
+
+When allowed, it runs the official router — the same engine as the native
 布线 → 自动布线 dialog, with no popup. On EasyEDA >= 4.1.79 it runs as a native
 job (startAutoRouting): progress (host-reported state/progress, elapsed) is
 printed every 5s, and --timeout or Ctrl-C cancels the job and waits up to 10s
@@ -3249,19 +3269,26 @@ fails if any locked primitive disappears. Exclude nets you will pour (GND) or ha
 already routed with --ignore-net. The result lists the router's per-net report
 and the created copper. Afterwards: pcb save → doc reload → pcb drc / pcb check.
 
-  easyeda pcb autoroute --layers 1,2 --ignore-net GND --ignore-net XTAL_P
+  easyeda pcb autoroute --net USB_DP,USB_DM --layers 1,2 --ignore-net GND \
+    --user-requested "用户：USB 这两根可以用自动布线"
 
 External engine (fallback): --router '<dsn→ses command> {in} {out}' (or
 FREEROUTING_CMD) exports a Specctra DSN, runs it, imports the SES and runs DRC.
 getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
+				if jobID == "" {
+					if err := requireAutorouteConsent("pcb autoroute", userRequested); err != nil {
+						return err
+					}
+					fmt.Fprintf(stderr, "autoroute allowed by user request: %q\n", strings.TrimSpace(userRequested))
+				}
 				tmpl := routerCmd
 				if tmpl == "" {
 					tmpl = os.Getenv("FREEROUTING_CMD")
 				}
 				if tmpl == "" {
-					return runOfficialAutoroute(cfg, window, nets, ignoreNets, layers, corner, optimize, routeTimeout, jobID, stdout, stderr)
+					return runOfficialAutoroute(cfg, window, nets, ignoreNets, layers, corner, optimize, routeTimeout, jobID, userRequested, stdout, stderr)
 				}
 				// Workflow stage state is historical diagnostic data only. Autoroute
 				// proceeds from the live board and its factual preflights below.
@@ -3307,11 +3334,11 @@ getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`
 					return fmt.Errorf("read SES: %w", err)
 				}
 				fmt.Fprintf(stderr, "importing SES (%d bytes) → tracks/vias\n", len(data))
-				if err := dispatch(cfg, "pcb.import_autoroute", window, map[string]any{
+				if err := dispatch(cfg, "pcb.import_autoroute", window, withAutorouteConsent(map[string]any{
 					"fileBase64": base64.StdEncoding.EncodeToString(data),
 					"format":     "ses",
 					"fileName":   filepath.Base(sesPath),
-				}, stdout, stderr); err != nil {
+				}, userRequested), stdout, stderr); err != nil {
 					return err
 				}
 
@@ -3332,6 +3359,7 @@ getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`
 		c.Flags().StringVar(&corner, "corner", "45", "official router: corner style 45|90")
 		c.Flags().StringVar(&optimize, "optimize", "completion", "official router: completion (布通率) | faster (速度)")
 		c.Flags().DurationVar(&routeTimeout, "timeout", 10*time.Minute, "official router: run budget; on expiry the job is cancelled on the host (blocking fallback: only the CLI wait ends)")
+		c.Flags().StringVar(&userRequested, "user-requested", "", "required to start a run: the user's own words explicitly asking for autorouting in this conversation (not needed with --job)")
 		c.Flags().StringVar(&jobID, "job", "", "official router: follow (and on --timeout/Ctrl-C cancel) an already started job id instead of starting one")
 		c.Flags().StringVar(&forceReason, "force", "", "deprecated compatibility option; workflow stages no longer gate routing")
 		c.Flags().StringVar(&forceUnsafeReason, "force-unsafe", "", "deprecated compatibility option; workflow stages no longer gate routing")
