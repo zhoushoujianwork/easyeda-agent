@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.26.2] - 2026-12-15
+
+- 官方自动布线默认关闭：`pcb autoroute`、`pcb import-autoroute` 须带 `--user-requested "<用户原话>"` 才会动板，`call`/`apply` 里的自动布线动作须带 `userRequested`；MCP `easyeda_pcb_autoroute` 新增必填 `userRequest`。Skill 改为默认 AI 走线，并补充 AI 走线方法（#494、#495）。
+- `pcb list`、`sch list` 接受 `--json`（输出不变）；其他命令误加 `--json` 时提示去掉重跑（#497）。
+- `pcb check` 新增五条走线整洁规则（INFO，不阻塞 `--strict`）：碎线段、长斜线、T 型分叉、两脚器件间穿线、信号过孔旁缺回流地孔（#498）。
+- README 与文档入口改版：首屏展示 5 块一段需求做出的实测板、三步上手（#500）。
+- 连接器运行时与 v1.26.1 相同，按 patch 发布。
+
 ## [1.26.1] - 2026-12-13
 
 - Skill：拥挤板上官方 autoroute 失败一次即停，改用逐网 route solve/手工补线，不再反复空等；USB 等差分 skew 以原生 DRC 的整网长度为准，不用自算长度判定通过（#489，来自 Arduino Nano 类实测）。
