@@ -143,6 +143,23 @@ type checkReport struct {
 	Passed   bool           `json:"passed"`
 	Summary  checkSummary   `json:"summary"`
 	Findings []checkFinding `json:"findings"`
+	// NextSteps is the workflow step that follows a check with no blocking
+	// finding on one page: the schematic close-out compaction. It is a step,
+	// not a finding — it never counts toward Total, Passed or --strict.
+	NextSteps []string `json:"nextSteps,omitempty"`
+}
+
+// schCompactNextSteps is the close-out a drawn page owes once `sch check` has
+// no blocking finding: one compaction pass with the same planner the EdaDesk
+// 布局方案 button uses (--auto-group --decouple-wires, so a page the agent drew
+// without registered zones still plans), applied only from the reviewed plan,
+// then save → reload → readback. Agents that never read the Skill's stage
+// table still see it here; it says when to skip so a re-check does not loop.
+var schCompactNextSteps = []string{
+	"原理图收尾：若本页还没做过紧凑布局，或之后又改过器件/连线，做一遍：",
+	"easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json   # 只规划不写，审阅 verdict 与 applyRefusal",
+	"easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json   # 只落地审阅过的方案，自带 save",
+	"doc reload → sch check / sch connectivity 回读对账；verdict 非 pass 或 applyRefusal 非空时不落地，报告原因；已做过且之后未改动则跳过",
 }
 
 // runSchCheck runs the reconstructed design check, renders it, and (only with
@@ -175,6 +192,9 @@ func runSchCheck(cfg *appConfig, window string, allPages, strict, asJSON bool, o
 	// so `sch check` is the single delivery gate. Best-effort: a components.list
 	// failure leaves the electrical findings intact.
 	mergeMarkerGeomFindings(cfg, window, allPages, overlapEps, &rep, stderr)
+	if !allPages && blockingCheckFindings(rep, false) == 0 {
+		rep.NextSteps = schCompactNextSteps
+	}
 
 	if asJSON {
 		// Wrap the reconstructed report in the same {id,type,version,ok,result}
@@ -196,6 +216,16 @@ func runSchCheck(cfg *appConfig, window string, allPages, strict, asJSON bool, o
 		}
 	}
 	return nil
+}
+
+func renderCheckNextSteps(rep checkReport, w io.Writer) {
+	for i, step := range rep.NextSteps {
+		if i == 0 {
+			fmt.Fprintln(w, "下一步 → "+step)
+			continue
+		}
+		fmt.Fprintln(w, "  "+step)
+	}
 }
 
 func parseCheckReport(result map[string]any) (checkReport, error) {
@@ -258,6 +288,7 @@ func checkLevelTag(level string) string {
 }
 
 func renderCheckReport(rep checkReport, w io.Writer) {
+	defer renderCheckNextSteps(rep, w)
 	s := rep.Summary
 	fmt.Fprintf(w, "sch check: %d finding(s) — %d floating pin(s)/%d comp, %d geom-net mismatch(es), %d net-marker mismatch(es), %d multi-net wire(s), %d wire-contact(s), %d wire-crossing(s), %d wire-over-pin(s), %d zero-length wire(s), %d dangling wire(s), %d duplicate-net-marker(s), %d titleblock-overlap(s), %d out-of-sheet, %d marker-overlap(s), %d missing-deliverable(partition/titleblock), %d folded-net-label(s), %d redundant-net-marker(s), %d reversed-net-flag(s), %d polarity-convention outlier(s)\n",
 		s.Total, s.FloatingPins, s.ComponentsWithFloating, s.GeomNetMismatches, s.NetMarkerMismatches, s.MultiNetWires, s.WireContacts, s.WireCrossings, s.WireOverPins, s.ZeroLengthWires, s.DanglingWires, s.DuplicateNetMarkers, s.TitleblockOverlaps, s.OutOfSheet, s.MarkerOverlaps, s.MissingPartitions, s.FoldedNetLabels, s.RedundantNetMarkers, s.ReversedNetFlags, s.PolarityConventionOutliers)

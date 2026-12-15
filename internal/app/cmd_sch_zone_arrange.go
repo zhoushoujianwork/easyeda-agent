@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 
@@ -767,10 +768,24 @@ func registerZoneArrangeAutoGroups(cfg *appConfig, win, docUUID string, out *zon
 	return nil
 }
 
+// writeZoneArrangePlan writes the plan exactly as `--json` prints it, so the
+// file is the `--apply --plan` input without the caller copying JSON around
+// (EdaDesk's built-in agent cannot redirect stdout into a file).
+func writeZoneArrangePlan(path string, out *zoneArrangeOut) error {
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+		return fmt.Errorf("zone-arrange --out: %w", err)
+	}
+	return nil
+}
+
 // newSchZoneArrangeCmd 注册 `sch zone-arrange`。
 func newSchZoneArrangeCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
 	var asJSON, apply, progressJSON bool
-	var pinsPath, planPath, groupsPath, scenePath string
+	var pinsPath, planPath, groupsPath, scenePath, outPath string
 	var autoGroup, decouple bool
 	var margin, gutter, titleBand float64
 	c := &cobra.Command{
@@ -790,6 +805,8 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 默认 dry-run 纯规划零改动;--apply 走 ADR-0004 move 内核落地(页级 sweep →
 落位重连 → 电气对账,失败自动恢复,救不回的 pin 以 REF→期望网清单退出)。`,
 		Example: `  easyeda sch zone-arrange --project ceshi --doc P3_USB_DEBUG --json
+  easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json             # 原理图收尾:规划写文件
+  easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json    # 按审阅过的方案落地
   easyeda sch zone-arrange --scene scene.json --auto-group --decouple-wires --json   # 离线,不连 daemon`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// ADR-0004 Decision 4(dry-run 纯计算铁律)在此仍**有意不接**
@@ -799,6 +816,9 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			// 需要纯只读的宿主(EdaDesk 预览)只接受 typed。
 			if planPath != "" && !apply {
 				return fmt.Errorf("--plan 只用于 --apply(按预览过的方案落地)")
+			}
+			if outPath != "" && apply {
+				return fmt.Errorf("--out 只用于规划(写出方案文件给 --apply --plan 用),不能与 --apply 同用")
 			}
 			if groupsPath != "" && !autoGroup {
 				return fmt.Errorf("--groups 只与 --auto-group 同用")
@@ -842,12 +862,20 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 					}
 					return err
 				}
-				if asJSON {
+				if outPath != "" {
+					if err := writeZoneArrangePlan(outPath, out); err != nil {
+						return err
+					}
+				}
+				if asJSON && outPath == "" {
 					enc := json.NewEncoder(stdout)
 					enc.SetIndent("", "  ")
 					return enc.Encode(out)
 				}
 				renderZoneArrange(out, stdout)
+				if outPath != "" {
+					fmt.Fprintf(stdout, "方案已写入 %s(离线场景方案,不能直接 --apply)\n", outPath)
+				}
 				if out.Verdict != "pass" {
 					return fmt.Errorf("zone-arrange: %s", out.Verdict)
 				}
@@ -900,12 +928,20 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 				}
 				return err
 			}
-			if asJSON && !apply {
+			if outPath != "" {
+				if err := writeZoneArrangePlan(outPath, out); err != nil {
+					return err
+				}
+			}
+			if asJSON && !apply && outPath == "" {
 				enc := json.NewEncoder(stdout)
 				enc.SetIndent("", "  ")
 				return enc.Encode(out)
 			}
 			renderZoneArrange(out, stdout)
+			if outPath != "" {
+				fmt.Fprintf(stdout, "方案已写入 %s —— 审阅上面的 verdict 后用 --apply --plan %s 落地(规划用的 --auto-group/--decouple-wires/--groups 要原样带上)\n", outPath, outPath)
+			}
 			if !apply {
 				if out.Verdict != "pass" {
 					return fmt.Errorf("zone-arrange: %s", out.Verdict)
@@ -943,6 +979,7 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 	c.Flags().BoolVar(&decouple, "decouple-wires", false, "把直连导线按网络端口计入方案(每只引脚一个同名端口;没有网络名的按所连芯片引脚自动命名,如 U2_5);落地后这些导线改为端口,连接关系不变")
 	c.Flags().StringVar(&groupsPath, "groups", "", "与 --auto-group 同用:人工归属文件 {pageSemanticSha256, groups:{外围位号:核心位号|null}, cores:[位号]};页面版本不符即拒绝")
 	c.Flags().StringVar(&planPath, "plan", "", "与 --apply 同用:按先前 --json 输出的方案落地;页面版本或重算方案不一致即拒绝,不改画布")
+	c.Flags().StringVar(&outPath, "out", "", "规划时把完整方案 JSON 写到这个文件(覆盖同名文件),终端只打印人读摘要;该文件就是 --apply --plan 的输入。不能与 --apply 同用")
 	c.Flags().StringVar(&scenePath, "scene", "", "离线规划:读一份场景文件 "+zoneArrangeSceneFileSchema+"(components 同 schematic.components.list,wires 同 schematic.wire.list),不连 daemon、不读写画布;须同时带 --auto-group,不能 --apply")
 	c.Flags().BoolVar(&progressJSON, "progress-json", false, "--apply 时每个阶段/每件落位向 stderr 写一行 JSON 进度事件")
 	c.Flags().BoolVar(&apply, "apply", false, "落地执行:断言①(删除集=重建集) → 页级深度清扫 → 逐件落位重连 → 断言②(曾连接 pin 仍连接) → layout-lint+bridge-check → save;任一红逐步回滚")

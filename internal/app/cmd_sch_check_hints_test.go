@@ -78,3 +78,26 @@ func TestMarkerOverlapFindingNamesDestagger(t *testing.T) {
 		t.Errorf("per-finding line must carry the command:\n%s", b.String())
 	}
 }
+
+// The schematic close-out compaction is a step, not a finding: it rides on the
+// report only when the run set it (single page, no blocking finding), names the
+// runnable two-step command with --auto-group --decouple-wires (a page without
+// registered zones refuses the bare command), and never changes Total.
+func TestRenderCheckReportPrintsCompactNextStepOnlyWhenSet(t *testing.T) {
+	var clean bytes.Buffer
+	renderCheckReport(checkReport{Passed: true}, &clean)
+	if strings.Contains(clean.String(), "zone-arrange") {
+		t.Fatalf("report without NextSteps advertises zone-arrange:\n%s", clean.String())
+	}
+	var b bytes.Buffer
+	renderCheckReport(checkReport{Passed: true, NextSteps: schCompactNextSteps}, &b)
+	out := b.String()
+	for _, w := range []string{"下一步", "sch zone-arrange --auto-group --decouple-wires --out zone-plan.json", "--apply --plan zone-plan.json", "doc reload", "跳过"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("next step missing %q:\n%s", w, out)
+		}
+	}
+	if !strings.Contains(out, "✓ no findings") {
+		t.Errorf("next step replaced the verdict line:\n%s", out)
+	}
+}
