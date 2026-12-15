@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `project.delete_preview` / `project.delete`：补充 `hostVersion`、`hostStatus`（`unsupported|unknown`）与 `reason: HOST_DELETE_PROJECT_NOOP`；对已记录的 no-op 宿主版本（`4.1.78`、`4.1.128`），`--dry-run` 标为 `supported:false` 并给出在工程列表手动删除的提示，实际删除仍尝试一次，宿主返回非 `true` 或目标仍在时亦报告 `hostStatus:unsupported` 与手动删除提示，CLI 在 `officialReturn=false` 时在既有 fail-closed 错误中附加工程列表手动删除提示（#496）。
+
 ## [1.26.2] - 2026-12-15
 
 - 官方自动布线默认关闭：`pcb autoroute`、`pcb import-autoroute` 须带 `--user-requested "<用户原话>"` 才会动板，`call`/`apply` 里的自动布线动作须带 `userRequested`；MCP `easyeda_pcb_autoroute` 新增必填 `userRequest`。Skill 改为默认 AI 走线，并补充 AI 走线方法（#494、#495）。

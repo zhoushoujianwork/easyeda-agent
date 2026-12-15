@@ -22,7 +22,7 @@ easyeda <domain> <action> [flags]
 | `easyeda daemon` | 守护进程管理（start / stop / restart / health；restart 与 start 同为前台阻塞） |
 | `easyeda daemon serve-isolated --port <端口> --state-dir <新绝对目录>` | 临时验收服务；不替换既有实例，不写共享 PID/审计，不自动保存或同步 Skill；端口占用直接失败 |
 | `easyeda daemon serve-owned --port <端口> --owner-id <UUID>` | 应用直接子进程；固定 loopback 端口、stdin EOF/error 优雅退出，健康回包含归属与随机实例 ID；不复用/替换占用端口、不写共享 PID、不同步 Skill |
-| `easyeda project delete --project-uuid <UUID> --expected-name <名称>` | 先 `--dry-run` 预检，实际删除加 `--expected-team <预检团队> --yes`；拒绝参考工程，缺少官方 internal API 即停止，未知结果不重试 |
+| `easyeda project delete --project-uuid <UUID> --expected-name <名称>` | 先 `--dry-run` 预检（输出 `hostVersion`/`hostStatus` 及已知 no-op 版本的 `HOST_DELETE_PROJECT_NOOP`），实际删除加 `--expected-team <预检团队> --yes`；拒绝参考工程，未知结果或 `officialReturn=false` 时报错并提示在工程列表手动删除，不重试 |
 | `easyeda web` | Web 编辑器页面生命周期；`reload` 与 `doc reload` 区分，保存后等待新连接和同一文档可读 |
 | `easyeda audit` | 操作日志查看 |
 | `easyeda debug connector-logs --limit 30` | 只读回读当前窗口连接器自己的心跳/重连日志，不运行脚本或清空宿主日志 |

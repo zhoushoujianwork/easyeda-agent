@@ -103,15 +103,15 @@ func AllActions() []ActionSpec {
 		},
 		{
 			Name: "project.delete_preview", Access: accessWorkspaceRead, Domain: DomainProject, Phase: 1, NeedsWindow: true,
-			Description: "Read-only exact UUID/name/team/folder preflight for project deletion from a different reference project. Reports availability of the official internal deleteProject API; does not delete anything.",
+			Description: "Read-only exact UUID/name/team/folder preflight for project deletion from a different reference project. Reports availability and host support status (hostVersion, hostStatus, and recorded no-op reason/nextStep when applicable) of the official internal deleteProject API; does not delete anything.",
 			Inputs:      []string{"projectUuid", "expectedFriendlyName", "expectedTeamUuid optional"},
-			Outputs:     []string{"target", "referenceProjectUuid", "inventoryCount", "supported", "preflightVerified"},
+			Outputs:     []string{"target", "referenceProjectUuid", "inventoryCount", "supported", "hostVersion", "hostStatus", "reason optional", "nextStep optional", "preflightVerified"},
 		},
 		{
 			Name: "project.delete", Access: accessProjectLifecycle, Domain: DomainProject, Phase: 1, NeedsWindow: true, Mutates: true, NeedsConfirm: true,
-			Description: "Delete one exact inactive project using the official internal SDK API, after UUID/name/team and inventory checks. Requires confirmDelete:true; attempts once, verifies target removal and unchanged reference. Unknown or partial results never authorize retry. No GUI/debug fallback.",
+			Description: "Delete one exact inactive project using the official internal SDK API, after UUID/name/team and inventory checks. Requires confirmDelete:true; attempts once, verifies target removal and unchanged reference, and reports hostStatus/reason/nextStep when the host returns false or leaves the target present. Unknown or partial results never authorize retry. No GUI/debug fallback.",
 			Inputs:      []string{"projectUuid", "expectedFriendlyName", "expectedTeamUuid", "confirmDelete:true"},
-			Outputs:     []string{"deleted", "verified", "partial", "removed", "referenceProjectUuid"},
+			Outputs:     []string{"deleted", "verified", "partial", "officialReturn", "hostVersion", "hostStatus optional", "reason optional", "nextStep optional", "removed", "referenceProjectUuid"},
 			VerifyWith:  []string{"project.find", "project.current"},
 		},
 		{
