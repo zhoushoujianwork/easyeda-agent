@@ -609,6 +609,16 @@ func extractDatasheetText(body []byte) (pages []datasheetPage, err error) {
 		}
 	}()
 	reader, err := pdf.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil && isPDFEncryptionError(err) {
+		// Owner-password-only AES-256 files (common on LCSC, #467): decrypt with
+		// the empty user password, then read the plain copy.
+		plain, derr := decryptDatasheetPDF(body)
+		if derr != nil {
+			return nil, fmt.Errorf("cannot parse the PDF: %w (%v)", derr, err)
+		}
+		body = plain
+		reader, err = pdf.NewReader(bytes.NewReader(body), int64(len(body)))
+	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse the PDF: %w", err)
 	}
