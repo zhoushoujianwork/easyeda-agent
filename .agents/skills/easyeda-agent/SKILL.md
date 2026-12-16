@@ -68,12 +68,13 @@ metadata:
 ## 阶段入口与收尾
 
 每个阶段先做“进入动作”，结束前做“收尾动作”；缺了就回到本阶段补，不带着欠账进下一阶段。
+宿主不分阶段（如 EdaDesk 按范围设计）时，收尾动作按“这部分画完了”触发，同样要做：原理图写完就做紧凑布局，再交给 PCB 或交付。
 详细命令与判据见[阶段入口与收尾](references/design-flow.md#阶段入口与收尾)。
 
 | 阶段 | 进入先做 | 收尾必做 |
 |---|---|---|
 | 开工（工程配置） | `health` 核对工程与文档；读规则与叠层 | 规则/叠层按需求设好并回读；网络颜色也属工程配置，PCB 有网络后第一时间做 |
-| 原理图 | 原始快照、真实引脚与网络 | `sch check` 无阻塞后做一遍紧凑布局（`sch zone-arrange` 审阅计划再落地），保存重载回读 |
+| 原理图 | 原始快照、真实引脚与网络 | 画完或改完器件/连线、`sch check` 无阻塞后，做一遍紧凑布局：`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅方案 → 同参数加 `--apply --plan zone-plan.json` 落地（自带保存）→ 重载回读；`sch check` 输出的“下一步”就是这条 |
 | PCB 布局 | 导入后先电源网着色（`pcb config net-color --role power`，信号保持默认色），再按顺序：板框+圆角 → 螺丝孔 → 原点 → 器件布局 | `pcb layout-lint` 无重叠/出框/短路（有 `pcb tidy` 时先整理），两轮自检，展示复核包 |
 | PCB 布线 | 新 dump 作基线；重新确认无器件重叠 | 按优先级：fanout → 电源干线+GND 铺铜 → 差分 → 普通信号；GND 只走电源芯片回流与晶振包地；DRC 落盘无连接错误 |
 | 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检 |

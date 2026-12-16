@@ -165,3 +165,47 @@ func TestZoneArrangeSceneCommandIsOffline(t *testing.T) {
 		}
 	}
 }
+
+// --out writes the same plan --json prints, readable as the --apply --plan
+// input, and keeps stdout to the human summary — an agent host that cannot
+// redirect stdout still gets a plan file. It never pairs with --apply.
+func TestZoneArrangeOutWritesTheApplyPlan(t *testing.T) {
+	_, comps, wires := zaP1Scene(t)
+	path := zaSceneFileOf(t, comps, wires, nil)
+	run := func(args ...string) (string, error) {
+		var stdout, stderr bytes.Buffer
+		window := ""
+		cmd := newSchZoneArrangeCmd(&appConfig{}, &window, &stdout, &stderr)
+		cmd.SetArgs(args)
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := cmd.Execute()
+		return stdout.String(), err
+	}
+	want, err := run("--scene", path, "--auto-group", "--json")
+	if err != nil {
+		t.Fatalf("json plan: %v", err)
+	}
+	planFile := filepath.Join(t.TempDir(), "zone-plan.json")
+	out, err := run("--scene", path, "--auto-group", "--json", "--out", planFile)
+	if err != nil {
+		t.Fatalf("--out plan: %v", err)
+	}
+	if strings.HasPrefix(strings.TrimSpace(out), "{") || !strings.Contains(out, planFile) {
+		t.Fatalf("stdout should be the summary naming the file:\n%s", out)
+	}
+	got, err := os.ReadFile(planFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("plan file differs from --json output")
+	}
+	plan, err := readZoneArrangePlan(planFile)
+	if err != nil || plan.Verdict != "pass" {
+		t.Fatalf("plan file not an --apply --plan input: %v", err)
+	}
+	if _, err := run("--auto-group", "--apply", "--out", planFile); err == nil || !strings.Contains(err.Error(), "--out") {
+		t.Fatalf("--out with --apply: err=%v", err)
+	}
+}

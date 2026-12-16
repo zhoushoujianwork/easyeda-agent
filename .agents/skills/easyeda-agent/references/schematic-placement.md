@@ -143,8 +143,9 @@ easyeda sch power-layout --from geometry.json --doc <page-uuid> \
 | 清理标记拥挤 | `sch destagger` 默认预览，`--apply` 携带桩线处理，不能只挪 flag |
 
 **原理图阶段末的紧凑整理**不另设一键写入命令：先用 `sch layout-lint`/`sch layout-score`
-找重叠、松散和留白过大的功能区，再回到源数据重算紧凑候选（`sch zone-arrange --json` 审阅计划后
-`--apply --plan <json>` 只落地审阅过的那份），保存重载后回读对账。PCB 侧对应命令是 `pcb tidy`。
+找重叠、松散和留白过大的功能区，再回到源数据重算紧凑候选（`sch zone-arrange --auto-group --decouple-wires
+--out zone-plan.json` 审阅方案后，同参数加 `--apply --plan zone-plan.json` 只落地审阅过的那份），重载后回读对账。
+不带 `--auto-group` 时页面必须已有虚拟组或 zone 认领，Agent 直接画的页通常没有，会被拒绝。PCB 侧对应命令是 `pcb tidy`。
 
 `group` 是按页面持久化的虚拟组，不是平台原生分组。成员以位号登记，位号迁移通过
 `sch designators plan` 同步。`group list`/`zones status` 可查名称、成员和失效引用。
