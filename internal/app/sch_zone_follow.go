@@ -56,6 +56,7 @@ package app
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 const (
@@ -123,6 +124,9 @@ type zfGroup struct {
 	// (zfGateRegression)回退原形时的原料。nil = 调用方没喂实测(纯几何单测),
 	// 此时门无从回退,收敛照原样采纳。
 	Measured *zfMeasured
+	// Wired lists the pins the plan keeps on a drawn wire (本体局部坐标;Net 是那棵
+	// 导线树的键). 它们没有端子,但出线口要留空、框要把出线口算进去,选形也看它们。
+	Wired []zfTerm
 }
 
 // zfMeasured 是一个组的现状实测几何。**它是观测,不是预测** —— Box 由
@@ -170,6 +174,70 @@ type zfPlacedGroup struct {
 	Body       layoutBBox     `json:"body"`
 	Terms      []zfPlacedTerm `json:"terms"`
 	Wires      []layoutBBox   `json:"wires"` // 桩线段(占位/渲染)
+	// wired 是保留为导线的引脚(区内局部);落地坐标由 zaPlannedPart 精确算,这里只用于
+	// 占位(出线口)与选形。
+	wired []zfWiredPin
+}
+
+// zfWiredPin 是一只保留为导线的引脚在布置里的位置与朝外方向。
+type zfWiredPin struct {
+	Tree string
+	X, Y float64
+	Dir  string
+}
+
+// zfWireExit 是保留导线的引脚的出线口长度:先朝外走出这一段再转弯。
+const zfWireExit = 15.0
+
+func (w zfWiredPin) exitBox(half float64) layoutBBox {
+	dx, dy, _ := bapDirVec(w.Dir)
+	ex, ey := w.X+dx*zfWireExit, w.Y+dy*zfWireExit
+	b := layoutBBox{MinX: minF(w.X, ex), MinY: minF(w.Y, ey), MaxX: maxF(w.X, ex), MaxY: maxF(w.Y, ey)}
+	if dx != 0 {
+		b.MinY, b.MaxY = b.MinY-half, b.MaxY+half
+	} else {
+		b.MinX, b.MaxX = b.MinX-half, b.MaxX+half
+	}
+	return b
+}
+
+// zfPlaceWired 把保留为导线的引脚放进布置:不转的件按实测位置;转竖的件两脚在上下
+// 两端,有端子的那一端归端子,剩下的端归导线(两只都是导线时按 +90° 的上下序)。
+func zfPlaceWired(out *zfPlacedGroup, g zfGroup) {
+	if len(g.Wired) == 0 {
+		return
+	}
+	if out.Terms == nil { // 两脚都是导线:JSON 里是空数组,不是 null(预览宿主会遍历它)
+		out.Terms, out.Wires = []zfPlacedTerm{}, []layoutBBox{}
+	}
+	if !out.Rotated {
+		for _, t := range g.Wired {
+			out.wired = append(out.wired, zfWiredPin{Tree: t.Net, X: t.PinX, Y: t.PinY, Dir: t.Side})
+		}
+		return
+	}
+	cx, half := (out.Body.MinX+out.Body.MaxX)/2, (out.Body.MaxY-out.Body.MinY)/2
+	for _, t := range g.Wired { // 引脚到本体中心的距离不随旋转变
+		half = maxF(half, absF(t.PinX-g.BodyW/2))
+	}
+	cy := (out.Body.MinY + out.Body.MaxY) / 2
+	topFree := true
+	for _, t := range out.Terms {
+		if t.PinY > cy {
+			topFree = false
+		}
+	}
+	for _, t := range g.Wired {
+		up := topFree
+		if len(g.Wired) == 2 && len(out.Terms) == 0 {
+			up = t.PinX > g.BodyW/2 // +90°(逆时针):右脚转到上面
+		}
+		w := zfWiredPin{Tree: t.Net, X: cx, Y: cy - half, Dir: "down"}
+		if up {
+			w.Y, w.Dir = cy+half, "up"
+		}
+		out.wired = append(out.wired, w)
+	}
 }
 
 // zfZonePlan 是一个区的收敛结果。
@@ -261,10 +329,15 @@ func zfAppendTerm(out *zfPlacedGroup, t zfPlacedTerm) zfPlacedTerm {
 
 // zfGenGroup 生成一个组的局部几何(本体 min 角在原点)。
 func zfGenGroup(g zfGroup) (zfPlacedGroup, error) {
+	var out zfPlacedGroup
+	var err error
 	if g.MultiPin {
-		return zfGenMultiPin(g), nil
+		out = zfGenMultiPin(g)
+	} else if out, err = zfGenPassive(g); err != nil {
+		return out, err
 	}
-	return zfGenPassive(g)
+	zfPlaceWired(&out, g)
+	return out, nil
 }
 
 // zfGenPassive:R1 竖放 + R3 上下端推导 + R4 端子几何。
@@ -288,7 +361,7 @@ func zfGenGroup(g zfGroup) (zfPlacedGroup, error) {
 func zfGenPassive(g zfGroup) (zfPlacedGroup, error) {
 	bw, bh := g.BodyW, g.BodyH
 	rotated := false
-	if bw > bh { // R1:一律竖放(原横放 → 执行侧 +90°)
+	if bw > bh && !zfPinsUpright(g) { // R1:一律竖放(原横放 → 执行侧 +90°)
 		bw, bh = bh, bw
 		rotated = true
 	}
@@ -304,7 +377,7 @@ func zfGenPassive(g zfGroup) (zfPlacedGroup, error) {
 		// 10 < 旗的网名带高 12 —— 不让位的话两支标签必然压在一起,自己的 R5
 		// (zfCheckTermOverlap)当场把这张合法拓扑判死。首版这条支路无条件用
 		// zfStub,是因为它假定同件两支端子永远在异侧。
-		zfPlaceMeasuredTerms(&out, g.Terms, func(t zfTerm) string {
+		zfPlaceMeasuredTermsAround(&out, g.Terms, g.Wired, func(t zfTerm) string {
 			dir := zfPointSideOf(body, t.PinX, t.PinY)
 			// R4:netport 恒水平(竖放会折叠长条标)。引脚朝外已经是左右就照它,
 			// 否则按阅读方向朝右 —— 与首版口径一致。
@@ -344,6 +417,18 @@ func zfGenPassive(g zfGroup) (zfPlacedGroup, error) {
 		return out, err
 	}
 	return out, zfCheckTermOverlap(out)
+}
+
+// zfPinsUpright:实测引脚已经在本体上下两侧,这件就是竖的,不管本体多宽。LED 符号带
+// 箭头,竖放时本体 26×21 仍然宽大于高;按本体判会再转 90°,两脚变成左右,落地时两个
+// 姿态的上下序都不符,整页停在清扫之后(2026-12-16 ceshi 指示灯页)。
+func zfPinsUpright(g zfGroup) bool {
+	for _, t := range append(append([]zfTerm(nil), g.Terms...), g.Wired...) {
+		if t.HasPin && (t.Side == "up" || t.Side == "down") {
+			return true
+		}
+	}
+	return false
 }
 
 // zfAllHavePins:这一组的端子是不是全都带实测引脚坐标。**全有才用** ——
@@ -557,7 +642,7 @@ func zfGenMultiPin(g zfGroup) zfPlacedGroup {
 func zfGenMultiPinMeasured(g zfGroup, bw, bh float64) zfPlacedGroup {
 	out := zfPlacedGroup{Designator: g.Designator,
 		Body: layoutBBox{MinX: 0, MinY: 0, MaxX: bw, MaxY: bh}}
-	zfPlaceMeasuredTerms(&out, g.Terms, func(t zfTerm) string { return t.Side })
+	zfPlaceMeasuredTermsAround(&out, g.Terms, g.Wired, func(t zfTerm) string { return t.Side })
 	return out
 }
 
@@ -580,7 +665,16 @@ func zfGenMultiPinMeasured(g zfGroup, bw, bh float64) zfPlacedGroup {
 //	上/下侧  所有 kind 都参与、跟同侧已放的任何盒比(首版对上下侧就是无条件
 //	         递增所有 kind —— 那一侧的标签是竖起来的,谁压谁都是真压)。
 func zfPlaceMeasuredTerms(out *zfPlacedGroup, terms []zfTerm, dirOf func(zfTerm) string) {
+	zfPlaceMeasuredTermsAround(out, terms, nil, dirOf)
+}
+
+// zfPlaceMeasuredTermsAround 同上,另让开保留为导线的引脚的出线口:侧面旗的网名带高
+// 12 而引脚节距 10,旗留在默认桩长时正好盖住上一行引脚的出线。
+func zfPlaceMeasuredTermsAround(out *zfPlacedGroup, terms, wired []zfTerm, dirOf func(zfTerm) string) {
 	placedBySide := map[string][]layoutBBox{}
+	for _, w := range wired {
+		placedBySide[w.Side] = append(placedBySide[w.Side], zfWiredPin{X: w.PinX, Y: w.PinY, Dir: w.Side}.exitBox(2))
+	}
 	offs := make([]float64, len(terms))
 	sidePort := func(t zfTerm) bool {
 		d := dirOf(t)
@@ -728,6 +822,9 @@ func zfGroupBBox(g zfPlacedGroup) layoutBBox {
 	for _, w := range g.Wires {
 		zfGrow(&b, &has, w)
 	}
+	for _, w := range g.wired {
+		zfGrow(&b, &has, w.exitBox(0))
+	}
 	return b
 }
 
@@ -826,7 +923,7 @@ func zfTranslate(g zfPlacedGroup, dx, dy float64) zfPlacedGroup {
 	}
 	out := g
 	out.Body = sh(g.Body)
-	out.Terms = append([]zfPlacedTerm(nil), g.Terms...)
+	out.Terms = append(g.Terms[:0:0], g.Terms...) // 空数组仍是空数组
 	for i := range out.Terms {
 		out.Terms[i].BBox = sh(out.Terms[i].BBox)
 		// PinX/PinY 是复算的原料,必须跟着平移 —— 漏掉它,落地复判会拿区内局部
@@ -837,6 +934,11 @@ func zfTranslate(g zfPlacedGroup, dx, dy float64) zfPlacedGroup {
 	out.Wires = make([]layoutBBox, len(g.Wires))
 	for i, w := range g.Wires {
 		out.Wires[i] = sh(w)
+	}
+	out.wired = append([]zfWiredPin(nil), g.wired...)
+	for i := range out.wired {
+		out.wired[i].X += dx
+		out.wired[i].Y += dy
 	}
 	return out
 }
@@ -901,6 +1003,84 @@ type zfShapeCand struct {
 	// sideCost,逐字保留),其余候选用 max(框宽,框高)。两种量纲从不互相比较
 	// (orig 永远排在前面),所以不构成第三把尺。
 	pref float64
+	// wire 是保留导线在这个摆法里的估计总长(zfWireCost);没有保留导线时为 0。
+	wire float64
+}
+
+// zfWireCost 估计保留的导线在这个摆法里要走多长:每棵树从第一只引脚到其余各只,
+// 两脚相向同轴的按直线,其余按各自出线口之间的曼哈顿距离,出线口背着对方的加绕行。
+// 只用来在候选之间排序,画不画得通由 zaDrawKeptWires 判。
+func zfWireCost(groups []zfPlacedGroup) float64 {
+	first := map[string]zfWiredPin{}
+	total := 0.0
+	for _, g := range groups {
+		for _, b := range g.wired {
+			a, seen := first[b.Tree]
+			if !seen {
+				first[b.Tree] = b
+				continue
+			}
+			ax, ay, _ := bapDirVec(a.Dir)
+			bx, by, _ := bapDirVec(b.Dir)
+			dx, dy := b.X-a.X, b.Y-a.Y
+			along := dx*ax + dy*ay
+			if ax == -bx && ay == -by && along > 0 && absF(dx*ay)+absF(dy*ax) < schAnchorGrid/2 {
+				total += along
+				continue
+			}
+			ex, ey := dx+(bx-ax)*zfWireExit, dy+(by-ay)*zfWireExit
+			total += absF(ex) + absF(ey) + 2*zfWireExit
+			if ex*ax+ey*ay < 0 {
+				total += 2 * zfWireExit
+			}
+			if -ex*bx-ey*by < 0 {
+				total += 2 * zfWireExit
+			}
+		}
+	}
+	return total
+}
+
+// zfWiredOrderMax:成员不超过这么多件时,为缩短保留的导线试全部先后次序。
+const zfWiredOrderMax = 5
+
+// zfWiredOrders 给出一串组的候选先后次序。没有保留导线的只有原序(位号序)。
+func zfWiredOrders(items []zfGenned) [][]zfGenned {
+	wired := false
+	for _, it := range items {
+		wired = wired || len(it.g.wired) > 0
+	}
+	if !wired || len(items) > zfWiredOrderMax {
+		return [][]zfGenned{items}
+	}
+	var out [][]zfGenned
+	var walk func(done, rest []zfGenned)
+	walk = func(done, rest []zfGenned) {
+		if len(rest) == 0 {
+			out = append(out, append([]zfGenned(nil), done...))
+			return
+		}
+		for i := range rest {
+			next := append(append([]zfGenned(nil), rest[:i]...), rest[i+1:]...)
+			walk(append(append([]zfGenned(nil), done...), rest[i]), next)
+		}
+	}
+	walk(nil, items)
+	return out
+}
+
+// zfAlignWired 把单列里相邻两件的相向导线引脚对到同一条竖线上,导线就是一段直线。
+// 只横移,列的上下间距不变。
+func zfAlignWired(items []zfGenned, offs [][2]float64) {
+	for i := 1; i < len(items); i++ {
+		for _, b := range items[i].g.wired {
+			for _, a := range items[i-1].g.wired {
+				if a.Tree == b.Tree && a.Dir == "down" && b.Dir == "up" {
+					offs[i][0] = offs[i-1][0] + a.X - b.X
+				}
+			}
+		}
+	}
 }
 
 // zfShelfPack 把一串组摆成「每行 perRow 件」的货架块:行内左对齐、顶边对齐,
@@ -979,12 +1159,25 @@ func zfSideCN(side string) string {
 func zfShelfCands(gen []zfGenned) []zfShapeCand {
 	out := make([]zfShapeCand, 0, len(gen))
 	for k := 1; k <= len(gen); k++ {
-		offs, _, _ := zfShelfPack(gen, k, true)
-		gs := make([]zfPlacedGroup, len(gen))
-		for i := range gen {
-			gs[i] = zfTranslate(gen[i].g, offs[i][0], offs[i][1])
+		best := zfShapeCand{}
+		for n, items := range zfWiredOrders(gen) {
+			offs, _, _ := zfShelfPack(items, k, true)
+			if k == 1 {
+				zfAlignWired(items, offs)
+			}
+			gs := make([]zfPlacedGroup, len(items))
+			for i := range items {
+				gs[i] = zfTranslate(items[i].g, offs[i][0], offs[i][1])
+			}
+			c := zfShapeCand{mode: zfShelfMode(k, len(gen)), groups: gs, orig: k == 1, wire: zfWireCost(gs)}
+			if n > 0 {
+				c.mode = strings.Replace(c.mode, "位号序", "按导线排序", 1)
+			}
+			if n == 0 || c.wire < best.wire-1e-6 {
+				best = c
+			}
 		}
-		out = append(out, zfShapeCand{mode: zfShelfMode(k, len(gen)), groups: gs, orig: k == 1})
+		out = append(out, best)
 	}
 	return out
 }
@@ -1035,12 +1228,22 @@ func zfAnchorCands(gen []zfGenned, anchor zfGenned) []zfShapeCand {
 			default: // below:横排一排竖立的件,顶边对齐在锚件下缘 - gap
 				bx, by = 0, -aGap
 			}
-			gs := make([]zfPlacedGroup, 0, len(gen))
-			gs = append(gs, base)
-			for i, s := range sats {
-				gs = append(gs, zfTranslate(s.g, bx+offs[i][0], by+offs[i][1]))
+			c := zfShapeCand{orig: k == origK[side]}
+			for n, items := range zfWiredOrders(sats) {
+				if n > 0 {
+					if offs, bw, _ = zfShelfPack(items, k, false); side == "left" {
+						bx = -aGap - bw
+					}
+				}
+				gs := make([]zfPlacedGroup, 0, len(gen))
+				gs = append(gs, base)
+				for i, s := range items {
+					gs = append(gs, zfTranslate(s.g, bx+offs[i][0], by+offs[i][1]))
+				}
+				if cost := zfWireCost(gs); n == 0 || cost < c.wire-1e-6 {
+					c.groups, c.wire = gs, cost
+				}
 			}
-			c := zfShapeCand{groups: gs, orig: k == origK[side]}
 			if c.orig {
 				c.mode = fmt.Sprintf("锚件 %s + 卫星%s", anchor.g.Designator, label[side])
 				c.pref = legacy[side]
@@ -1101,6 +1304,10 @@ func zfCandOrder(cands []zfShapeCand) []int {
 	}
 	sort.SliceStable(order, func(a, b int) bool {
 		x, y := cands[order[a]], cands[order[b]]
+		// 有保留导线的区:先比「导线长 + 框的半周长」。
+		if cx, cy := x.wire+x.w+x.h, y.wire+y.w+y.h; x.wire+y.wire > 0 && cx != cy {
+			return cx < cy
+		}
 		if x.orig != y.orig {
 			return x.orig
 		}

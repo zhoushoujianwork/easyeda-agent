@@ -163,7 +163,7 @@ var schCompactNextSteps = []string{
 	"easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json   # 只规划不写，看 verdict 与 applyRefusal",
 	"easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json   # verdict=pass 且无 applyRefusal 就紧接着落地，自带 save",
 	"doc reload → sch check / sch connectivity 回读对账，再 `sch zone-draw --mode partition` 画框、`sch titleblock` 填图签",
-	"只规划不算做过；方案非 pass、被拒或有意保留现布局时用 `sch compact-waive --reason \"<理由>\"` 书面豁免。落地或豁免后 sch check 不再报，增删器件后重新需要",
+	"只规划不算做过；区内直连会保留为导线，不是豁免理由。方案落不了地时用 `sch compact-waive --reason \"<理由>\"` 书面豁免（能落地会被拒绝，除非用户明确要求保留现布局 --by-user），并在总结里写出豁免和理由。落地或豁免后 sch check 不再报，增删器件后重新需要",
 }
 
 // runSchCheck runs the reconstructed design check, renders it, and (only with

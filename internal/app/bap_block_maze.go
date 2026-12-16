@@ -170,6 +170,12 @@ func (p *bapWirePlanner) mazeRoute(member, net string) (*bapWireRoute, string) {
 	p.maze.ctx.policies[net] = "direct"
 
 	ends := p.mazeNetPins(net)
+	if p.in.Bounds != nil {
+		p.maze.ctx.edgeOK = func(a, b [2]float64) bool {
+			ok, _ := p.segClear(a, b, net, ends, bapMazeOwners([2][2]float64{a, b}, ends))
+			return ok
+		}
+	}
 	var lastWhy string
 	accept := func(trial *powerLayoutPlan) bool {
 		for _, s := range bapMazeNewSegs(model.plan.Wires, trial.Wires, net) {
@@ -252,6 +258,13 @@ func (p *bapWirePlanner) mazeModel(net string) (*bapMazeModel, error) {
 			pinNet[m] = n.Net
 			d, _, _ := strings.Cut(m, ":")
 			block[d] = true
+		}
+	}
+	if len(p.in.Preset) > 0 { // the pins the preset wires end on belong to those nets
+		for _, n := range p.in.AllNets {
+			for _, m := range n.Members {
+				pinNet[m] = n.Net
+			}
 		}
 	}
 	env := layoutBBox{MinX: math.Inf(1), MinY: math.Inf(1), MaxX: math.Inf(-1), MaxY: math.Inf(-1)}

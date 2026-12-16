@@ -35,6 +35,10 @@ type layoutPin struct {
 	Number string
 	X      float64
 	Y      float64
+	// Rotation is the pin's measured outward direction in page coordinates
+	// (0=right 90=up 180=left 270=down); nil when the read did not carry it. Not
+	// part of the page hash (zoneArrangeSceneHash clears it).
+	Rotation *float64 `json:",omitempty"`
 }
 
 // layoutComp is the minimal per-component shape layout-lint reasons about.
@@ -850,11 +854,11 @@ func parseLayoutComps(result map[string]any) ([]layoutComp, error) {
 					pinsValid = false
 					continue
 				}
-				c.Pins = append(c.Pins, layoutPin{
-					Number: asString(pm["pinNumber"]),
-					X:      px,
-					Y:      py,
-				})
+				pin := layoutPin{Number: asString(pm["pinNumber"]), X: px, Y: py}
+				if r, ok := finiteFloat(pm["rotation"]); ok {
+					pin.Rotation = &r
+				}
+				c.Pins = append(c.Pins, pin)
 			}
 			if !pinsValid {
 				c.PinsAvailable = false

@@ -53,7 +53,8 @@ type fakeMoveOps struct {
 	snapLabels []moveWireLabel
 	createdSeg []moveWireSeg
 	labelsMade []moveWireLabel
-	refuseWire int // createWire refusals before it lands (host write window, #256)
+	polylines  [][][2]float64 // planned wires drawn (sch_move_kernel_wires.go)
+	refuseWire int            // createWire refusals before it lands (host write window, #256)
 }
 
 func (f *fakeMoveOps) wireSnapshot() ([]moveWireSeg, []moveWireLabel, error) {
@@ -69,6 +70,18 @@ func (f *fakeMoveOps) createWire(seg [4]float64, net string) error {
 	}
 	f.createdSeg = append(f.createdSeg, moveWireSeg{Seg: seg, Net: net})
 	f.log = append(f.log, "createWire "+net)
+	return nil
+}
+
+func (f *fakeMoveOps) createPolyline(points [][2]float64, net string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.refuseWire > 0 {
+		f.refuseWire--
+		return errors.New("create failed!")
+	}
+	f.polylines = append(f.polylines, points)
+	f.log = append(f.log, "createPolyline "+net)
 	return nil
 }
 

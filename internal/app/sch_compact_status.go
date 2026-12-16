@@ -11,6 +11,7 @@ package app
 // and a page whose current parts match that record is done.
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -119,8 +120,12 @@ func applyCompactFinding(rep *checkReport, rec *workflow.SchCompacted, parts []s
 		return
 	}
 	if len(parts) >= 2 && rec != nil && rec.Waived && schCompactCovers(rec, parts) {
+		who := "方案落不了地(不是用户要求)"
+		if rec.ByUser {
+			who = "用户要求保留现布局(by-user)"
+		}
 		rep.Findings = append(rep.Findings, checkFinding{Type: "compact-layout-waived", Level: "info",
-			Message: "本页按书面理由不做紧凑布局:" + rec.Reason + "(增删器件后失效)"})
+			Message: "本页已豁免紧凑布局 —— " + who + ",理由:" + rec.Reason + "(增删器件后失效)。总结里要写出这条豁免和理由"})
 		rep.Summary.Total = len(rep.Findings)
 		return
 	}
@@ -130,7 +135,7 @@ func applyCompactFinding(rep *checkReport, rec *workflow.SchCompacted, parts []s
 	rep.Findings = append(rep.Findings, checkFinding{Type: "compact-layout-pending", Level: "warn",
 		Message: "本页还没落地紧凑布局(原理图收尾必做,先于画分区框、填图签):" +
 			"`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json`,pass 后同参数 `--apply --plan zone-plan.json`。" +
-			"只规划不算;方案非 pass、被拒或有意保留现布局时,用 `sch compact-waive --reason \"<理由>\"` 书面豁免"})
+			"只规划不算。方案落不了地(非 pass、applyRefusal、有区内直连退回端口)时用 `sch compact-waive --reason \"<理由>\"` 书面豁免;方案能落地就不接受豁免,除非用户明确要求保留现布局(--by-user)"})
 	rep.Summary.CompactLayoutPending++
 	rep.Summary.Total = len(rep.Findings)
 	rep.Passed = false
@@ -153,11 +158,12 @@ func schCompactPending(cfg *appConfig, window string) (pending, known bool) {
 
 // recordSchCompacted stores that the compaction landed on the active page.
 func recordSchCompacted(cfg *appConfig, window string) error {
-	return storeSchCompacted(cfg, window, false, "")
+	return storeSchCompacted(cfg, window, workflow.SchCompacted{})
 }
 
-// storeSchCompacted writes the active page's record, landed or waived.
-func storeSchCompacted(cfg *appConfig, window string, waived bool, reason string) error {
+// storeSchCompacted writes the active page's record, landed or waived; the time
+// and the page's parts are filled in here.
+func storeSchCompacted(cfg *appConfig, window string, rec workflow.SchCompacted) error {
 	project, docUUID, parts, err := readSchPageParts(cfg, window)
 	if err != nil {
 		return err
@@ -169,39 +175,85 @@ func storeSchCompacted(cfg *appConfig, window string, waived bool, reason string
 	if st.SchCompactedByPage == nil {
 		st.SchCompactedByPage = map[string]*workflow.SchCompacted{}
 	}
-	st.SchCompactedByPage[docUUID] = &workflow.SchCompacted{At: nowRFC3339(), Parts: parts, Waived: waived, Reason: reason}
+	rec.At, rec.Parts = nowRFC3339(), parts
+	st.SchCompactedByPage[docUUID] = &rec
 	return savePcbStageState(st)
+}
+
+// schCompactWaiveRefusal says why a waiver is not accepted for a page whose
+// compaction could land as planned; "" accepts it. planErr is a planning failure:
+// a zone that cannot be laid out is a reason to waive, a page that could not be
+// read is not.
+func schCompactWaiveRefusal(out *zoneArrangeOut, planErr error) string {
+	if planErr != nil {
+		var pa *zoneArrangePhaseAError
+		if errors.As(planErr, &pa) {
+			return ""
+		}
+		return "没能规划当前页,无法判断紧凑布局能不能落地:" + planErr.Error() + " —— 排除后重试"
+	}
+	if out.Verdict != "pass" || out.ApplyRefusal != "" || len(out.WireFallbacks) > 0 {
+		return ""
+	}
+	msg := "方案能落地(verdict=pass,没有 applyRefusal,没有区内直连退回端口),不接受豁免"
+	if n := len(out.KeptWires); n > 0 {
+		msg += fmt.Sprintf(";本页 %d 处区内直连会保留为导线", n)
+	}
+	return msg + "。落地:`easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json`,再 `" +
+		zaApplyCommand(true, zaDecoupleCrossZone, "", "zone-plan.json") + "`。只有用户明确要求保留现布局时才加 --by-user"
+}
+
+// planSchCompact plans the active page with the close-out flags. Read-only.
+func planSchCompact(cfg *appConfig, window string) (*zoneArrangeOut, error) {
+	pinned, win, docUUID, err := pinZonePage(cfg, window)
+	if err != nil {
+		return nil, err
+	}
+	out, _, err := computeZoneArrange(pinned, win, docUUID, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleCrossZone)
+	return out, err
 }
 
 // newSchCompactWaiveCmd registers `sch compact-waive`: the written exception
 // to the close-out compaction finding, bound to the page's current parts.
 func newSchCompactWaiveCmd(cfg *appConfig, window *string, stdout io.Writer) *cobra.Command {
 	var reason string
+	var byUser bool
 	c := &cobra.Command{
 		Use:   "compact-waive",
 		Short: "Record a written reason for not compacting the active schematic page",
 		Long: `sch check reports compact-layout-pending (warn: passed:false, --strict blocks)
-until 'sch zone-arrange --apply' lands on the page. When the plan cannot land
-(verdict not pass, applyRefusal) or the current layout is intentional, record
-why. The waiver is tied to the page's current part designators: adding or
+until 'sch zone-arrange --apply' lands on the page. When the plan cannot land,
+record why. This command plans the page first, exactly as
+'sch zone-arrange --auto-group --decouple-wires' does, and refuses the waiver
+when that plan can land: verdict pass, no applyRefusal, and no wire inside a zone
+that had to become net ports (wireFallbacks). --by-user skips that: pass it only
+when the user has said they want to keep the current layout, never on your own
+judgment. Say in the final summary that the page was waived and why. The waiver is tied to the page's current part designators: adding or
 removing a part makes the page owe the compaction again. sch check then shows
 the reason as an info line. Only the local workflow record is written; the
 canvas is not touched.`,
-		Args:    cobra.NoArgs,
-		Example: `  easyeda sch compact-waive --reason "zone-arrange blocked: U1 区放不下,已拆页"`,
+		Args: cobra.NoArgs,
+		Example: `  easyeda sch compact-waive --reason "zone-arrange blocked: U1 区放不下,已拆页"
+  easyeda sch compact-waive --by-user --reason "用户要求保留手工排布"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			reason = strings.TrimSpace(reason)
 			if len([]rune(reason)) < 6 {
 				return fmt.Errorf("--reason 必填,写明为什么不做紧凑布局(方案 verdict/拒绝原因或有意保留的理由)")
 			}
-			if err := storeSchCompacted(cfg, *window, true, reason); err != nil {
+			if !byUser {
+				if why := schCompactWaiveRefusal(planSchCompact(cfg, *window)); why != "" {
+					return fmt.Errorf("compact-waive: %s", why)
+				}
+			}
+			if err := storeSchCompacted(cfg, *window, workflow.SchCompacted{Waived: true, Reason: reason, ByUser: byUser}); err != nil {
 				return fmt.Errorf("compact-waive: %w", err)
 			}
-			fmt.Fprintf(stdout, "已记录:本页不做紧凑布局,理由:%s(增删器件后失效)\n", reason)
+			fmt.Fprintf(stdout, "已记录:本页不做紧凑布局,理由:%s(增删器件后失效)。总结里要写出这条豁免和理由\n", reason)
 			return nil
 		},
 	}
 	c.Flags().StringVar(&reason, "reason", "", "why this page is not compacted (required)")
+	c.Flags().BoolVar(&byUser, "by-user", false, "the user explicitly asked to keep the current layout: record the waiver even though the plan could land (shown as by-user in sch check)")
 	return c
 }
 

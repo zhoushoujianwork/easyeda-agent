@@ -67,12 +67,12 @@ func TestZoneArrangeSceneFilePlansLikeTheLiveRead(t *testing.T) {
 	if in.wireRead != schWireReadScene || in.project != "ceshi" {
 		t.Fatalf("wireRead=%q project=%q", in.wireRead, in.project)
 	}
-	got, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, false)
+	got, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleNone)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want, _, err := planZoneArrangeInput(zaInput{project: "ceshi", comps: comps, wires: wires, wireRead: schWireReadScene,
-		noteSizes: map[string]zoneNoteSize{}}, defaultPartitionOpts(), nil, zaAutoReq{On: true}, false)
+		noteSizes: map[string]zoneNoteSize{}}, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestZoneArrangeSceneFilePlansLikeTheLiveRead(t *testing.T) {
 	if got.PageSemanticSha256 == "" {
 		t.Fatal("场景规划没有页面版本")
 	}
-	again, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, false)
+	again, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleNone)
 	if err != nil || again.PageSemanticSha256 != got.PageSemanticSha256 {
 		t.Fatalf("同一份场景得到不同的页面版本:%v", err)
 	}
@@ -213,11 +213,11 @@ func TestZoneArrangeOutWritesTheApplyPlan(t *testing.T) {
 // The next-step line after a passing --out plan is copied verbatim by agents:
 // it must carry exactly the planning flags --apply --plan checks for.
 func TestZaApplyCommandCarriesPlanningFlags(t *testing.T) {
-	got := zaApplyCommand(true, true, "", "zone-plan.json")
+	got := zaApplyCommand(true, zaDecoupleCrossZone, "", "zone-plan.json")
 	if got != "easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json" {
 		t.Fatalf("apply command: %s", got)
 	}
-	if got := zaApplyCommand(true, false, "g.json", "p.json"); got != "easyeda sch zone-arrange --auto-group --groups g.json --apply --plan p.json" {
+	if got := zaApplyCommand(true, zaDecoupleNone, "g.json", "p.json"); got != "easyeda sch zone-arrange --auto-group --groups g.json --apply --plan p.json" {
 		t.Fatalf("apply command with groups: %s", got)
 	}
 }

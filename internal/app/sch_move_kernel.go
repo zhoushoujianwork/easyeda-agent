@@ -165,6 +165,9 @@ type moveKernelOpts struct {
 	// sweep opens that tie until the caller reconnects the symbol, so both names
 	// are read as one throughout the move.
 	NetAlias map[string]string
+	// Wires are drawn after the parts have moved and before any pin is reconnected
+	// through a marker (sch_move_kernel_wires.go); their pins get no marker.
+	Wires []moveWireTree
 	// Placed, when set, is told each part the move step has landed or found
 	// already in place (progress only; it cannot influence the move).
 	Placed func(designator string)
@@ -278,6 +281,8 @@ type moveKernelOps interface {
 	// tree that moves as a whole.
 	wireSnapshot() ([]moveWireSeg, []moveWireLabel, error)
 	createWire(seg [4]float64, net string) error
+	// createPolyline draws one planned wire in a single write.
+	createPolyline(points [][2]float64, net string) error
 	ensureNetLabel(x, y float64, net string) error
 }
 
@@ -653,7 +658,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 		if lerr != nil {
 			return nil, lerr
 		}
-		cur = moveKernelAliasNets(cur, opts.NetAlias)
+		cur = moveKernelAliasNets(moveKernelNameWires(cur, opts.Wires), opts.NetAlias)
 		if len(cur) == 0 && len(live) > 0 {
 			return nil, fmt.Errorf("当前网表读回为空而快照有 %d 张网 —— netlist 引擎疑似被毒死/读到坏帧,本轮不采信", len(live))
 		}
@@ -927,6 +932,17 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 	if n := len(covered); n > 0 {
 		fmt.Fprintf(stdout, "  刚性重建:%d 棵整体移动的导线树按位移原样重建(%d 只引脚,不改走标记重连)\n", len(rigid), n)
 	}
+	if len(opts.Wires) > 0 {
+		drawn, wireNotes := drawPlannedWires(ops, opts.Wires, max(opts.RetryDelay, 1500*time.Millisecond))
+		for ref := range drawn {
+			covered[ref] = true
+		}
+		rep.Notes = append(rep.Notes, wireNotes...)
+		for _, n := range wireNotes {
+			fmt.Fprintf(stderr, "  ⚠ %s —— 这些引脚先按标记接回,保证电气不断\n", n)
+		}
+		fmt.Fprintf(stdout, "  重画导线:%d/%d 处直连按方案折线画回(%d 只引脚)\n", len(opts.Wires)-len(wireNotes), len(opts.Wires), len(drawn))
+	}
 	var termFails []string
 	for _, it := range items {
 		if it.Terms == nil {
@@ -1072,7 +1088,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 		if aerr != nil {
 			return nil, nil, nil, fmt.Errorf("读移动后网表(没有证明不算过):%w", aerr)
 		}
-		after = moveKernelAliasNets(after, opts.NetAlias)
+		after = moveKernelAliasNets(moveKernelNameWires(after, opts.Wires), opts.NetAlias)
 		diffs = groupRebuildNetDiff(before, groupRebuildSnapshotOf(after))
 		bridgeAfter, berr := ops.bridgeSignatures()
 		if berr != nil {
@@ -1266,6 +1282,19 @@ func (o *daemonMoveOps) createWire(seg [4]float64, net string) error {
 		payload["net"] = net
 	}
 	_, err := requestAutolayoutAction(o.cfg, "schematic.wire.create", o.win, payload, o.docUUID, "move-kernel 刚性重建")
+	return err
+}
+
+func (o *daemonMoveOps) createPolyline(points [][2]float64, net string) error {
+	flat := make([]float64, 0, 2*len(points))
+	for _, p := range points {
+		flat = append(flat, p[0], p[1])
+	}
+	payload := map[string]any{"points": flat}
+	if net != "" {
+		payload["net"] = net
+	}
+	_, err := requestAutolayoutAction(o.cfg, "schematic.wire.create", o.win, payload, o.docUUID, "move-kernel 重画导线")
 	return err
 }
 
