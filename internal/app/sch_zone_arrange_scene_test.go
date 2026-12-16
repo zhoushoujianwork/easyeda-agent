@@ -209,3 +209,15 @@ func TestZoneArrangeOutWritesTheApplyPlan(t *testing.T) {
 		t.Fatalf("--out with --apply: err=%v", err)
 	}
 }
+
+// The next-step line after a passing --out plan is copied verbatim by agents:
+// it must carry exactly the planning flags --apply --plan checks for.
+func TestZaApplyCommandCarriesPlanningFlags(t *testing.T) {
+	got := zaApplyCommand(true, true, "", "zone-plan.json")
+	if got != "easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json" {
+		t.Fatalf("apply command: %s", got)
+	}
+	if got := zaApplyCommand(true, false, "g.json", "p.json"); got != "easyeda sch zone-arrange --auto-group --groups g.json --apply --plan p.json" {
+		t.Fatalf("apply command with groups: %s", got)
+	}
+}

@@ -156,10 +156,11 @@ type checkReport struct {
 // then save → reload → readback. Agents that never read the Skill's stage
 // table still see it here; it says when to skip so a re-check does not loop.
 var schCompactNextSteps = []string{
-	"原理图收尾：若本页还没做过紧凑布局，或之后又改过器件/连线，做一遍：",
-	"easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json   # 只规划不写，审阅 verdict 与 applyRefusal",
-	"easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json   # 只落地审阅过的方案，自带 save",
-	"doc reload → sch check / sch connectivity 回读对账；verdict 非 pass 或 applyRefusal 非空时不落地，报告原因；已做过且之后未改动则跳过",
+	"原理图收尾第一步：紧凑布局。先于画分区框、填图签；missing-partition / missing-titleblock 等交付项不阻塞它，落地后再补。本页还没落地过紧凑布局，或之后又改过器件/连线，就做：",
+	"easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json   # 只规划不写，看 verdict 与 applyRefusal",
+	"easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json   # verdict=pass 且无 applyRefusal 就紧接着落地，自带 save",
+	"doc reload → sch check / sch connectivity 回读对账，再 `sch zone-draw --mode partition` 画框、`sch titleblock` 填图签",
+	"只规划不算做过；不落地（方案非 pass、被拒或有理由不做）时在总结里写明原因。已落地且之后未改动则跳过",
 }
 
 // runSchCheck runs the reconstructed design check, renders it, and (only with
