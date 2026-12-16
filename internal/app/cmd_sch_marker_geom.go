@@ -839,7 +839,9 @@ func partitionFindingForZones(parts, frameRects, labelTexts, textCount, zones in
 		})
 	}
 	if frameRects == 0 {
-		msg := fmt.Sprintf("%d 个器件的页没有功能分区框 — 铁律#15:`sch zones set` → `sch zone-draw`(整纸版式 `--mode partition`);交付前必须有", parts)
+		msg := fmt.Sprintf("%d 个器件的页没有功能分区框 — 铁律#15,交付前必须有。还没分区的页先做紧凑布局:"+
+			"`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json`,pass 后同参数 `--apply --plan zone-plan.json` 落地(会登记功能区),"+
+			"再 `sch zone-draw --mode partition`;不重排时 `sch zones set` → `sch zone-draw`", parts)
 		if zones > 0 {
 			// **出路必须是轻的那一条**(2026-08-24):此前这里只写「先 `zone-arrange
 			// --apply` 拉开各区」—— 整页重排是重操作、有风险、本身还可能 blocked,于是

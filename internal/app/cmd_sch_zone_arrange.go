@@ -768,6 +768,23 @@ func registerZoneArrangeAutoGroups(cfg *appConfig, win, docUUID string, out *zon
 	return nil
 }
 
+// zaApplyCommand is the exact `--apply --plan` command for a plan written with
+// these planning flags, so the reader copies it instead of rebuilding it.
+func zaApplyCommand(autoGroup, decouple bool, groupsPath, planPath string) string {
+	parts := []string{"easyeda sch zone-arrange"}
+	if autoGroup {
+		parts = append(parts, "--auto-group")
+	}
+	if decouple {
+		parts = append(parts, "--decouple-wires")
+	}
+	if groupsPath != "" {
+		parts = append(parts, "--groups", groupsPath)
+	}
+	parts = append(parts, "--apply", "--plan", planPath)
+	return strings.Join(parts, " ")
+}
+
 // writeZoneArrangePlan writes the plan exactly as `--json` prints it, so the
 // file is the `--apply --plan` input without the caller copying JSON around
 // (EdaDesk's built-in agent cannot redirect stdout into a file).
@@ -940,7 +957,10 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			}
 			renderZoneArrange(out, stdout)
 			if outPath != "" {
-				fmt.Fprintf(stdout, "方案已写入 %s —— 审阅上面的 verdict 后用 --apply --plan %s 落地(规划用的 --auto-group/--decouple-wires/--groups 要原样带上)\n", outPath, outPath)
+				fmt.Fprintf(stdout, "方案已写入 %s(只规划,画布未改,不算完成紧凑布局)\n", outPath)
+				if out.Verdict == "pass" && out.ApplyRefusal == "" {
+					fmt.Fprintf(stdout, "下一步 → 落地:%s\n  不落地就在总结里写明原因\n", zaApplyCommand(autoGroup, decouple, groupsPath, outPath))
+				}
 			}
 			if !apply {
 				if out.Verdict != "pass" {
