@@ -1909,7 +1909,14 @@ check for a faster read.`,
 				if noCheck {
 					payload["includeCheck"] = false
 				}
-				return dispatch(cfg, "schematic.read", window, payload, stdout, stderr)
+				if err := dispatch(cfg, "schematic.read", window, payload, stdout, stderr); err != nil {
+					return err
+				}
+				if !allPages {
+					// stderr: stdout is the JSON snapshot callers parse.
+					hintSchCompactPending(cfg, window, stderr, "（sch read 自带的检查不能代替 `sch check`）")
+				}
+				return nil
 			},
 		}
 		c.Flags().BoolVar(&allPages, "all-pages", false, "read components across all schematic pages (WARNING: non-active pages return shallow data — pins/bbox may be empty; use `doc switch` to that page for accurate data)")
@@ -1926,7 +1933,11 @@ check for a faster read.`,
 		Short: "Save the active schematic document",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return dispatch(cfg, "schematic.save", window, nil, stdout, stderr)
+			if err := dispatch(cfg, "schematic.save", window, nil, stdout, stderr); err != nil {
+				return err
+			}
+			hintSchCompactPending(cfg, window, stderr, "")
+			return nil
 		},
 	})
 

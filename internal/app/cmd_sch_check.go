@@ -194,7 +194,9 @@ func runSchCheck(cfg *appConfig, window string, allPages, strict, asJSON bool, o
 	// failure leaves the electrical findings intact.
 	mergeMarkerGeomFindings(cfg, window, allPages, overlapEps, &rep, stderr)
 	if !allPages && blockingCheckFindings(rep, false) == 0 {
-		rep.NextSteps = schCompactNextSteps
+		if pending, known := schCompactPending(cfg, window); pending || !known {
+			rep.NextSteps = schCompactNextSteps
+		}
 	}
 
 	if asJSON {

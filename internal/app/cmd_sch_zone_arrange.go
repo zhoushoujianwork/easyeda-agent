@@ -990,6 +990,11 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 					fmt.Fprintf(stderr, "⚠ 页面已落地并保存,但自动分组没有登记成功(%v)—— 用 `sch group create` 补登\n", rerr)
 				}
 			}
+			if aerr == nil {
+				if rerr := recordSchCompacted(pinnedCfg, win); rerr != nil {
+					fmt.Fprintf(stderr, "⚠ 页面已落地并保存,但没记下「本页已紧凑布局」(%v)—— sch save / sch check 仍会提示,可忽略\n", rerr)
+				}
+			}
 			return aerr
 		},
 	}

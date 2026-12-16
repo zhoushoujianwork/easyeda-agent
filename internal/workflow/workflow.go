@@ -235,8 +235,13 @@ type State struct {
 	// SchModuleFramesByPage owns only data-driven sch frame primitives. It is
 	// separate from legacy zone-draw ownership so neither tool deletes the other.
 	SchModuleFramesByPage map[string]map[string]*SchModuleFrame `json:"schModuleFramesByPage,omitempty"`
-	History               []Event                               `json:"history,omitempty"`
-	UpdatedAt             string                                `json:"updatedAt"`
+	// SchCompactedByPage records that `sch zone-arrange --apply` landed on a
+	// page and which part designators it covered. A page whose current parts
+	// differ from the record (or that has none) still owes the close-out
+	// compaction; save/read/check say so.
+	SchCompactedByPage map[string]*SchCompacted `json:"schCompactedByPage,omitempty"`
+	History            []Event                  `json:"history,omitempty"`
+	UpdatedAt          string                   `json:"updatedAt"`
 
 	// bound is the LIVE project uuid this in-memory state was bound to (see
 	// Bind). Not persisted: it is a fact about this process's window, not about
@@ -395,7 +400,7 @@ func (s *State) SetGroupsForPage(documentUUID string, groups []*Group) {
 		}
 		// The owner stamp outlives an empty group table only if some OTHER table
 		// still keys this page — otherwise it is orphan bookkeeping.
-		if len(s.SchZonesByPage[documentUUID]) == 0 && s.SchZoneFrameIdsByPage[documentUUID] == nil && len(s.SchModuleFramesByPage[documentUUID]) == 0 {
+		if len(s.SchZonesByPage[documentUUID]) == 0 && s.SchZoneFrameIdsByPage[documentUUID] == nil && len(s.SchModuleFramesByPage[documentUUID]) == 0 && s.SchCompactedByPage[documentUUID] == nil {
 			s.forgetPage(documentUUID)
 		}
 	} else {
@@ -422,6 +427,12 @@ type SchZoneFrames struct {
 // SchModuleFrame is the durable receipt for one declarative module frame.
 // Pending + the pre-write inventory makes an interrupted create recoverable
 // without blindly resending a write whose response may have been lost.
+// SchCompacted is one page's last landed close-out compaction.
+type SchCompacted struct {
+	At    string   `json:"at"`
+	Parts []string `json:"parts"`
+}
+
 type SchModuleFrame struct {
 	RectangleID      string   `json:"rectangleId,omitempty"`
 	TextID           string   `json:"textId,omitempty"`
