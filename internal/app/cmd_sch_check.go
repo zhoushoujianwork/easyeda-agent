@@ -136,7 +136,10 @@ type checkSummary struct {
 	// number contradicts the same-page supermajority — the mechanically
 	// detectable core of a reversed tantalum that once sailed through this gate.
 	PolarityConventionOutliers int `json:"polarityConventionOutliers"`
-	Total                      int `json:"total"`
+	// CompactLayoutPending: the page still owes the close-out compaction
+	// (zone-arrange --apply) and has no written waiver.
+	CompactLayoutPending int `json:"compactLayoutPending"`
+	Total                int `json:"total"`
 }
 
 type checkReport struct {
@@ -160,7 +163,7 @@ var schCompactNextSteps = []string{
 	"easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json   # 只规划不写，看 verdict 与 applyRefusal",
 	"easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json   # verdict=pass 且无 applyRefusal 就紧接着落地，自带 save",
 	"doc reload → sch check / sch connectivity 回读对账，再 `sch zone-draw --mode partition` 画框、`sch titleblock` 填图签",
-	"只规划不算做过；不落地（方案非 pass、被拒或有理由不做）时在总结里写明原因。已落地且之后未改动则跳过",
+	"只规划不算做过；方案非 pass、被拒或有意保留现布局时用 `sch compact-waive --reason \"<理由>\"` 书面豁免。落地或豁免后 sch check 不再报，增删器件后重新需要",
 }
 
 // runSchCheck runs the reconstructed design check, renders it, and (only with
@@ -193,10 +196,9 @@ func runSchCheck(cfg *appConfig, window string, allPages, strict, asJSON bool, o
 	// so `sch check` is the single delivery gate. Best-effort: a components.list
 	// failure leaves the electrical findings intact.
 	mergeMarkerGeomFindings(cfg, window, allPages, overlapEps, &rep, stderr)
-	if !allPages && blockingCheckFindings(rep, false) == 0 {
-		if pending, known := schCompactPending(cfg, window); pending || !known {
-			rep.NextSteps = schCompactNextSteps
-		}
+	if !allPages {
+		rec, parts, known := schCompactState(cfg, window)
+		applyCompactFinding(&rep, rec, parts, known)
 	}
 
 	if asJSON {
@@ -293,8 +295,8 @@ func checkLevelTag(level string) string {
 func renderCheckReport(rep checkReport, w io.Writer) {
 	defer renderCheckNextSteps(rep, w)
 	s := rep.Summary
-	fmt.Fprintf(w, "sch check: %d finding(s) — %d floating pin(s)/%d comp, %d geom-net mismatch(es), %d net-marker mismatch(es), %d multi-net wire(s), %d wire-contact(s), %d wire-crossing(s), %d wire-over-pin(s), %d zero-length wire(s), %d dangling wire(s), %d duplicate-net-marker(s), %d titleblock-overlap(s), %d out-of-sheet, %d marker-overlap(s), %d missing-deliverable(partition/titleblock), %d folded-net-label(s), %d redundant-net-marker(s), %d reversed-net-flag(s), %d polarity-convention outlier(s)\n",
-		s.Total, s.FloatingPins, s.ComponentsWithFloating, s.GeomNetMismatches, s.NetMarkerMismatches, s.MultiNetWires, s.WireContacts, s.WireCrossings, s.WireOverPins, s.ZeroLengthWires, s.DanglingWires, s.DuplicateNetMarkers, s.TitleblockOverlaps, s.OutOfSheet, s.MarkerOverlaps, s.MissingPartitions, s.FoldedNetLabels, s.RedundantNetMarkers, s.ReversedNetFlags, s.PolarityConventionOutliers)
+	fmt.Fprintf(w, "sch check: %d finding(s) — %d floating pin(s)/%d comp, %d geom-net mismatch(es), %d net-marker mismatch(es), %d multi-net wire(s), %d wire-contact(s), %d wire-crossing(s), %d wire-over-pin(s), %d zero-length wire(s), %d dangling wire(s), %d duplicate-net-marker(s), %d titleblock-overlap(s), %d out-of-sheet, %d marker-overlap(s), %d missing-deliverable(partition/titleblock), %d folded-net-label(s), %d redundant-net-marker(s), %d reversed-net-flag(s), %d polarity-convention outlier(s), %d compact-layout-pending\n",
+		s.Total, s.FloatingPins, s.ComponentsWithFloating, s.GeomNetMismatches, s.NetMarkerMismatches, s.MultiNetWires, s.WireContacts, s.WireCrossings, s.WireOverPins, s.ZeroLengthWires, s.DanglingWires, s.DuplicateNetMarkers, s.TitleblockOverlaps, s.OutOfSheet, s.MarkerOverlaps, s.MissingPartitions, s.FoldedNetLabels, s.RedundantNetMarkers, s.ReversedNetFlags, s.PolarityConventionOutliers, s.CompactLayoutPending)
 
 	for _, f := range rep.Findings {
 		tag := checkLevelTag(f.Level)

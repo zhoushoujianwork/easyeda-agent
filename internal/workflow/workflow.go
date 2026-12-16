@@ -431,6 +431,10 @@ type SchZoneFrames struct {
 type SchCompacted struct {
 	At    string   `json:"at"`
 	Parts []string `json:"parts"`
+	// Waived marks a page deliberately not compacted (`sch compact-waive`):
+	// the plan cannot land, or the layout is intentional. Reason is required.
+	Waived bool   `json:"waived,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type SchModuleFrame struct {
