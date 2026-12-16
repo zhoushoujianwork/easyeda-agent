@@ -74,7 +74,7 @@ metadata:
 | 阶段 | 进入先做 | 收尾必做 |
 |---|---|---|
 | 开工（工程配置） | `health` 核对工程与文档；读规则与叠层 | 规则/叠层按需求设好并回读；网络颜色也属工程配置，PCB 有网络后第一时间做 |
-| 原理图 | 原始快照、真实引脚与网络 | 画完或改完器件/连线、`sch check` 无阻塞后，做一遍紧凑布局：`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅方案 → 同参数加 `--apply --plan zone-plan.json` 落地（自带保存）→ 重载回读 → 再画分区框、填图签。只规划不算做过；不落地须在总结写明原因；缺框/缺图签不阻塞这一步。`sch read` 自带的检查不能代替 `sch check`；本页没落地过紧凑布局时，`sch save`/`sch read`/`sch check` 都会提示 |
+| 原理图 | 原始快照、真实引脚与网络 | 画完或改完器件/连线、`sch check` 无阻塞后，做一遍紧凑布局：`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅方案 → 同参数加 `--apply --plan zone-plan.json` 落地（自带保存）→ 重载回读 → 再画分区框、填图签。只规划不算做过；缺框/缺图签不阻塞这一步。没落地时 `sch check` 报 `compact-layout-pending`（passed:false，`--strict` 拦截）；方案非 pass、被拒或有意保留现布局时用 `sch compact-waive --reason` 书面豁免。`sch read` 自带的检查不能代替 `sch check` |
 | PCB 布局 | 导入后先电源网着色（`pcb config net-color --role power`，信号保持默认色），再按顺序：板框+圆角 → 螺丝孔 → 原点 → 器件布局 | `pcb layout-lint` 无重叠/出框/短路（有 `pcb tidy` 时先整理），两轮自检，展示复核包 |
 | PCB 布线 | 新 dump 作基线；重新确认无器件重叠 | 按优先级：fanout → 电源干线+GND 铺铜 → 差分 → 普通信号；GND 只走电源芯片回流与晶振包地；DRC 落盘无连接错误 |
 | 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检 |

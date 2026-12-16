@@ -92,7 +92,7 @@ func TestRenderCheckReportPrintsCompactNextStepOnlyWhenSet(t *testing.T) {
 	var b bytes.Buffer
 	renderCheckReport(checkReport{Passed: true, NextSteps: schCompactNextSteps}, &b)
 	out := b.String()
-	for _, w := range []string{"下一步", "sch zone-arrange --auto-group --decouple-wires --out zone-plan.json", "--apply --plan zone-plan.json", "doc reload", "跳过", "先于画分区框", "只规划不算做过", "总结里写明原因"} {
+	for _, w := range []string{"下一步", "sch zone-arrange --auto-group --decouple-wires --out zone-plan.json", "--apply --plan zone-plan.json", "doc reload", "先于画分区框", "只规划不算做过", "sch compact-waive --reason"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("next step missing %q:\n%s", w, out)
 		}

@@ -40,7 +40,7 @@
 | 阶段 | 进入先做 | 收尾必做 | 代码保证 |
 |---|---|---|---|
 | 需求 | 列供电、接口、机械约束与未决项 | 选型有真实库身份、引脚表与手册依据 | — |
-| 原理图 | 原始快照、`sch connectivity`、纸张几何 | `sch check` 无阻塞 → **紧凑布局一遍**（`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅 verdict 与 `applyRefusal`，同参数加 `--apply --plan zone-plan.json` 只落地审阅过的那份，自带保存）→ `doc reload → 回读` | `zone-arrange --apply --plan` 页面版本变了即拒绝 |
+| 原理图 | 原始快照、`sch connectivity`、纸张几何 | `sch check` 无阻塞 → **紧凑布局一遍**（`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅 verdict 与 `applyRefusal`，同参数加 `--apply --plan zone-plan.json` 只落地审阅过的那份，自带保存）→ `doc reload → 回读` | `zone-arrange --apply --plan` 页面版本变了即拒绝；没落地也没书面豁免（`sch compact-waive --reason`）时 `sch check` 报 `compact-layout-pending` |
 | PCB 布局 | 导入并回读焊盘网络 → 电源网着色 → 板框+圆角 → 螺丝孔 → 原点 → 器件布局（下表 P2–P6） | `pcb layout-lint` 无重叠/出板框/短路（`pcb tidy` 可用时先审方案再 `--apply`）→ 两轮自检 → 复核包 | 桌面 Auto 下加铜写入前自动跑 layout-lint，有重叠即拒绝（edadesk PR 157，待合入） |
 | PCB 布线 | 新 `pcb dump` 作基线；规则已保存重载 | 按优先级布完（见下）；`save → reload → DRC` 无 `Connection Error` | `pcb tidy --apply` 在已有走线的板上拒绝执行，避免布线后再大挪器件 |
 | 丝印 | 布线 DRC 已收敛 | 位号可读、方向统一、不压焊盘/过孔，接口逐脚与极性标清（`pcb silk-plan`） | — |

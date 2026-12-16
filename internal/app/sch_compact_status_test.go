@@ -43,3 +43,54 @@ func TestSchCompactOwed(t *testing.T) {
 		}
 	}
 }
+
+// An owed page fails the check (warn: passed:false, --strict blocks); a landed
+// or waived record for the same parts clears it; a waiver shows as info; an
+// unreadable status never fails the page on a guess.
+func TestApplyCompactFinding(t *testing.T) {
+	parts := []string{"C1", "C2", "U1"}
+	clean := func() checkReport { return checkReport{Passed: true} }
+	types := func(rep checkReport) []string {
+		var out []string
+		for _, f := range rep.Findings {
+			out = append(out, f.Type+":"+f.Level)
+		}
+		return out
+	}
+
+	rep := clean()
+	applyCompactFinding(&rep, nil, parts, true)
+	if rep.Passed || rep.Summary.CompactLayoutPending != 1 || rep.Summary.Total != 1 || len(rep.NextSteps) == 0 {
+		t.Fatalf("owed page: passed=%v summary=%+v next=%d", rep.Passed, rep.Summary, len(rep.NextSteps))
+	}
+	if got := types(rep); !reflect.DeepEqual(got, []string{"compact-layout-pending:warn"}) {
+		t.Fatalf("owed findings: %v", got)
+	}
+	if blockingCheckFindings(rep, true) != 1 || blockingCheckFindings(rep, false) != 0 {
+		t.Fatalf("owed page must block only under --strict")
+	}
+
+	rep = clean()
+	applyCompactFinding(&rep, &workflow.SchCompacted{Parts: parts}, parts, true)
+	if !rep.Passed || len(rep.Findings) != 0 || len(rep.NextSteps) != 0 {
+		t.Fatalf("landed page: %+v", rep)
+	}
+
+	rep = clean()
+	applyCompactFinding(&rep, &workflow.SchCompacted{Parts: parts, Waived: true, Reason: "blocked: U1 放不下"}, parts, true)
+	if !rep.Passed || !reflect.DeepEqual(types(rep), []string{"compact-layout-waived:info"}) {
+		t.Fatalf("waived page: passed=%v %v", rep.Passed, types(rep))
+	}
+
+	rep = clean()
+	applyCompactFinding(&rep, &workflow.SchCompacted{Parts: parts, Waived: true, Reason: "old"}, []string{"C1", "C2", "D1", "U1"}, true)
+	if rep.Passed || rep.Summary.CompactLayoutPending != 1 {
+		t.Fatalf("waiver must lapse when parts change: %+v", rep.Summary)
+	}
+
+	rep = clean()
+	applyCompactFinding(&rep, nil, nil, false)
+	if !rep.Passed || len(rep.Findings) != 0 || len(rep.NextSteps) == 0 {
+		t.Fatalf("unknown status: passed=%v findings=%d next=%d", rep.Passed, len(rep.Findings), len(rep.NextSteps))
+	}
+}
