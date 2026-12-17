@@ -220,7 +220,21 @@ func runSchCheck(cfg *appConfig, window string, allPages, strict, asJSON bool, o
 			return fmt.Errorf("sch check: %d blocking finding(s) (--strict; info 级不计入)", n)
 		}
 	}
+	// 收尾紧凑布局没落地也没书面豁免:原理图不算完成。不带 --strict 也以非 0
+	// 退出 —— 只在文字里提示时,agent 把它当成普通警告跳过(DEV 复测 5 次实录)。
+	if err := schCompactPendingError(rep); err != nil {
+		return err
+	}
 	return nil
+}
+
+// schCompactPendingError is the exit error for a page that still owes the
+// close-out compaction, or nil.
+func schCompactPendingError(rep checkReport) error {
+	if rep.Summary.CompactLayoutPending == 0 {
+		return nil
+	}
+	return fmt.Errorf("sch check: 原理图未完成 —— 还欠收尾紧凑布局(compact-layout-pending);按上面“下一步”规划并 --apply 落地,方案落不了地时用 `sch compact-waive --plan <方案> --reason …` 书面豁免")
 }
 
 func renderCheckNextSteps(rep checkReport, w io.Writer) {
@@ -295,6 +309,9 @@ func checkLevelTag(level string) string {
 func renderCheckReport(rep checkReport, w io.Writer) {
 	defer renderCheckNextSteps(rep, w)
 	s := rep.Summary
+	if s.CompactLayoutPending > 0 {
+		fmt.Fprintln(w, "✗ 未通过:原理图未完成 —— 还欠收尾紧凑布局(compact-layout-pending),落地或书面豁免前不能当作完成")
+	}
 	fmt.Fprintf(w, "sch check: %d finding(s) — %d floating pin(s)/%d comp, %d geom-net mismatch(es), %d net-marker mismatch(es), %d multi-net wire(s), %d wire-contact(s), %d wire-crossing(s), %d wire-over-pin(s), %d zero-length wire(s), %d dangling wire(s), %d duplicate-net-marker(s), %d titleblock-overlap(s), %d out-of-sheet, %d marker-overlap(s), %d missing-deliverable(partition/titleblock), %d folded-net-label(s), %d redundant-net-marker(s), %d reversed-net-flag(s), %d polarity-convention outlier(s), %d compact-layout-pending\n",
 		s.Total, s.FloatingPins, s.ComponentsWithFloating, s.GeomNetMismatches, s.NetMarkerMismatches, s.MultiNetWires, s.WireContacts, s.WireCrossings, s.WireOverPins, s.ZeroLengthWires, s.DanglingWires, s.DuplicateNetMarkers, s.TitleblockOverlaps, s.OutOfSheet, s.MarkerOverlaps, s.MissingPartitions, s.FoldedNetLabels, s.RedundantNetMarkers, s.ReversedNetFlags, s.PolarityConventionOutliers, s.CompactLayoutPending)
 
@@ -344,6 +361,10 @@ func renderCheckReport(rep checkReport, w io.Writer) {
 		}
 	}
 
+	if rep.Passed && s.CompactLayoutPending > 0 {
+		fmt.Fprintln(w, "✗ 没有阻塞项,但还欠收尾紧凑布局 —— 原理图未完成,按下一步落地")
+		return
+	}
 	if rep.Passed {
 		if len(rep.Findings) == 0 {
 			fmt.Fprintln(w, "✓ no findings")

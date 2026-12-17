@@ -101,3 +101,26 @@ func TestRenderCheckReportPrintsCompactNextStepOnlyWhenSet(t *testing.T) {
 		t.Errorf("next step replaced the verdict line:\n%s", out)
 	}
 }
+
+// 还欠紧凑布局:首行写明未通过,不再出现“✓”,并以非 0 退出(不带 --strict 也一样)。
+func TestCheckReportSaysNotPassedWhileCompactionOwed(t *testing.T) {
+	rep := checkReport{Passed: true, NextSteps: schCompactNextSteps,
+		Findings: []checkFinding{{Type: "compact-layout-pending", Level: "warn"}}}
+	rep.Summary.CompactLayoutPending = 1
+	var b bytes.Buffer
+	renderCheckReport(rep, &b)
+	out := b.String()
+	if !strings.HasPrefix(out, "✗ 未通过") {
+		t.Fatalf("首行要写明未通过:\n%s", out)
+	}
+	if strings.Contains(out, "✓") {
+		t.Fatalf("还欠紧凑布局却打了 ✓:\n%s", out)
+	}
+	if err := schCompactPendingError(rep); err == nil || !strings.Contains(err.Error(), "原理图未完成") {
+		t.Fatalf("还欠紧凑布局要以非 0 退出:%v", err)
+	}
+	rep.Summary.CompactLayoutPending = 0
+	if err := schCompactPendingError(rep); err != nil {
+		t.Fatalf("不欠时不该报错:%v", err)
+	}
+}
