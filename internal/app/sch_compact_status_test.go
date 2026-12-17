@@ -2,6 +2,7 @@ package app
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/zhoushoujianwork/easyeda-agent/internal/workflow"
@@ -80,6 +81,14 @@ func TestApplyCompactFinding(t *testing.T) {
 	applyCompactFinding(&rep, &workflow.SchCompacted{Parts: parts, Waived: true, Reason: "blocked: U1 放不下"}, parts, true)
 	if !rep.Passed || !reflect.DeepEqual(types(rep), []string{"compact-layout-waived:info"}) {
 		t.Fatalf("waived page: passed=%v %v", rep.Passed, types(rep))
+	}
+	if m := rep.Findings[0].Message; !strings.Contains(m, "blocked: U1 放不下") || !strings.Contains(m, "不是用户要求") || !strings.Contains(m, "总结") {
+		t.Fatalf("waiver line must carry the reason, who asked, and the summary duty: %s", m)
+	}
+	rep = clean()
+	applyCompactFinding(&rep, &workflow.SchCompacted{Parts: parts, Waived: true, Reason: "保留手工排布", ByUser: true}, parts, true)
+	if m := rep.Findings[0].Message; !rep.Passed || !strings.Contains(m, "by-user") {
+		t.Fatalf("by-user waiver: passed=%v %s", rep.Passed, m)
 	}
 
 	rep = clean()

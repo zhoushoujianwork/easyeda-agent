@@ -40,7 +40,7 @@
 | 阶段 | 进入先做 | 收尾必做 | 代码保证 |
 |---|---|---|---|
 | 需求 | 列供电、接口、机械约束与未决项 | 选型有真实库身份、引脚表与手册依据 | — |
-| 原理图 | 原始快照、`sch connectivity`、纸张几何 | `sch check` 无阻塞 → **紧凑布局一遍**（`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅 verdict 与 `applyRefusal`，同参数加 `--apply --plan zone-plan.json` 只落地审阅过的那份，自带保存）→ `doc reload → 回读` | `zone-arrange --apply --plan` 页面版本变了即拒绝；没落地也没书面豁免（`sch compact-waive --reason`）时 `sch check` 报 `compact-layout-pending` |
+| 原理图 | 原始快照、`sch connectivity`、纸张几何 | `sch check` 无阻塞 → **紧凑布局一遍**（`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅 verdict、`applyRefusal`、`keptWires`（保留的区内直连）与 `wireFallbacks`（画不通改端口的，带原因；落地时才画不回的也改端口接回并告警，不中止），同参数加 `--apply --plan zone-plan.json` 只落地审阅过的那份，自带保存）→ `doc reload → 回读` | `zone-arrange --apply --plan` 页面版本变了即拒绝；没落地也没书面豁免（`sch compact-waive --plan zone-plan.json --reason`，按审阅过的方案判）时 `sch check` 报 `compact-layout-pending`；方案能落地时豁免会被拒绝，`--by-user` 仅限用户明确要求保留现布局；豁免及理由必须写进总结 |
 | PCB 布局 | 导入并回读焊盘网络 → 电源网着色 → 板框+圆角 → 螺丝孔 → 原点 → 器件布局（下表 P2–P6） | `pcb layout-lint` 无重叠/出板框/短路（`pcb tidy` 可用时先审方案再 `--apply`）→ 两轮自检 → 复核包 | 桌面 Auto 下加铜写入前自动跑 layout-lint，有重叠即拒绝（edadesk PR 157，待合入） |
 | PCB 布线 | 新 `pcb dump` 作基线；规则已保存重载 | 按优先级布完（见下）；`save → reload → DRC` 无 `Connection Error` | `pcb tidy --apply` 在已有走线的板上拒绝执行，避免布线后再大挪器件 |
 | 丝印 | 布线 DRC 已收敛 | 位号可读、方向统一、不压焊盘/过孔，接口逐脚与极性标清（`pcb silk-plan`） | — |
@@ -114,7 +114,7 @@ S1 采集数据、S5 核对事实时，先把 brief 拆进这四类，再分别�
 
 依据具体 finding 修改目标数据或算法，重算受影响范围并再次 Apply。连接核对无阻塞后做一遍紧凑布局
 （见[阶段入口与收尾](#各阶段动作)原理图行；页面没登记功能区也能做，`--auto-group --decouple-wires` 按核心器件自动分组，
-与 EdaDesk「布局方案 → 应用到嘉立创」同一规划器；方案非 pass 或有 `applyRefusal` 时不落地并报告原因），再显式 `sch save`；
+与 EdaDesk「布局方案 → 应用到嘉立创」同一规划器；区内直连保留为导线，只有跨区的改端口；方案非 pass 或有 `applyRefusal` 时不落地，书面豁免并在总结里写出豁免和理由），再显式 `sch save`；
 需要证明落盘时重开后重新读取连接与几何。导图只辅助检查可读性和采集遗漏，不能替代数据对账。
 
 ## PCB P0–P10

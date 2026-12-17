@@ -435,6 +435,9 @@ type SchCompacted struct {
 	// the plan cannot land, or the layout is intentional. Reason is required.
 	Waived bool   `json:"waived,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// ByUser: the waiver was recorded with --by-user — the user asked to keep the
+	// layout although the compaction could have landed.
+	ByUser bool `json:"byUser,omitempty"`
 }
 
 type SchModuleFrame struct {
