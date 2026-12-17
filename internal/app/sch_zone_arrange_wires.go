@@ -208,7 +208,7 @@ func zaPlannedPart(live layoutComp, m zaaMemberExec) (layoutComp, error) {
 				c.Pins[i].Rotation = &pr
 			}
 		}
-		if !zaaVerticalOrderOK(c.Pins, m.Terms) {
+		if !zaaUprightOK(c.Pins, m.Terms) {
 			continue
 		}
 		mx, my := zaaPinMidpoint(c.Pins)
@@ -383,12 +383,27 @@ func zaDrawTree(in bapWireInput, net string, pins []string, parts map[string]lay
 	p := newBapWirePlanner(in)
 	preset := len(p.routes)
 	wp := p.plan()
-	joined := map[string]bool{host: true}
+	// 按路由两端并查:正对直线(facing)可能以另一只成员脚为 Host,只认 Member
+	// 会把 Host 那只脚漏成“没接上”,再画一遍或整棵退回端口。
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		if px, ok := parent[x]; ok && px != x {
+			parent[x] = find(px)
+			return parent[x]
+		}
+		return x
+	}
+	union := func(a, b string) { parent[find(a)] = find(b) }
 	for _, r := range p.routes[preset:] {
-		joined[r.Member] = true
+		to := r.Host
+		if to == "" {
+			to = host
+		}
+		union(r.Member, to)
 	}
 	for _, m := range pins {
-		if joined[m] {
+		if find(m) == find(host) {
 			continue
 		}
 		r, why := p.mazeRoute(m, net)
@@ -401,7 +416,7 @@ func zaDrawTree(in bapWireInput, net string, pins []string, parts map[string]lay
 			return nil, m + " 接不到 " + host + ":" + why
 		}
 		p.add(*r)
-		joined[m] = true
+		union(m, host)
 	}
 	routes := append([]bapWireRoute(nil), p.routes[preset:]...)
 	for i := range routes {

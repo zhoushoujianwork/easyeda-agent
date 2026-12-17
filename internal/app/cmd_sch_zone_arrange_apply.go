@@ -601,6 +601,42 @@ func zaaVerticalOrderOK(pins []layoutPin, terms []zaaTermExec) bool {
 	return true
 }
 
+// zaaUprightOK 是转竖件的上下序判据:端子之间的上下序(zaaVerticalOrderOK),
+// 再加上端子与非端子引脚(保留导线的脚)之间的上下序 —— 只有一个端子时前者
+// 恒真,两个候选姿态都会过,内核可能挑错 +90/+270,端子与导线脚上下颠倒。
+// 只在端子全部同侧时才拿非端子脚比:两侧都有端子时上下序已由端子本身决定。
+func zaaUprightOK(pins []layoutPin, terms []zaaTermExec) bool {
+	if !zaaVerticalOrderOK(pins, terms) {
+		return false
+	}
+	if len(terms) == 0 || len(terms) >= len(pins) {
+		return true
+	}
+	upper := terms[0].ExpectUpper
+	isTerm := map[string]bool{}
+	for _, t := range terms {
+		if t.ExpectUpper != upper {
+			return true
+		}
+		isTerm[t.Pin] = true
+	}
+	for _, t := range terms {
+		_, ty, ok := tidyPinCoord(pins, t.Pin)
+		if !ok {
+			return false
+		}
+		for _, p := range pins {
+			if isTerm[p.Number] {
+				continue
+			}
+			if upper && ty <= p.Y || !upper && ty >= p.Y {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // zaaVerifyConnectivity 是断言②:重读场景,sweep 前有连接的 pin 现在必须仍
 // 有连接且网名一致。layout-lint/bridge-check 对孤立断线结构性失明,这条才是
 // J_USB 事故真正缺的判据。
@@ -738,7 +774,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 			it.RotCandidates = []float64{math.Mod(m.OrigRot+90, 360), math.Mod(m.OrigRot+270, 360)}
 			it.VerifyPins = func(pins []layoutPin) (bool, error) {
 				// 两脚都是导线的件没有端子可比上下序,按方案里的引脚位置认。
-				return zaaVerticalOrderOK(pins, m.Terms) && (len(m.Terms) > 0 || zaPinsAsPlanned(scene.planned, m.Desig, pins)), nil
+				return zaaUprightOK(pins, m.Terms) && (len(m.Terms) > 0 || zaPinsAsPlanned(scene.planned, m.Desig, pins)), nil
 			}
 		} else {
 			it.X, it.Y = m.OrigX+m.DX, m.OrigY+m.DY
@@ -765,6 +801,25 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 			}})
 	if kerr != nil {
 		return kerr
+	}
+	// 落位后画不回的直连:内核已按标记接回、网表对账已过。不再按“仍是导线”
+	// 核对它们(那会在全部器件已挪动后中止、留下未保存的半成品),而是如实
+	// 记为 wireFallbacks 告警;外围直连的回退检查照常把关。
+	keptWires := out.KeptWires
+	if len(krep.WiresNotDrawn) > 0 {
+		skip := map[int]bool{}
+		for _, i := range krep.WiresNotDrawn {
+			skip[i] = true
+		}
+		keptWires = nil
+		for i, k := range out.KeptWires {
+			if !skip[i] {
+				keptWires = append(keptWires, k)
+				continue
+			}
+			out.WireFallbacks = append(out.WireFallbacks, zaWireFallback{Net: k.Net, Zone: k.Zone, Pins: k.Pins, Reason: "落位后没能画回导线,已改端口接回"})
+			fmt.Fprintf(stderr, "⚠ 区内直连 %s 落位后没能画回导线,已改端口接回(电气不变);可按方案 keptWires 的坐标 `sch wire` 补画\n", strings.Join(k.Pins, "–"))
+		}
 	}
 	if len(scene.ties) > 0 {
 		progress.stage("verify-connections")
@@ -876,7 +931,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	progress.stage("verify-connections")
 	var verr error
 	for round := 0; round < 3; round++ {
-		verr = zaaVerifyConnectivity(cfg, win, docUUID, allSnaps(execs), scene.placed, out.KeptWires)
+		verr = zaaVerifyConnectivity(cfg, win, docUUID, allSnaps(execs), scene.placed, keptWires)
 		if verr == nil {
 			break
 		}
@@ -927,8 +982,8 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 		return fmt.Errorf("对账修复后仍红:%w —— 按清单逐脚 `sch connect --pin 位号:脚 --kind … --net … --direction …` 补齐", verr)
 	}
 	fmt.Fprintf(stdout, "断言②绿:%d 只曾连接 pin 全部仍连接且网名一致", len(allSnaps(execs)))
-	if len(out.KeptWires) > 0 {
-		fmt.Fprintf(stdout, ";%d 处区内直连仍是导线", len(out.KeptWires))
+	if len(keptWires) > 0 {
+		fmt.Fprintf(stdout, ";%d 处区内直连仍是导线", len(keptWires))
 	}
 	fmt.Fprintln(stdout)
 

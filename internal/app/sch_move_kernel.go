@@ -118,6 +118,9 @@ type moveReport struct {
 	// 「偏差可以有,但必须可见」。
 	FreeConnected []string
 	Notes         []string
+	// WiresNotDrawn are the planned trees (indexes into opts.Wires) that were
+	// not drawn: their pins were reconnected through markers instead.
+	WiresNotDrawn []int
 }
 
 // moveStubPolicy 是「重连时桩线伸多长」的策略 —— **挪动侧的那把尺**。
@@ -936,6 +939,14 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 		drawn, wireNotes := drawPlannedWires(ops, opts.Wires, max(opts.RetryDelay, 1500*time.Millisecond))
 		for ref := range drawn {
 			covered[ref] = true
+		}
+		for i, t := range opts.Wires {
+			for ref := range t.Pins {
+				if !drawn[ref] {
+					rep.WiresNotDrawn = append(rep.WiresNotDrawn, i)
+					break
+				}
+			}
 		}
 		rep.Notes = append(rep.Notes, wireNotes...)
 		for _, n := range wireNotes {

@@ -12,6 +12,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 )
@@ -76,9 +77,28 @@ func moveKernelNameWires(live map[string]map[string]bool, trees []moveWireTree) 
 
 // drawPlannedWires draws each tree and returns the pins of those drawn in full,
 // plus one note per tree that was not.
+//
+// A tree is drawn whole or not at all: the wire ids on the page are read before
+// it, and if any of its lines fails the wires it already drew are deleted again
+// (and read back gone), so its pins go to the marker reconnect on a clean page.
+// A create the host reports as failed may still have landed (#256 timeouts);
+// before a retry the page is read again, and a new wire counts as that line.
 func drawPlannedWires(ops moveKernelOps, trees []moveWireTree, retryDelay time.Duration) (drawn map[string]bool, notes []string) {
 	drawn = map[string]bool{}
 	settled := map[string][]layoutPin{}
+	wireIDs := func() (map[string]bool, error) {
+		segs, _, err := ops.wireSnapshot()
+		if err != nil {
+			return nil, err
+		}
+		ids := map[string]bool{}
+		for _, s := range segs {
+			if s.WireID != "" {
+				ids[s.WireID] = true
+			}
+		}
+		return ids, nil
+	}
 	for _, t := range trees {
 		why := ""
 		for ref, at := range t.Pins {
@@ -98,19 +118,54 @@ func drawPlannedWires(ops moveKernelOps, trees []moveWireTree, retryDelay time.D
 				break
 			}
 		}
+		var known map[string]bool
+		if why == "" && len(t.Lines) > 0 {
+			var err error
+			if known, err = wireIDs(); err != nil {
+				why = "读导线快照:" + err.Error()
+			}
+		}
+		baseline := map[string]bool{}
+		for id := range known {
+			baseline[id] = true
+		}
 		for i := 0; why == "" && i < len(t.Lines); i++ {
 			// The host refuses writes for a few seconds after a netlist export
-			// (#256); a refused create made nothing, so a paced retry is safe.
+			// (#256). A refused create usually made nothing, but a timed-out one
+			// can land: read the page before retrying so the line is not doubled.
 			err := ops.createPolyline(t.Lines[i], t.Net)
 			for n := 0; err != nil && n < 2; n++ {
+				now, rerr := wireIDs()
+				if rerr != nil {
+					err = fmt.Errorf("%v;复读导线:%v", err, rerr)
+					break
+				}
+				landed := false
+				for id := range now {
+					if !known[id] {
+						landed = true
+					}
+				}
+				known = now
+				if landed {
+					err = nil
+					break
+				}
 				time.Sleep(retryDelay)
 				err = ops.createPolyline(t.Lines[i], t.Net)
 			}
 			if err != nil {
 				why = err.Error()
+				break
+			}
+			if now, rerr := wireIDs(); rerr == nil {
+				known = now
 			}
 		}
 		if why != "" {
+			if left := moveWireCleanup(ops, baseline, wireIDs); left != "" {
+				why += ";" + left
+			}
 			notes = append(notes, "直连 "+t.Name+" 没有画回导线:"+why)
 			continue
 		}
@@ -119,4 +174,38 @@ func drawPlannedWires(ops moveKernelOps, trees []moveWireTree, retryDelay time.D
 		}
 	}
 	return drawn, notes
+}
+
+// moveWireCleanup deletes the wires a failed tree drew (every id not in the
+// baseline) and reads back that they are gone. It returns what could not be
+// cleaned, or "".
+func moveWireCleanup(ops moveKernelOps, baseline map[string]bool, wireIDs func() (map[string]bool, error)) string {
+	if baseline == nil {
+		return ""
+	}
+	now, err := wireIDs()
+	if err != nil {
+		return "读不到页面,半画的导线未清理:" + err.Error()
+	}
+	var extra []string
+	for id := range now {
+		if !baseline[id] {
+			extra = append(extra, id)
+		}
+	}
+	if len(extra) == 0 {
+		return ""
+	}
+	sort.Strings(extra)
+	if err := ops.deleteBatch(extra); err != nil {
+		return "删除半画的导线失败:" + err.Error()
+	}
+	left, err := ops.present(extra)
+	if err != nil {
+		return "删除后回读失败:" + err.Error()
+	}
+	if len(left) > 0 {
+		return "半画的导线删后仍在:" + strings.Join(left, ",")
+	}
+	return ""
 }

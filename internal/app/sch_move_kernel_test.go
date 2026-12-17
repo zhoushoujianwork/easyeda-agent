@@ -55,10 +55,24 @@ type fakeMoveOps struct {
 	labelsMade []moveWireLabel
 	polylines  [][][2]float64 // planned wires drawn (sch_move_kernel_wires.go)
 	refuseWire int            // createWire refusals before it lands (host write window, #256)
+	// polyLandsAnyway: createPolyline refusals whose wire lands anyway (timeout).
+	polyLandsAnyway int
+	// polyFailAfter: createPolyline fails for good once this many have landed (>0).
+	polyFailAfter int
+	polyN         int
 }
 
 func (f *fakeMoveOps) wireSnapshot() ([]moveWireSeg, []moveWireLabel, error) {
-	return f.snapSegs, f.snapLabels, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var segs []moveWireSeg
+	for _, s := range f.snapSegs {
+		if strings.HasPrefix(s.WireID, "poly-") && !f.alive[s.WireID] {
+			continue // a drawn wire deleted again
+		}
+		segs = append(segs, s)
+	}
+	return segs, f.snapLabels, nil
 }
 
 func (f *fakeMoveOps) createWire(seg [4]float64, net string) error {
@@ -80,8 +94,25 @@ func (f *fakeMoveOps) createPolyline(points [][2]float64, net string) error {
 		f.refuseWire--
 		return errors.New("create failed!")
 	}
+	if f.polyFailAfter > 0 && len(f.polylines) >= f.polyFailAfter {
+		return errors.New("create failed!")
+	}
 	f.polylines = append(f.polylines, points)
+	f.polyN++
+	id := fmt.Sprintf("poly-%d", f.polyN)
+	if f.alive == nil {
+		f.alive = map[string]bool{}
+	}
+	f.alive[id] = true
+	for i := 0; i+1 < len(points); i++ {
+		f.snapSegs = append(f.snapSegs, moveWireSeg{WireID: id, Net: net,
+			Seg: [4]float64{points[i][0], points[i][1], points[i+1][0], points[i+1][1]}})
+	}
 	f.log = append(f.log, "createPolyline "+net)
+	if f.polyLandsAnyway > 0 {
+		f.polyLandsAnyway--
+		return errors.New("timeout")
+	}
 	return nil
 }
 

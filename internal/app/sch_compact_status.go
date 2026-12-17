@@ -180,17 +180,25 @@ func storeSchCompacted(cfg *appConfig, window string, rec workflow.SchCompacted)
 	return savePcbStageState(st)
 }
 
+// schCompactPlanError is a page that was read but could not be planned: the
+// compaction cannot land as it stands, which is a reason to waive.
+type schCompactPlanError struct{ Err error }
+
+func (e *schCompactPlanError) Error() string { return e.Err.Error() }
+func (e *schCompactPlanError) Unwrap() error { return e.Err }
+
 // schCompactWaiveRefusal says why a waiver is not accepted for a page whose
 // compaction could land as planned; "" accepts it. planErr is a planning failure:
-// a zone that cannot be laid out is a reason to waive, a page that could not be
-// read is not.
+// a page that was read but cannot be laid out is a reason to waive, a page that
+// could not be read is not.
 func schCompactWaiveRefusal(out *zoneArrangeOut, planErr error) string {
 	if planErr != nil {
 		var pa *zoneArrangePhaseAError
-		if errors.As(planErr, &pa) {
+		var pe *schCompactPlanError
+		if errors.As(planErr, &pa) || errors.As(planErr, &pe) {
 			return ""
 		}
-		return "没能规划当前页,无法判断紧凑布局能不能落地:" + planErr.Error() + " —— 排除后重试"
+		return "没能读取当前页,无法判断紧凑布局能不能落地:" + planErr.Error() + " —— 排除后重试"
 	}
 	if out.Verdict != "pass" || out.ApplyRefusal != "" || len(out.WireFallbacks) > 0 {
 		return ""
@@ -203,20 +211,41 @@ func schCompactWaiveRefusal(out *zoneArrangeOut, planErr error) string {
 		zaApplyCommand(true, zaDecoupleCrossZone, "", "zone-plan.json") + "`。只有用户明确要求保留现布局时才加 --by-user"
 }
 
-// planSchCompact plans the active page with the close-out flags. Read-only.
-func planSchCompact(cfg *appConfig, window string) (*zoneArrangeOut, error) {
+// planSchCompact plans the active page with the close-out flags, or, given the
+// plan file that was reviewed (and the groups it was planned with), recomputes
+// that plan the way --apply --plan would. Read-only.
+func planSchCompact(cfg *appConfig, window, groupsPath, planPath string) (*zoneArrangeOut, error) {
+	auto := zaAutoReq{On: true}
+	var pinReq *zoneArrangePins
+	if groupsPath != "" {
+		g, err := readZoneArrangeGroups(groupsPath)
+		if err != nil {
+			return nil, err
+		}
+		auto.Groups = g
+	}
+	if planPath != "" {
+		plan, err := readZoneArrangePlan(planPath)
+		if err != nil {
+			return nil, err
+		}
+		pinReq = pinsOfPlan(plan)
+	}
 	pinned, win, docUUID, err := pinZonePage(cfg, window)
 	if err != nil {
 		return nil, err
 	}
-	out, _, err := computeZoneArrange(pinned, win, docUUID, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleCrossZone)
-	return out, err
+	out, _, err := computeZoneArrange(pinned, win, docUUID, defaultPartitionOpts(), pinReq, auto, zaDecoupleCrossZone)
+	if err != nil {
+		return nil, &schCompactPlanError{Err: err}
+	}
+	return out, nil
 }
 
 // newSchCompactWaiveCmd registers `sch compact-waive`: the written exception
 // to the close-out compaction finding, bound to the page's current parts.
 func newSchCompactWaiveCmd(cfg *appConfig, window *string, stdout io.Writer) *cobra.Command {
-	var reason string
+	var reason, groupsPath, planPath string
 	var byUser bool
 	c := &cobra.Command{
 		Use:   "compact-waive",
@@ -224,7 +253,8 @@ func newSchCompactWaiveCmd(cfg *appConfig, window *string, stdout io.Writer) *co
 		Long: `sch check reports compact-layout-pending (warn: passed:false, --strict blocks)
 until 'sch zone-arrange --apply' lands on the page. When the plan cannot land,
 record why. This command plans the page first, exactly as
-'sch zone-arrange --auto-group --decouple-wires' does, and refuses the waiver
+'sch zone-arrange --auto-group --decouple-wires' does (with --plan/--groups: the
+plan you reviewed, recomputed on the current page), and refuses the waiver
 when that plan can land: verdict pass, no applyRefusal, and no wire inside a zone
 that had to become net ports (wireFallbacks). --by-user skips that: pass it only
 when the user has said they want to keep the current layout, never on your own
@@ -234,6 +264,7 @@ the reason as an info line. Only the local workflow record is written; the
 canvas is not touched.`,
 		Args: cobra.NoArgs,
 		Example: `  easyeda sch compact-waive --reason "zone-arrange blocked: U1 区放不下,已拆页"
+  easyeda sch compact-waive --groups groups.json --plan zone-plan.json --reason "方案 U1 区 applyRefusal:…"
   easyeda sch compact-waive --by-user --reason "用户要求保留手工排布"`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			reason = strings.TrimSpace(reason)
@@ -241,8 +272,12 @@ canvas is not touched.`,
 				return fmt.Errorf("--reason 必填,写明为什么不做紧凑布局(方案 verdict/拒绝原因或有意保留的理由)")
 			}
 			if !byUser {
-				if why := schCompactWaiveRefusal(planSchCompact(cfg, *window)); why != "" {
+				out, perr := planSchCompact(cfg, *window, groupsPath, planPath)
+				if why := schCompactWaiveRefusal(out, perr); why != "" {
 					return fmt.Errorf("compact-waive: %s", why)
+				}
+				if perr != nil {
+					reason += "(规划失败:" + perr.Error() + ")"
 				}
 			}
 			if err := storeSchCompacted(cfg, *window, workflow.SchCompacted{Waived: true, Reason: reason, ByUser: byUser}); err != nil {
@@ -253,6 +288,8 @@ canvas is not touched.`,
 		},
 	}
 	c.Flags().StringVar(&reason, "reason", "", "why this page is not compacted (required)")
+	c.Flags().StringVar(&groupsPath, "groups", "", "the groups file the plan was made with (as given to sch zone-arrange --groups)")
+	c.Flags().StringVar(&planPath, "plan", "", "the plan file that was reviewed (sch zone-arrange --out): judge that plan, recomputed on the current page")
 	c.Flags().BoolVar(&byUser, "by-user", false, "the user explicitly asked to keep the current layout: record the waiver even though the plan could land (shown as by-user in sch check)")
 	return c
 }

@@ -295,6 +295,9 @@ func TestMoveKernelDrawsPlannedWires(t *testing.T) {
 	if !strings.Contains(strings.Join(rep.Notes, " "), "没有画回导线") {
 		t.Fatalf("没说明哪条导线没画回:%v", rep.Notes)
 	}
+	if !reflect.DeepEqual(rep.WiresNotDrawn, []int{0}) {
+		t.Fatalf("没画回的树要报给调用方(apply 据此改记 wireFallbacks):%v", rep.WiresNotDrawn)
+	}
 
 	// 网上多出别的引脚时改名不掩盖它。
 	live := map[string]map[string]bool{"$1N8": {"R1.2": true, "U9.1": true, "C1.1": true}}
@@ -344,6 +347,9 @@ func TestSchCompactWaiveRefusal(t *testing.T) {
 	if why := schCompactWaiveRefusal(nil, &zoneArrangePhaseAError{Zone: "U1", Err: errors.New("摆不开")}); why != "" {
 		t.Errorf("区内排不出来是豁免理由:%s", why)
 	}
+	if why := schCompactWaiveRefusal(nil, &schCompactPlanError{Err: errors.New("自动分组失败")}); why != "" {
+		t.Fatalf("页面读到了但规划不出来,算不能落地:%s", why)
+	}
 	if why := schCompactWaiveRefusal(nil, errors.New("daemon 没响应")); !strings.Contains(why, "daemon 没响应") {
 		t.Errorf("读不到页面不能当成落不了地:%q", why)
 	}
@@ -373,5 +379,42 @@ func TestZoneArrangeKeepsMultiPinWireTrees(t *testing.T) {
 				t.Fatalf("%s 两脚都是导线,terms 应为空数组而不是 null", g.Designator)
 			}
 		}
+	}
+}
+
+// 一棵树画到一半失败:已画的线删掉并回读确认,不留半截导线。
+func TestDrawPlannedWiresRemovesAHalfDrawnTree(t *testing.T) {
+	f := &fakeMoveOps{comps: []layoutComp{
+		{Designator: "R1", Pins: []layoutPin{{Number: "2", X: 105, Y: 100}}},
+		{Designator: "U9", Pins: []layoutPin{{Number: "1", X: 495, Y: 500}, {Number: "2", X: 495, Y: 520}}},
+	}, polyFailAfter: 1}
+	tree := moveWireTree{Name: "T", Pins: map[string][2]float64{"R1:2": {105, 100}, "U9:1": {495, 500}, "U9:2": {495, 520}},
+		Lines: [][][2]float64{{{105, 100}, {105, 500}, {495, 500}}, {{495, 500}, {495, 520}}}}
+	drawn, notes := drawPlannedWires(f, []moveWireTree{tree}, 0)
+	if len(drawn) != 0 || len(notes) != 1 {
+		t.Fatalf("失败的树不该算画回:drawn=%v notes=%v", drawn, notes)
+	}
+	if segs, _, _ := f.wireSnapshot(); len(segs) != 0 {
+		t.Fatalf("半画的导线还在页面上:%v", segs)
+	}
+	if f.calls("delete poly-1") != 1 || f.calls("present left=0") != 1 {
+		t.Fatalf("没有删除并回读:%v", f.log)
+	}
+}
+
+// 平台报失败但线其实落了(超时):重试前复读页面,不再画第二根。
+func TestDrawPlannedWiresDoesNotDoubleALandedLine(t *testing.T) {
+	f := &fakeMoveOps{comps: []layoutComp{
+		{Designator: "R1", Pins: []layoutPin{{Number: "2", X: 105, Y: 100}}},
+		{Designator: "U9", Pins: []layoutPin{{Number: "1", X: 495, Y: 500}}},
+	}, polyLandsAnyway: 1}
+	tree := moveWireTree{Name: "T", Pins: map[string][2]float64{"R1:2": {105, 100}, "U9:1": {495, 500}},
+		Lines: [][][2]float64{{{105, 100}, {105, 500}, {495, 500}}}}
+	drawn, notes := drawPlannedWires(f, []moveWireTree{tree}, 0)
+	if len(notes) != 0 || len(drawn) != 2 {
+		t.Fatalf("线已落地,该算画回:drawn=%v notes=%v", drawn, notes)
+	}
+	if len(f.polylines) != 1 {
+		t.Fatalf("同一条线画了 %d 次", len(f.polylines))
 	}
 }
