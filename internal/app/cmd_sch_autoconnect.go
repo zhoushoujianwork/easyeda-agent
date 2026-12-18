@@ -435,11 +435,15 @@ func predictedFlagTextBand(x, y float64, body layoutBBox, canonicalKind, directi
 	}
 	l := 6 * float64(len(net))
 	const h = 12.0
+	if direction == "left" || direction == "right" {
+		family := "ground"
+		switch canonicalKind {
+		case "power", "vcc", "vdd":
+			family = "power"
+		}
+		return sideFlagTextBand(family, direction, x, y, l, h)
+	}
 	switch direction {
-	case "right": // 符号在锚右,文字在锚左侧线上方
-		return &layoutBBox{MinX: x - l, MinY: y, MaxX: x, MaxY: y + h}
-	case "left":
-		return &layoutBBox{MinX: x, MinY: y, MaxX: x + l, MaxY: y + h}
 	case "up": // 符号在锚上方,文字在符号顶上居中
 		return &layoutBBox{MinX: x - l/2, MinY: body.MaxY, MaxX: x + l/2, MaxY: body.MaxY + h}
 	case "down":

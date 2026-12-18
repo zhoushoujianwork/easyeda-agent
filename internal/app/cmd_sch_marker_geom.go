@@ -302,6 +302,31 @@ func flagDirectionOf(family string, rot float64) (string, bool) {
 	return "", false
 }
 
+// sideFlagTextBand is the name of a power or ground flag lying on its side
+// (pointing left or right). Every such name is turned upright (Name rot 90) on
+// the stub's axis, beyond the symbol's outer end — read from the page source of
+// two DEV runs (2026-12-17), anchor X,Y in Y-up page units:
+//   - power, pointing left (rot 90):  text at X−10, CENTER_BOTTOM → grows outward
+//   - power, pointing right (rot 270): text at X+10, CENTER_TOP   → grows outward
+//   - ground, pointing left (rot 270): text centred at X−25 (CENTER_MIDDLE)
+//   - ground, pointing right (rot 90): text centred at X+25
+// The older estimate put the name lying flat on the pin side above the stub, so
+// two 5V flags 20 apart (names "USB_5V", vertical, crossing) reported nothing.
+// l and h keep the conservative 6/char × 12 ruler of the upright flags.
+func sideFlagTextBand(family, dir string, x, y, l, h float64) *layoutBBox {
+	switch {
+	case family == "power" && dir == "left":
+		return &layoutBBox{MinX: x - 10 - h, MinY: y - l/2, MaxX: x - 10, MaxY: y + l/2}
+	case family == "power" && dir == "right":
+		return &layoutBBox{MinX: x + 10, MinY: y - l/2, MaxX: x + 10 + h, MaxY: y + l/2}
+	case family == "ground" && dir == "left":
+		return &layoutBBox{MinX: x - 25 - h/2, MinY: y - l/2, MaxX: x - 25 + h/2, MaxY: y + l/2}
+	case family == "ground" && dir == "right":
+		return &layoutBBox{MinX: x + 25 - h/2, MinY: y - l/2, MaxX: x + 25 + h/2, MaxY: y + l/2}
+	}
+	return nil
+}
+
 // flagTextBand 估算 netflag 的**文字带**:平台 getPrimitivesBBox 只包旗符号本体
 // (实测 2026-08-12:GND 旗 bbox 10×21,"GND" 文字不在内)——两支旗符号相切、
 // 文字互叠时 overlap=0,check 静默(用户肉眼抓出 U2 双 GND pin 挤成一坨)。
@@ -341,14 +366,12 @@ func flagTextBand(c layoutComp) *layoutBBox {
 	if c.ComponentType != "netflag" || c.Rotation == nil {
 		return nil
 	}
-	family := ""
-	switch tidyNetClass(c.Net) {
-	case "power":
-		family = "power"
-	case "ground":
+	// 旗的符号族看网名只分得出地:电源旗常挂在 USB_5V、USB5V_LDO 这类网名上,
+	// 网名判成 signal 时过去直接不算文字带,两支相邻的 5V 旗名字竖排叠在一起
+	// check 报 0(DEV 2026-12-17 两次复现)。netflag 只有电源/地两族,不是地就是电源。
+	family := "power"
+	if tidyNetClass(c.Net) == "ground" {
 		family = "ground"
-	default:
-		return nil
 	}
 	dir, ok := flagDirectionOf(family, *c.Rotation)
 	if !ok {
@@ -356,11 +379,10 @@ func flagTextBand(c layoutComp) *layoutBBox {
 	}
 	l := 6 * float64(len(c.Net))
 	const h = 12.0
+	if dir == "left" || dir == "right" {
+		return sideFlagTextBand(family, dir, c.X, c.Y, l, h)
+	}
 	switch dir {
-	case "right": // 符号在锚右,文字在锚左侧(pin 方向)线上方
-		return &layoutBBox{MinX: c.X - l, MinY: c.Y, MaxX: c.X, MaxY: c.Y + h}
-	case "left":
-		return &layoutBBox{MinX: c.X, MinY: c.Y, MaxX: c.X + l, MaxY: c.Y + h}
 	case "up": // 符号在锚上方,文字在符号顶上居中
 		return &layoutBBox{MinX: c.X - l/2, MinY: c.BBox.MaxY, MaxX: c.X + l/2, MaxY: c.BBox.MaxY + h}
 	case "down":
