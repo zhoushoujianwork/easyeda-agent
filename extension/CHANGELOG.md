@@ -2,7 +2,17 @@
 
 ## [Unreleased]
 
-- `project.delete_preview` / `project.delete`：补充 `hostVersion`、`hostStatus`（`unsupported|unknown`）与 `reason: HOST_DELETE_PROJECT_NOOP`；对已记录的 no-op 宿主版本（`4.1.78`、`4.1.128`），`--dry-run` 标为 `supported:false` 并给出在工程列表手动删除的提示，实际删除仍尝试一次，宿主返回非 `true` 或目标仍在时亦报告 `hostStatus:unsupported` 与手动删除提示，CLI 在 `officialReturn=false` 时在既有 fail-closed 错误中附加工程列表手动删除提示（#496）。
+## [1.27.0] - 2026-12-18
+
+- 连接器：`sch group-move` 带电源/地旗整体移动时，宿主自行带回或原地更新的 Name 属性不再误报 `ok:false`；隐藏网名载体只核对重建线仍是同一网络，真丢失仍报 partial（#515，修 #514）。
+- `project.delete_preview` / `project.delete`：补充 `hostVersion`、`hostStatus`（`unsupported|unknown`）与 `reason: HOST_DELETE_PROJECT_NOOP`；对已记录的 no-op 宿主版本（`4.1.78`、`4.1.128`），`--dry-run` 标为 `supported:false` 并给出在工程列表手动删除的提示，实际删除仍尝试一次，宿主返回非 `true` 或目标仍在时亦报告 `hostStatus:unsupported` 与手动删除提示，CLI 在 `officialReturn=false` 时在既有 fail-closed 错误中附加工程列表手动删除提示（#499，修 #496）。
+- 安全：外部布线器的输入/输出路径改走环境变量 `EASYEDA_ROUTER_IN/OUT`，不再拼进 shell；daemon `/eda` WebSocket 只接受嘉立创域名及子域和无 Origin 的连接，`EASYEDA_CONNECTOR_ORIGINS` 可追加（#512，修 #510）。
+- 未知命令和参数给出最接近的候选（#503，修 #462）。
+- `lib datasheet` 能打开只设所有者密码的 AES-256 加密手册（如 CH224Q/CH224A，#505，修 #467）；`pcb net-path` 对直边多边形焊盘按精确轮廓判定接触（#505，修 #473）。
+- 紧凑布局：原理图画完后 `sch check` 提示下一步，本页没落地紧凑布局算作不通过项并以非 0 退出，可用 `sch compact-waive` 书面豁免；`sch save`/`sch read` 同样提示；保留区内直连导线；`zone-arrange` 加 `--out`；Skill 写全命令（#504、#506–#509、#511，只有自动测试，未现场验收）。
+- 原理图检查能看见横放电源旗的名字重叠（#513，只有自动测试）。
+- 已知限制：带网络标签的导线经 `sch group-move` 移动并保存重载后，可能多出一个同名可见 Name（网络不受影响），跟进 #516。
+- 连接器运行时有变化（#499、#515），按中版本发布；定向现场验收与独立复核见 `docs/releases/evidence/v1.27.0/`，完整设计 E2E 延期 follow-up。
 
 ## [1.26.2] - 2026-12-15
 
