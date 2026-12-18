@@ -527,6 +527,73 @@ test('legacy group-move re-places a net label on the recreated wire', async t =>
 	assert.equal(out.result.partial,undefined);
 });
 
+// #514: a power-flag stub's Name is host-managed. After wire.create(…, net) the
+// host brings it back or updates it in place, so no NEW attribute appears; the
+// finished move must not come back partial. A Name that is really gone must.
+function installLabelMove(t: {after:(f:()=>void)=>void}, opts: {visible:boolean; host:'recreate'|'update-in-place'|'lose'; wireNet?:string}) {
+	const fx=installLegacyScene(t,[{id:'h',line:H}]);
+	const globals=globalThis as any;
+	const prevTypes=globals.EDMT_EditorDocumentType;
+	globals.EDMT_EditorDocumentType={HOME:-1,BLANK:0,SCHEMATIC_PAGE:1,PCB:3};
+	t.after(()=>{globals.EDMT_EditorDocumentType=prevTypes;});
+	const api=globals.eda;
+	api.dmt_Project={getCurrentProjectInfo:async()=>({uuid:'project'})};
+	api.dmt_SelectControl={getCurrentDocumentInfo:async()=>({uuid:'page',tabId:'tab',documentType:1})};
+	const attr=(id:string,parent:string,x:number,y:number,visible:boolean):any=>new Proxy({},{get:(_t,k)=>String(k).startsWith('getState_')?()=>({PrimitiveId:id,ParentPrimitiveId:parent,Key:'Name',Value:'USB_5V',X:x,Y:y,ValueVisible:visible,KeyVisible:false} as Record<string,unknown>)[String(k).replace('getState_','')]??null:undefined});
+	let attrs:any[]=[attr('old-name','h',-20,20,opts.visible)];
+	const originalCreate=api.sch_PrimitiveWire.create;
+	api.sch_PrimitiveWire.create=async(points:number[],net?:string)=>{
+		const w=await originalCreate(points);
+		attrs=attrs.filter(a=>a.getState_ParentPrimitiveId()!=='h');
+		if(opts.host!=='lose') attrs.push(attr('auto-name','new',-10,40,false));
+		return {...w,getState_Net:()=>opts.wireNet??net};
+	};
+	let creates=0;
+	api.sch_PrimitiveAttribute={
+		getAll:async()=>attrs,
+		createNetLabel:async(x:number,y:number)=>{
+			creates++;
+			if(opts.host==='update-in-place') attrs=attrs.map(a=>a.getState_PrimitiveId()==='auto-name'?attr('auto-name','new',x,y,true):a);
+			return undefined;
+		},
+	};
+	api.sch_PrimitiveWire.get=async(id:string)=>({getState_PrimitiveId:()=>id,getState_Net:()=> 'USB_5V'});
+	return {fx,creates:()=>creates};
+}
+
+test('group-move keeps a hidden flag-stub Name without creating a label (#514)', async t => {
+	const m=installLabelMove(t,{visible:false,host:'recreate'});
+	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
+	assert.equal(out.result.partial,undefined);
+	assert.equal(out.result.movedLabels.length,1);
+	assert.equal(out.result.movedLabels[0].hidden,true);
+	assert.equal(m.creates(),0,'a hidden carrier is never redrawn as a visible label');
+});
+
+test('group-move accepts a visible label the host updated in place (#514)', async t => {
+	const m=installLabelMove(t,{visible:true,host:'update-in-place'});
+	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
+	assert.equal(out.result.partial,undefined);
+	assert.equal(out.result.movedLabels[0].updatedInPlace,true);
+	assert.equal(out.result.movedLabels[0].primitiveId,'auto-name');
+	assert.equal(m.creates(),1);
+});
+
+test('group-move still reports a lost Name as partial (#514)', async t => {
+	installLabelMove(t,{visible:true,host:'lose'});
+	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
+	assert.equal(out.result.partial,true);
+	assert.equal(out.result.labelFailures.length,1);
+	assert.match(String(out.result.labelFailures[0].error),/found 0/);
+});
+
+test('group-move reports a hidden Name lost with the wire net as partial (#514)', async t => {
+	installLabelMove(t,{visible:false,host:'lose',wireNet:''});
+	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
+	assert.equal(out.result.partial,true);
+	assert.match(String(out.result.labelFailures[0].error),/Hidden Name/);
+});
+
 test('legacy group-move preserves simple single-segment translation',async t=>{
 	const fx=installLegacyScene(t,[{id:'h',line:H}]);
 	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});

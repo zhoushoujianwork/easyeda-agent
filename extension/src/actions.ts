@@ -3859,7 +3859,7 @@ const schematicGroupMove: Handler = async (payload) => {
 	// takes it along and wire.create(…, net) does not draw it back, so a moved
 	// stub came out nameless (live 2026-10-17, crystal tile XTAL_P/XTAL_N). Record
 	// each moved wire's labels first and re-place them on the recreated wire.
-	const labelsByWire = new Map<string, Array<{ x: number; y: number; net: string }>>();
+	const labelsByWire = new Map<string, Array<{ x: number; y: number; net: string; visible: boolean }>>();
 	const movedLabels: Array<Record<string, unknown>> = [];
 	const labelFailures: Array<Record<string, unknown>> = [];
 	if ([...wantIds].some(id => allWires.some(w => w.getState_PrimitiveId() === id))) {
@@ -3873,7 +3873,7 @@ const schematicGroupMove: Handler = async (payload) => {
 				throw new ActionError(ErrorCodes.INVALID_STATE, `group-move: net label on wire ${parent} has no readable position — aborted BEFORE any mutation.`);
 			}
 			const list = labelsByWire.get(parent) ?? [];
-			list.push({ x, y, net: String(a.getState_Value() ?? '') });
+			list.push({ x, y, net: String(a.getState_Value() ?? ''), visible: a.getState_ValueVisible?.() === true });
 			labelsByWire.set(parent, list);
 		}
 	}
@@ -3897,10 +3897,9 @@ const schematicGroupMove: Handler = async (payload) => {
 		if (!created) throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `group-move: recreating wire ${id} returned no primitive (original was deleted).`);
 		movedWires.push({ oldPrimitiveId: id, newPrimitiveId: created.getState_PrimitiveId(), net });
 		for (const label of labelsByWire.get(id) ?? []) {
-			const placed = await createVerifiedNetLabel(label.x + dx, label.y + dy, label.net, created.getState_PrimitiveId());
-			const r = placed.result as Record<string, unknown>;
-			if (r.verified === true) movedLabels.push({ wire: created.getState_PrimitiveId(), net: label.net, primitiveId: r.primitiveId });
-			else labelFailures.push({ wire: created.getState_PrimitiveId(), net: label.net, x: label.x + dx, y: label.y + dy, error: r.error });
+			const r = await replaceMovedWireLabel(created, { x: label.x + dx, y: label.y + dy, net: label.net, visible: label.visible });
+			if (r.verified === true) movedLabels.push({ wire: created.getState_PrimitiveId(), net: label.net, ...r.label });
+			else labelFailures.push({ wire: created.getState_PrimitiveId(), net: label.net, x: label.x + dx, y: label.y + dy, visible: label.visible, error: r.error });
 		}
 	}
 
@@ -3927,6 +3926,52 @@ const schematicGroupMove: Handler = async (payload) => {
 		},
 	};
 };
+
+// Re-place one Name attribute of a wire that group-move deleted and recreated.
+// The host may bring the Name back by itself (a flag stub's net-name carrier
+// is host-managed, often hidden) or update an existing one in place, so a
+// strict "one NEW attribute" check reported a finished move as failed (#514).
+// Accept only what a fresh readback proves on the recreated wire; a Name that
+// is really gone still comes back unverified.
+async function replaceMovedWireLabel(
+	wire: { getState_PrimitiveId(): string; getState_Net?(): unknown },
+	want: { x: number; y: number; net: string; visible: boolean },
+): Promise<{ verified: boolean; label?: Record<string, unknown>; error?: unknown }> {
+	const wireId = wire.getState_PrimitiveId();
+	const namesOnWire = async () => {
+		const all = await eda.sch_PrimitiveAttribute.getAll();
+		if (!Array.isArray(all)) throw new Error('Attribute inventory unavailable after recreating the wire.');
+		return all.filter(a => a.getState_ParentPrimitiveId?.() === wireId && a.getState_Key() === 'Name' && a.getState_Value() === want.net);
+	};
+	const visibleAtTarget = (a: Awaited<ReturnType<typeof namesOnWire>>[number]) => a.getState_ValueVisible?.() === true
+		&& a.getState_X() === want.x && a.getState_Y() === want.y;
+	try {
+		const existing = await namesOnWire();
+		if (!want.visible) {
+			// A hidden net-name carrier is not a drawn label: what must survive is
+			// the wire's network, carried by the recreated wire or its own Name.
+			if (existing.length > 0) return { verified: true, label: { primitiveId: existing[0].getState_PrimitiveId(), hidden: true, recreatedByHost: true } };
+			if (wire.getState_Net?.() === want.net) return { verified: true, label: { primitiveId: null, hidden: true, carriedByWireNet: true } };
+			return { verified: false, error: `Hidden Name "${want.net}" is gone and the recreated wire reports net ${String(wire.getState_Net?.() ?? null)}.` };
+		}
+		if (existing.length === 1 && visibleAtTarget(existing[0])) {
+			return { verified: true, label: { primitiveId: existing[0].getState_PrimitiveId(), recreatedByHost: true } };
+		}
+		const placed = await createVerifiedNetLabel(want.x, want.y, want.net, wireId);
+		const r = placed.result as Record<string, unknown>;
+		if (r.verified === true) return { verified: true, label: { primitiveId: r.primitiveId } };
+		// No NEW attribute: the host may have updated the wire's existing Name in
+		// place. Only a single visible Name of this net at the target counts.
+		const after = await namesOnWire();
+		if (after.length === 1 && visibleAtTarget(after[0])) {
+			return { verified: true, label: { primitiveId: after[0].getState_PrimitiveId(), updatedInPlace: true } };
+		}
+		return { verified: false, error: r.error };
+	}
+	catch (err) {
+		return { verified: false, error: describeThrown(err) };
+	}
+}
 
 // ─── Net flags ────────────────────────────────────────────────────────
 
