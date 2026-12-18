@@ -1,8 +1,22 @@
 /// <reference types="@jlceda/pro-api-types" />
+import { readEasyEdaVersion } from './eda-context';
 import { ActionError, type ActionResult, ErrorCodes } from './protocol';
 import { requireString } from './util';
 
 type Payload = Record<string, unknown>;
+const RECORDED_DELETE_NOOP_VERSIONS = new Set(['4.1.78', '4.1.128']);
+const HOST_DELETE_NOOP_REASON = 'HOST_DELETE_PROJECT_NOOP';
+const MANUAL_PROJECT_LIST_HINT = 'Delete the target project manually in the EasyEDA project list (请在嘉立创EDA工程列表手动删除该工程).';
+
+function readHostVersion(): string | null {
+	const version = readEasyEdaVersion().trim();
+	return version || null;
+}
+
+function isRecordedDeleteNoop(hostVersion: string | null): boolean {
+	return hostVersion !== null && RECORDED_DELETE_NOOP_VERSIONS.has(hostVersion);
+}
+
 function refuse(message: string): never { throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, message); }
 async function inventory(team: string, folder?: string): Promise<string[]> {
 	const ids = await eda.dmt_Project.getAllProjectsUuid(team, folder);
@@ -28,11 +42,29 @@ async function prepare(payload: Payload) {
 /** Read-only preflight; the SDK labels deleteProject internal, so support is explicit. */
 export async function projectDeletePreview(payload: Payload): Promise<ActionResult> {
 	const p = await prepare(payload);
-	return { result: { dryRun: true, deleted: false, preflightVerified: true,
-		supported: typeof eda.dmt_Project.deleteProject === 'function',
-		target: { uuid: p.uuid, friendlyName: p.info.friendlyName, teamUuid: p.info.teamUuid, folderUuid: p.info.folderUuid ?? null },
-		referenceProjectUuid: p.reference.uuid, inventoryCount: p.before.length,
-		note: 'Official SDK deleteProject is internal; runtime support and a fresh post-delete inventory are required. No GUI or script fallback.' } };
+	const apiAvailable = typeof eda.dmt_Project.deleteProject === 'function';
+	const hostVersion = readHostVersion();
+	const knownNoop = isRecordedDeleteNoop(hostVersion);
+	const supported = apiAvailable && !knownNoop;
+	const hostStatus: 'unsupported' | 'unknown' = !apiAvailable || knownNoop ? 'unsupported' : 'unknown';
+	return {
+		result: {
+			dryRun: true,
+			deleted: false,
+			preflightVerified: true,
+			supported,
+			hostVersion,
+			hostStatus,
+			...(knownNoop ? { reason: HOST_DELETE_NOOP_REASON, nextStep: MANUAL_PROJECT_LIST_HINT } : {}),
+			target: { uuid: p.uuid, friendlyName: p.info.friendlyName, teamUuid: p.info.teamUuid, folderUuid: p.info.folderUuid ?? null },
+			referenceProjectUuid: p.reference.uuid,
+			inventoryCount: p.before.length,
+			note: knownNoop
+				? `Official SDK deleteProject is internal and is a recorded no-op on EasyEDA ${hostVersion}. ${MANUAL_PROJECT_LIST_HINT} No GUI or script fallback.`
+				: 'Official SDK deleteProject is internal; runtime support and a fresh post-delete inventory are required. No GUI or script fallback.',
+		},
+		...(knownNoop ? { warnings: [MANUAL_PROJECT_LIST_HINT] } : {}),
+	};
 }
 
 /** Delete exactly one explicitly confirmed project; never replay an uncertain call. */
@@ -42,6 +74,7 @@ export async function projectDelete(payload: Payload): Promise<ActionResult> {
 	if (typeof eda.dmt_Project.deleteProject !== 'function')
 		throw new ActionError(ErrorCodes.EDA_API_UNAVAILABLE, 'Official internal deleteProject API is unavailable; no deletion attempted.');
 	const p = await prepare(payload);
+	const hostVersion = readHostVersion();
 	// Recheck reference identity immediately before the only mutation.
 	if ((await eda.dmt_Project.getCurrentProjectInfo())?.uuid !== p.reference.uuid) refuse('Reference project changed before deletion.');
 	let returned: unknown, callError: string | null = null;
@@ -54,13 +87,50 @@ export async function projectDelete(payload: Payload): Promise<ActionResult> {
 		const removed = p.before.filter(id => !after.includes(id));
 		const verified = !after.includes(p.uuid) && !targetAfter && referenceAfter?.uuid === p.reference.uuid
 			&& removed.length === 1 && removed[0] === p.uuid;
-		return { result: { uuid: p.uuid, friendlyName: p.info.friendlyName, teamUuid: p.info.teamUuid,
-			deleted: verified ? true : null, verified, partial: !verified, officialReturn: returned ?? null, callError,
-			beforeCount: p.before.length, afterCount: after.length, removed, referenceProjectUuid: referenceAfter?.uuid ?? null },
-		warnings: verified ? [] : ['Deletion was attempted once but readback is incomplete or mismatched. Preserve evidence; do not retry blindly.'] };
+		const hostNoop = !verified && (returned !== true || after.includes(p.uuid) || Boolean(targetAfter));
+		const warnings = verified
+			? []
+			: hostNoop
+				? [`Deletion was attempted once (officialReturn=${String(returned ?? null)}), but the host did not delete the target project. ${MANUAL_PROJECT_LIST_HINT} Preserve evidence; do not retry blindly.`]
+				: ['Deletion was attempted once but readback is incomplete or mismatched. Preserve evidence; do not retry blindly.'];
+		return {
+			result: {
+				uuid: p.uuid,
+				friendlyName: p.info.friendlyName,
+				teamUuid: p.info.teamUuid,
+				deleted: verified ? true : null,
+				verified,
+				partial: !verified,
+				officialReturn: returned ?? null,
+				callError,
+				hostVersion,
+				...(hostNoop ? { hostStatus: 'unsupported', reason: HOST_DELETE_NOOP_REASON, nextStep: MANUAL_PROJECT_LIST_HINT } : {}),
+				beforeCount: p.before.length,
+				afterCount: after.length,
+				removed,
+				referenceProjectUuid: referenceAfter?.uuid ?? null,
+			},
+			warnings,
+		};
 	}
 	catch (error) {
-		return { result: { uuid: p.uuid, deleted: null, verified: false, partial: true, officialReturn: returned ?? null, callError },
-			warnings: [`Post-delete verification failed: ${String(error)}. Do not retry blindly.`] };
+		const hostNoop = returned !== true;
+		return {
+			result: {
+				uuid: p.uuid,
+				deleted: null,
+				verified: false,
+				partial: true,
+				officialReturn: returned ?? null,
+				callError,
+				hostVersion,
+				...(hostNoop ? { hostStatus: 'unsupported', reason: HOST_DELETE_NOOP_REASON, nextStep: MANUAL_PROJECT_LIST_HINT } : {}),
+			},
+			warnings: [
+				hostNoop
+					? `Post-delete verification failed (officialReturn=${String(returned ?? null)}): ${String(error)}. ${MANUAL_PROJECT_LIST_HINT} Do not retry blindly.`
+					: `Post-delete verification failed: ${String(error)}. Do not retry blindly.`,
+			],
+		};
 	}
 }

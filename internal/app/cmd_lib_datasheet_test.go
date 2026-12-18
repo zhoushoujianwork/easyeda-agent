@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	pdfapi "github.com/pdfcpu/pdfcpu/pkg/api"
 )
 
 // minimalPDF builds a small, valid PDF whose pages each show the given lines
@@ -388,4 +391,45 @@ func TestGrepDatasheetLongLineQuotesEveryHit(t *testing.T) {
 	if utf8.RuneCountInString(matches[0].Text) >= utf8.RuneCountInString(line) {
 		t.Fatal("long line was not shortened")
 	}
+}
+
+// #467: LCSC datasheets are often AES-256 (V5/R6) encrypted with an owner
+// password only. They must open with the empty user password.
+func TestExtractDatasheetTextOpensOwnerOnlyAES256(t *testing.T) {
+	plain := minimalPDF([][]string{{"CH224Q PD sink", "CFG1 resistor table"}})
+	encrypted := encryptPDFForTest(t, plain, "", "owner-secret")
+	if !bytes.Contains(encrypted, []byte("/V 5")) && !bytes.Contains(encrypted, []byte("/V5")) {
+		t.Fatalf("fixture is not V5 encrypted")
+	}
+	pages, err := extractDatasheetText(encrypted)
+	if err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	if len(pages) != 1 || !strings.Contains(pages[0].Text, "CFG1 resistor table") {
+		t.Fatalf("pages = %#v", pages)
+	}
+}
+
+func TestExtractDatasheetTextReportsUserPassword(t *testing.T) {
+	encrypted := encryptPDFForTest(t, minimalPDF([][]string{{"secret"}}), "open-me", "owner-secret")
+	_, err := extractDatasheetText(encrypted)
+	if err == nil || !strings.Contains(err.Error(), "needs a password") {
+		t.Fatalf("want password error, got %v", err)
+	}
+}
+
+func encryptPDFForTest(t *testing.T, plain []byte, userPW, ownerPW string) []byte {
+	t.Helper()
+	conf, err := pdfapi.LoadConfiguration(pdfapi.ConfigurationOptions{Mode: pdfapi.ConfigurationModeStateless})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf.UserPW, conf.OwnerPW = userPW, ownerPW
+	conf.EncryptUsingAES = true
+	conf.EncryptKeyLength = 256
+	var out bytes.Buffer
+	if err := pdfapi.Encrypt(context.Background(), bytes.NewReader(plain), &out, conf); err != nil {
+		t.Fatalf("encrypt fixture: %v", err)
+	}
+	return out.Bytes()
 }

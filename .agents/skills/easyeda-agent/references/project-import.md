@@ -155,8 +155,12 @@ Web 4.1.71 现场结果（2026-10-13，连接器 1.10.5）：
 核对目标、团队与 API 支持；实际删除再加 `--expected-team <预检团队> --yes`。
 预检与删除为不同的只读/写入动作，不能用 dry-run 绕过确认。官方方法 `dmt_Project.deleteProject`
 在 SDK 中标为 internal，运行时缺失或读回不完整即停止，不用 GUI、debug.exec_js 或直接改库兜底。
-方法存在只证明可调用，不保证宿主实现了删除。Web 4.1.78 现场预检可通过，但官方方法返回
-`false`，真实重载后目标仍存在，当前该宿主的整工程删除未验证成功；不得标为 `live-verified`。
+方法存在只证明可调用，不保证宿主实现了删除。Web 4.1.78 与 EdaDesk 4.1.128 均已记录现场调用返回 `false`
+且工程清单未减少（4.1.128 实测 `beforeCount=105`→`afterCount=105`，`removed=[]`；尚未定位上游根因），不得标为 `live-verified`。
+因此 `project.delete_preview`（`--dry-run`）附加 `hostVersion`、`hostStatus`（`unsupported|unknown`），对已记录的 no-op 版本
+（`4.1.78`、`4.1.128`）直接报告 `supported:false`、`reason:HOST_DELETE_PROJECT_NOOP` 与工程列表手动删除提示，未知宿主版本保留 `hostStatus:unknown`；
+`project.delete` 仍只尝试一次，若宿主返回非 `true` 或目标仍在，结果保留 `deleted:null`、`verified:false`、`partial:true`，
+附带 `hostVersion`、`hostStatus:unsupported`、`reason:HOST_DELETE_PROJECT_NOOP` 与工程列表手动删除提示，CLI 在 `officialReturn=false` 时同步提示到嘉立创 EDA 工程列表手动删除。
 删除只发一次，要求 deleted:true、verified:true、partial:false；仍须真实重载后重新查工程清单。
 关闭标签、删除本地最近记录或清空 Board 不等于删除云端工程；SDK 删除不等于已证明回收站永久清空。
 共享 daemon 不支持新动作时，保留原实例，只能使用显式隔离验收服务及获准的连接器环境更新，

@@ -169,7 +169,9 @@ func TestBoardPadProjectionKeepsRelativeDimensionsAndRoutingBoundary(t *testing.
 	}
 	var parsed pcbPadP
 	err := parseNetPathPadShape(map[string]any{"shape": []any{"POLYGON", []any{0.0, 0.0, "L", 1.0, 0.0, 0.0, 1.0}}}, &parsed, "pad")
-	if err != nil || parsed.ShapeOK || !strings.Contains(parsed.ShapeIssue, "not supported") {
+	// A straight-edged POLYGON stays out of the width/height shape path
+	// (ShapeOK false) and is carried as exact contours instead (#473).
+	if err != nil || parsed.ShapeOK || !parsed.exactPolygon() || parsed.ShapeIssue != "" {
 		t.Fatalf("routing boundary changed: %+v err=%v", parsed, err)
 	}
 }

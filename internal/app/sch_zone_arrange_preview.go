@@ -54,6 +54,9 @@ func zoneArrangeSceneHash(zones map[string]*schZoneClaim, comps []layoutComp, wi
 	for i := range cs {
 		pins := make([]layoutPin, len(cs[i].Pins))
 		copy(pins, cs[i].Pins)
+		for j := range pins {
+			pins[j].Rotation = nil // like the wire net names below: the hash predates it
+		}
 		sort.SliceStable(pins, func(a, b int) bool {
 			if pins[a].Number != pins[b].Number {
 				return pins[a].Number < pins[b].Number
@@ -187,15 +190,18 @@ func pinsOfPlan(plan *zoneArrangeOut) *zoneArrangePins {
 	return p
 }
 
-// samePlan compares what would be written: the per-zone shapes and the
-// placement. Both sides go through the same marshal, so equal plans give
+// samePlan compares what would be written: the per-zone shapes, the placement,
+// and what becomes of each plain wire (kept ones point by point). Both sides go through the same marshal, so equal plans give
 // equal bytes.
 func samePlan(a, b *zoneArrangeOut) (bool, error) {
 	pick := func(o *zoneArrangeOut) ([]byte, error) {
 		return json.Marshal(struct {
-			Zones   []zoneArrangeZoneOut
-			Arrange zaResult
-		}{o.Zones, o.Arrange})
+			Zones     []zoneArrangeZoneOut
+			Arrange   zaResult
+			Decoupled []zaDecoupledNet
+			Kept      []zaKeptWire
+			Fallbacks []zaWireFallback
+		}{o.Zones, o.Arrange, o.Decoupled, o.KeptWires, o.WireFallbacks})
 	}
 	x, err := pick(a)
 	if err != nil {

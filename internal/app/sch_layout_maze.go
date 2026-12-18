@@ -84,6 +84,11 @@ type schematicRoutingContext struct {
 	requiredConnections []schematicRequiredConnection
 	requiredJoin        *schematicRequiredConnection
 	namingProbes        map[string]libNamingProbeMemo
+	// edgeOK, when set, also has to accept every searched edge: a caller whose
+	// obstacles are not all in the plan (markers known only by bbox, a frame the
+	// wire must stay in) keeps the search out of them instead of having finished
+	// routes refused one by one.
+	edgeOK func(a, b [2]float64) bool
 }
 
 func (c *schematicRoutingContext) beginReroute() bool {
@@ -507,7 +512,7 @@ func mazeEdgeValid(p *powerLayoutPlan, net string, from, to mazeState, routing *
 		routing.observe(err)
 		return false
 	}
-	return true
+	return routing.edgeOK == nil || routing.edgeOK(a, b)
 }
 
 // Validate only the proposed edge against the already-valid immutable base.

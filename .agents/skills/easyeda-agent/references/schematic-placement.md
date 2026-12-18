@@ -136,15 +136,16 @@ easyeda sch power-layout --from geometry.json --doc <page-uuid> \
 |---|---|
 | 整簇刚移 | `sch group-move --group <id> --dx … --dy …`；多个相关子组用 `--groups` 一次移动，携带局部线和标记 |
 | 组/区/页整理 | `sch group tidy`、`sch zone tidy/relayout/move`、`sch sheet tidy`；tidy/relayout 默认规划，`--apply` 执行 |
-| 已有功能区重新排布 | `sch zone-arrange --json`，A4 范围；`--pins` 固定指定区的位置；`--apply` 会清扫并重建连接，须审阅计划；`--apply --plan <json>` 只落地审阅过的那一份（页面版本或重算结果不一致即拒绝） |
+| 已有功能区重新排布 | `sch zone-arrange --json`，A4 范围；`--pins` 固定指定区的位置；`--apply` 会清扫并重建连接，须审阅计划；`--apply --plan <json>` 只落地审阅过的那一份（页面版本或重算结果不一致即拒绝）。`--decouple-wires`：引脚同在一个区的直连保留为导线并按新位置重画（画不通的改端口，见方案 `wireFallbacks`），跨区的改网络端口；全部改端口用 `--decouple-all-wires` |
 | 按旧 spec 摆放未连线器件 | `sch autolayout --spec layout.json --dry-run`；只移动已存在器件，不创建设计缺件 |
 | 未连线散件填空 | `sch autoplace-free --dry-run`；`--designators` 限定器件，`--all` 重排整页，仅移动器件 |
 | 局部对齐 | `sch align/distribute` 只动器件；部分覆盖虚拟组会拒绝，不能借此拆散已接线 Lib |
 | 清理标记拥挤 | `sch destagger` 默认预览，`--apply` 携带桩线处理，不能只挪 flag |
 
 **原理图阶段末的紧凑整理**不另设一键写入命令：先用 `sch layout-lint`/`sch layout-score`
-找重叠、松散和留白过大的功能区，再回到源数据重算紧凑候选（`sch zone-arrange --json` 审阅计划后
-`--apply --plan <json>` 只落地审阅过的那份），保存重载后回读对账。PCB 侧对应命令是 `pcb tidy`。
+找重叠、松散和留白过大的功能区，再回到源数据重算紧凑候选（`sch zone-arrange --auto-group --decouple-wires
+--out zone-plan.json` 审阅方案后，同参数加 `--apply --plan zone-plan.json` 只落地审阅过的那份），重载后回读对账。
+不带 `--auto-group` 时页面必须已有虚拟组或 zone 认领，Agent 直接画的页通常没有，会被拒绝。PCB 侧对应命令是 `pcb tidy`。
 
 `group` 是按页面持久化的虚拟组，不是平台原生分组。成员以位号登记，位号迁移通过
 `sch designators plan` 同步。`group list`/`zones status` 可查名称、成员和失效引用。

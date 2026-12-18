@@ -111,6 +111,12 @@ func zaDecoupleWires(comps []layoutComp, wires []schGroupWire) ([]layoutComp, []
 // still shows two, the netlist decides — the tree takes the net its pins are
 // on, provided they agree and it is one of the names written on the wires.
 func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, src zaNetSource) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
+	return zaDecoupleWiresExcept(comps, wires, src, nil)
+}
+
+// zaDecoupleWiresExcept is zaDecoupleWiresIn leaving alone the trees the plan
+// keeps as drawn wires (zaWireTreeKey of their pins).
+func zaDecoupleWiresExcept(comps []layoutComp, wires []schGroupWire, src zaNetSource, keep map[string]bool) ([]layoutComp, []schGroupWire, []zaDecoupledNet) {
 	projectNets := src.project
 	roots := tidyWireRoots(wires)
 	type pinOn struct {
@@ -196,6 +202,15 @@ func zaDecoupleWiresIn(comps []layoutComp, wires []schGroupWire, src zaNetSource
 		real := false
 		for _, p := range t.pins {
 			real = real || !zaIsShortPart(p.desig)
+		}
+		if len(keep) > 0 {
+			refs := make([]string, len(t.pins))
+			for i, p := range t.pins {
+				refs[i] = p.desig + ":" + p.pin.Number
+			}
+			if keep[zaWireTreeKey(refs)] {
+				continue
+			}
 		}
 		if t.ok && real { // a tree that joins only short symbols has no part to rebuild from
 			cand = append(cand, t)
@@ -367,23 +382,28 @@ func zaRegisterAutoGroups(st *pcbStageState, docUUID string, out *zoneArrangeOut
 	// The apply swept every wire on the planned parts and rebuilt each pin's
 	// connection through its own flag or port — decoupled wires and shared power
 	// stubs alike (live ceshi P1: the LDO's capacitors, wired to U1 before, came
-	// back joined by +5V/+3V3 flags). Every group it laid out is label-joined.
+	// back joined by +5V/+3V3 flags). Every group it laid out is label-joined,
+	// except a zone whose parts reach their core over the wires the plan kept.
 	decoupled := map[string]bool{}
+	wireJoined := map[string]bool{}
 	for _, z := range out.Zones {
 		for _, g := range z.Groups {
+			wireJoined[strings.ToUpper(g.Designator)] = z.WireJoined
 			decoupled[strings.ToUpper(g.Designator)] = true
 		}
 	}
 	touches := func(members []string) bool {
 		for _, m := range members {
-			if decoupled[strings.ToUpper(m)] {
+			if d := strings.ToUpper(m); decoupled[d] && !wireJoined[d] {
 				return true
 			}
 		}
 		return false
 	}
 	for _, g := range groups {
-		if g != nil && touches(g.Members) {
+		// A block instance is judged as one module across its groups, and the wires
+		// between those groups' zones are ports now.
+		if g != nil && (touches(g.Members) || (g.Instance != "" && len(g.Members) > 0 && decoupled[strings.ToUpper(g.Members[0])])) {
 			g.LabelJoined = true
 		}
 	}

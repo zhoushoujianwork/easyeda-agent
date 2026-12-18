@@ -67,12 +67,12 @@ func TestZoneArrangeSceneFilePlansLikeTheLiveRead(t *testing.T) {
 	if in.wireRead != schWireReadScene || in.project != "ceshi" {
 		t.Fatalf("wireRead=%q project=%q", in.wireRead, in.project)
 	}
-	got, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, false)
+	got, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleNone)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want, _, err := planZoneArrangeInput(zaInput{project: "ceshi", comps: comps, wires: wires, wireRead: schWireReadScene,
-		noteSizes: map[string]zoneNoteSize{}}, defaultPartitionOpts(), nil, zaAutoReq{On: true}, false)
+		noteSizes: map[string]zoneNoteSize{}}, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleNone)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestZoneArrangeSceneFilePlansLikeTheLiveRead(t *testing.T) {
 	if got.PageSemanticSha256 == "" {
 		t.Fatal("场景规划没有页面版本")
 	}
-	again, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, false)
+	again, _, err := planZoneArrangeInput(in, defaultPartitionOpts(), nil, zaAutoReq{On: true}, zaDecoupleNone)
 	if err != nil || again.PageSemanticSha256 != got.PageSemanticSha256 {
 		t.Fatalf("同一份场景得到不同的页面版本:%v", err)
 	}
@@ -163,5 +163,61 @@ func TestZoneArrangeSceneCommandIsOffline(t *testing.T) {
 		if _, err := run(args...); err == nil || !strings.Contains(err.Error(), "--scene") {
 			t.Fatalf("%v: err=%v", args, err)
 		}
+	}
+}
+
+// --out writes the same plan --json prints, readable as the --apply --plan
+// input, and keeps stdout to the human summary — an agent host that cannot
+// redirect stdout still gets a plan file. It never pairs with --apply.
+func TestZoneArrangeOutWritesTheApplyPlan(t *testing.T) {
+	_, comps, wires := zaP1Scene(t)
+	path := zaSceneFileOf(t, comps, wires, nil)
+	run := func(args ...string) (string, error) {
+		var stdout, stderr bytes.Buffer
+		window := ""
+		cmd := newSchZoneArrangeCmd(&appConfig{}, &window, &stdout, &stderr)
+		cmd.SetArgs(args)
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		err := cmd.Execute()
+		return stdout.String(), err
+	}
+	want, err := run("--scene", path, "--auto-group", "--json")
+	if err != nil {
+		t.Fatalf("json plan: %v", err)
+	}
+	planFile := filepath.Join(t.TempDir(), "zone-plan.json")
+	out, err := run("--scene", path, "--auto-group", "--json", "--out", planFile)
+	if err != nil {
+		t.Fatalf("--out plan: %v", err)
+	}
+	if strings.HasPrefix(strings.TrimSpace(out), "{") || !strings.Contains(out, planFile) {
+		t.Fatalf("stdout should be the summary naming the file:\n%s", out)
+	}
+	got, err := os.ReadFile(planFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("plan file differs from --json output")
+	}
+	plan, err := readZoneArrangePlan(planFile)
+	if err != nil || plan.Verdict != "pass" {
+		t.Fatalf("plan file not an --apply --plan input: %v", err)
+	}
+	if _, err := run("--auto-group", "--apply", "--out", planFile); err == nil || !strings.Contains(err.Error(), "--out") {
+		t.Fatalf("--out with --apply: err=%v", err)
+	}
+}
+
+// The next-step line after a passing --out plan is copied verbatim by agents:
+// it must carry exactly the planning flags --apply --plan checks for.
+func TestZaApplyCommandCarriesPlanningFlags(t *testing.T) {
+	got := zaApplyCommand(true, zaDecoupleCrossZone, "", "zone-plan.json")
+	if got != "easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json" {
+		t.Fatalf("apply command: %s", got)
+	}
+	if got := zaApplyCommand(true, zaDecoupleNone, "g.json", "p.json"); got != "easyeda sch zone-arrange --auto-group --groups g.json --apply --plan p.json" {
+		t.Fatalf("apply command with groups: %s", got)
 	}
 }

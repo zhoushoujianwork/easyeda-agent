@@ -111,7 +111,7 @@ type pcbPadP struct {
 	Hole *pcbHoleGeometry
 	// Contours is the exact straight-edged outline of a POLYGON pad in absolute
 	// board mil. pcb check measures clearance and pad contact on it
-	// (pcbPadCopperTouches); net-path still reports POLYGON as unsupported.
+	// (pcbPadCopperTouches); net-path proves contact on it too (#473).
 	Contours [][][2]float64
 }
 
