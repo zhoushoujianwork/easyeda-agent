@@ -155,8 +155,8 @@ func TestPredictedMarkerBBox_IncludesTextBandLikeSchCheck(t *testing.T) {
 				t.Errorf("%s: 文字带高 %v, want 12", dir, got)
 			}
 		}
-		if dir == "left" || dir == "right" {
-			if got, want := band.MaxX-band.MinX, 6*float64(len("GND")); got != want {
+		if dir == "left" || dir == "right" { // 横放旗的名字竖排(sideFlagTextBand)
+			if got, want := band.MaxY-band.MinY, 6*float64(len("GND")); got != want {
 				t.Errorf("%s: 文字带长 %v, want %v", dir, got, want)
 			}
 		}
