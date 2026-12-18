@@ -487,3 +487,36 @@ func TestActionArtifactPersisted(t *testing.T) {
 		t.Fatalf("name not timestamp-prefixed: %s (%v)", bn, err)
 	}
 }
+
+func dialWithOrigin(t *testing.T, base, origin string) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	h := http.Header{}
+	if origin != "" {
+		h.Set("Origin", origin)
+	}
+	c, _, err := websocket.Dial(ctx, "ws://"+base+"/eda", &websocket.DialOptions{HTTPHeader: h})
+	if err == nil {
+		c.Close(websocket.StatusNormalClosure, "")
+	}
+	return err
+}
+
+// Browsers send Origin on WebSocket handshakes but do not enforce same-origin,
+// so the daemon must reject pages other than the EasyEDA editor (#510).
+func TestConnectorRejectsForeignOrigins(t *testing.T) {
+	t.Setenv(connectorOriginsEnv, "eda.example.test")
+	base, stop := startDaemon(t)
+	defer stop()
+	for _, ok := range []string{"", "https://pro.lceda.cn", "https://pro.easyeda.com", "https://eda.example.test"} {
+		if err := dialWithOrigin(t, base, ok); err != nil {
+			t.Errorf("origin %q rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"https://evil.example", "https://lceda.cn.evil.example", "null", "file://"} {
+		if err := dialWithOrigin(t, base, bad); err == nil {
+			t.Errorf("origin %q accepted", bad)
+		}
+	}
+}
