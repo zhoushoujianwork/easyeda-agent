@@ -13,7 +13,7 @@
     "summary": "用户 2026-12-18 13:36 UTC 问“edadesk 可以发新版本了吗？”，Agent 在项目线程中建议发 EdaDesk 1.1.4 并内置 easyeda v1.27.0，说明 v1.27.0 是中版本、需补验收材料与独立复核，验证范围为已做的 DEV 现场验证加定向补跑；用户 16:02 UTC 回复“FA”（发），按该建议执行。范围为定向现场验收：#512 Origin 校验、#503 命令候选、#467 加密手册、#473 多边形焊盘 net-path、#515 group-move 带旗移动（含保存重载回读）、#499 工程删除宿主能力判定、拒绝与清理回归，另加全量自动测试；紧凑布局 #504–#511、#513 只有自动测试；完整设计 E2E 延期 follow-up。独立复核由另起的子 Agent 只读完成（pass，非阻断意见已修正）。"
   },
   "sha256": {
-    "test-report.md": "f451602137385c592166167ff813a262cf2864de40ccb50e6bec9136ec0136c0",
+    "test-report.md": "8ed7deee91b5d107893cc403be3941a40b02c2a949027b022c502c5c3ca54a00",
     "baseline.md": "cd8acbf180cbfcc83d44c159235271228bfa6ec29ece6f2bd7354ae6c4b121a1",
     "test-cases.md": "981cb2bbe14fc1ba318b7b59d8307833e0a439213fece8b3afa9b53bb929d506"
   }
