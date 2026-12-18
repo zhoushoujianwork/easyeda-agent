@@ -105,6 +105,8 @@ The daemon listens on `127.0.0.1:60832-60841` (`0xEDA0`-`0xEDA9`) and speaks the
 
 旧版未声明 `lifecycle` 的 isolated 服务无法从 legacy 实例区分；隔离验收应显式设置 `EASYEDA_NO_AUTOSTART=1`，不能据此守卫宣称所有历史 isolated 实例均受保护。
 
+连接器 WebSocket（`/eda`）只接受嘉立创 EDA 网页源（`lceda.cn`、`easyeda.com` 及其子域）或不带 `Origin` 的本机进程，其他网页发起的握手会被拒绝并写入 `daemon.log`（`connector accept failed ... origin=...`）。在其他宿主地址打开编辑器时，用 `EASYEDA_CONNECTOR_ORIGINS=host1,*.host2` 追加允许的源后重启 daemon。
+
 ## 2. Open a project (this step is manual)
 
 The connector activates via `onStartupFinished`, which only fires once a

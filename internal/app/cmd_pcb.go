@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -21,16 +20,42 @@ import (
 	"github.com/zhoushoujianwork/easyeda-agent/internal/spec"
 )
 
-// runExternalRouter keeps the command-template interface while selecting the
-// native shell on each platform.  Using sh on Windows strips backslashes from
-// DSN/SES paths and makes Freerouting fail before it can read the input.
-func runExternalRouter(ctx context.Context, command string, stderr io.Writer) error {
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd.exe", "/C", command)
-	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", command)
+// External router templates keep the documented `{in}` / `{out}` placeholders,
+// but the DSN/SES paths are never spliced into shell syntax: each placeholder
+// becomes a quoted environment-variable reference and the real paths travel in
+// the child environment. A project path with spaces or shell metacharacters is
+// therefore always one literal argument (CWE-78, easyeda-agent#510).
+const (
+	routerInEnv  = "EASYEDA_ROUTER_IN"
+	routerOutEnv = "EASYEDA_ROUTER_OUT"
+)
+
+// routerShellCommand turns a router template into the command string for the
+// platform shell. Placeholders a user already wrapped in quotes are unwrapped
+// first so the generated reference is not nested inside single quotes (which
+// sh would not expand) or doubled quotes.
+func routerShellCommand(tmpl, goos string) string {
+	ref := func(name string) string {
+		if goos == "windows" {
+			// Inside double quotes cmd.exe treats & | < > ^ literally, and a
+			// Windows file name cannot contain a double quote.
+			return `"%` + name + `%"`
+		}
+		return `"$` + name + `"`
 	}
+	in, out := ref(routerInEnv), ref(routerOutEnv)
+	return strings.NewReplacer(
+		`'{in}'`, in, `"{in}"`, in, `{in}`, in,
+		`'{out}'`, out, `"{out}"`, out, `{out}`, out,
+	).Replace(tmpl)
+}
+
+// runExternalRouter runs a router template with the native shell on each
+// platform. Using sh on Windows strips backslashes from DSN/SES paths and makes
+// Freerouting fail before it can read the input.
+func runExternalRouter(ctx context.Context, tmpl, inPath, outPath string, stderr io.Writer) error {
+	cmd := externalRouterCmd(ctx, routerShellCommand(tmpl, runtime.GOOS))
+	cmd.Env = append(os.Environ(), routerInEnv+"="+inPath, routerOutEnv+"="+outPath)
 	cmd.Stdout = stderr
 	cmd.Stderr = stderr
 	return cmd.Run()
@@ -3311,11 +3336,10 @@ getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`
 
 				// 2. Run the external router: {in}=DSN, {out}=SES.
 				sesPath := strings.TrimSuffix(dsnPath, ".dsn") + ".ses"
-				runStr := strings.NewReplacer("{in}", dsnPath, "{out}", sesPath).Replace(tmpl)
-				fmt.Fprintf(stderr, "routing: %s\n", runStr)
+				fmt.Fprintf(stderr, "routing: %s ({in}=%s {out}=%s)\n", tmpl, dsnPath, sesPath)
 				routerCtx, cancelRouter := context.WithTimeout(context.Background(), 10*time.Minute)
 				defer cancelRouter()
-				if err := runExternalRouter(routerCtx, runStr, stderr); err != nil {
+				if err := runExternalRouter(routerCtx, tmpl, dsnPath, sesPath, stderr); err != nil {
 					if routerCtx.Err() != nil {
 						return fmt.Errorf("external router timed out after 10m: %w", routerCtx.Err())
 					}
