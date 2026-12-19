@@ -105,7 +105,7 @@ The daemon listens on `127.0.0.1:60832-60841` (`0xEDA0`-`0xEDA9`) and speaks the
 
 旧版未声明 `lifecycle` 的 isolated 服务无法从 legacy 实例区分；隔离验收应显式设置 `EASYEDA_NO_AUTOSTART=1`，不能据此守卫宣称所有历史 isolated 实例均受保护。
 
-连接器 WebSocket（`/eda`）只接受嘉立创 EDA 网页源（`lceda.cn`、`easyeda.com` 及其子域）或不带 `Origin` 的本机进程，其他网页发起的握手会被拒绝并写入 `daemon.log`（`connector accept failed ... origin=...`）。在其他宿主地址打开编辑器时，用 `EASYEDA_CONNECTOR_ORIGINS=host1,*.host2` 追加允许的源后重启 daemon。
+连接器 WebSocket（`/eda`）只接受嘉立创 EDA 网页源（`lceda.cn`、`easyeda.com` 及其子域）、专业版桌面端（Electron）的精确来源 `https://client`，或不带 `Origin` 的本机进程，其他网页发起的握手会被拒绝并写入 `daemon.log`（`connector accept failed ... origin=...`）。被拒的来源同时出现在 `/health` 的 `rejectedOrigins` 里，`easyeda health` 会在没有窗口连上时直接提示“来源被拒”，这种情况重装连接器无效。在其他宿主地址打开编辑器时，用 `EASYEDA_CONNECTOR_ORIGINS=host1,*.host2,https://exact-host` 追加允许的源（带 `scheme://` 的写法按协议+主机精确匹配）后重启 daemon；Windows PowerShell 用 `$env:EASYEDA_CONNECTOR_ORIGINS = "..."`，须在启动 daemon 的同一会话里设置。
 
 ## 2. Open a project (this step is manual)
 

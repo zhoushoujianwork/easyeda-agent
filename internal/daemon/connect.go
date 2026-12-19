@@ -27,6 +27,9 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil {
+		if origin := r.Header.Get("Origin"); origin != "" {
+			s.rejectedOrigins.record(origin, time.Now())
+		}
 		s.logf("connector accept failed from %s (origin=%q): %v; extra origins can be allowed with %s", r.RemoteAddr, r.Header.Get("Origin"), err, connectorOriginsEnv)
 		return
 	}
@@ -164,11 +167,17 @@ func (s *Server) connContext(r *http.Request) context.Context {
 // "scheme://host" patterns), for hosts not in defaultConnectorOrigins.
 const connectorOriginsEnv = "EASYEDA_CONNECTOR_ORIGINS"
 
-// defaultConnectorOrigins are the EasyEDA Pro web hosts the connector runs in.
-// Field logs (DEV, release and CLI daemons) only ever show https://pro.lceda.cn;
-// the international and other lceda/easyeda subdomains are included so the same
-// editor on another official host keeps working.
-var defaultConnectorOrigins = []string{"lceda.cn", "*.lceda.cn", "easyeda.com", "*.easyeda.com"}
+// defaultConnectorOrigins are the EasyEDA Pro hosts the connector runs in.
+// Field logs (DEV, release and CLI daemons) show https://pro.lceda.cn for the
+// web editor; the international and other lceda/easyeda subdomains are included
+// so the same editor on another official host keeps working.
+//
+// "https://client" is the EasyEDA Pro desktop client (Electron, seen on Windows
+// 4.1.128, easyeda-agent#520). It is matched with its scheme so only exactly
+// https://client passes — not http://client or any other host. A browser page
+// can only carry that origin from a TLS site named "client", which no public CA
+// issues certificates for.
+var defaultConnectorOrigins = []string{"lceda.cn", "*.lceda.cn", "easyeda.com", "*.easyeda.com", "https://client"}
 
 func connectorOriginPatterns() []string {
 	patterns := append([]string(nil), defaultConnectorOrigins...)

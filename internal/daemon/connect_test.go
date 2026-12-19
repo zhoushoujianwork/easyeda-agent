@@ -509,14 +509,52 @@ func TestConnectorRejectsForeignOrigins(t *testing.T) {
 	t.Setenv(connectorOriginsEnv, "eda.example.test")
 	base, stop := startDaemon(t)
 	defer stop()
-	for _, ok := range []string{"", "https://pro.lceda.cn", "https://pro.easyeda.com", "https://eda.example.test"} {
+	for _, ok := range []string{"", "https://pro.lceda.cn", "https://pro.easyeda.com", "https://eda.example.test", "https://client"} {
 		if err := dialWithOrigin(t, base, ok); err != nil {
 			t.Errorf("origin %q rejected: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"https://evil.example", "https://lceda.cn.evil.example", "null", "file://"} {
+	for _, bad := range []string{"https://evil.example", "https://lceda.cn.evil.example", "null", "file://", "http://client", "https://client.evil.example", "https://client:8443"} {
 		if err := dialWithOrigin(t, base, bad); err == nil {
 			t.Errorf("origin %q accepted", bad)
 		}
+	}
+}
+
+// The EasyEDA Pro desktop client (Electron) handshakes with Origin
+// https://client and must connect without EASYEDA_CONNECTOR_ORIGINS (#520).
+func TestConnectorAcceptsDesktopClientOriginByDefault(t *testing.T) {
+	t.Setenv(connectorOriginsEnv, "")
+	base, stop := startDaemon(t)
+	defer stop()
+	if err := dialWithOrigin(t, base, "https://client"); err != nil {
+		t.Fatalf("desktop client origin rejected: %v", err)
+	}
+}
+
+// Refused handshakes are reported in /health so `easyeda health` can say the
+// origin was rejected instead of "no window connected" (#520).
+func TestHealthReportsRejectedConnectorOrigins(t *testing.T) {
+	t.Setenv(connectorOriginsEnv, "")
+	base, stop := startDaemon(t)
+	defer stop()
+	for i := 0; i < 2; i++ {
+		if err := dialWithOrigin(t, base, "https://evil.example"); err == nil {
+			t.Fatal("foreign origin accepted")
+		}
+	}
+	resp, err := http.Get("http://" + base + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var h struct {
+		RejectedOrigins []RejectedOrigin `json:"rejectedOrigins"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.RejectedOrigins) != 1 || h.RejectedOrigins[0].Origin != "https://evil.example" || h.RejectedOrigins[0].Count != 2 {
+		t.Fatalf("rejectedOrigins = %+v", h.RejectedOrigins)
 	}
 }
