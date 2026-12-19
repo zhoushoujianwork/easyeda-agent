@@ -101,6 +101,8 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 
 四信号层案例仅验证分层搜索，不是推荐的生产层叠。增加 SIGNAL/GND/GND/SIGNAL 与 SIGNAL/GND/PWR/SIGNAL 对照时，分别声明参考层和回流条件；后者不能因为层名齐全就自动通过高速规则。先固定输入层叠，跨层叠/板层数与制造成本的优化另行立题。
 
+**已落地的模型负例（离线，`offline-verified`）**：[model_layers_test.go](../pkg/pcbmodel/model_layers_test.go) 固定四层与六层（含 GND/PWR 平面）层叠可作为模型描述；重复层 ID、未知或空层用途、平面层缺 `planeNet`、焊盘/走线/过孔使用未声明层、过孔不起止同层均按具体层号拒绝。[multilayer_negative_test.go](../pkg/pcbsolve/multilayer_negative_test.go) 要求 `pcbsolve.Solve`、`pcbsolve.Check` 和 `pcblayout.Generate` 对四层/六层板给出“声明层数 + 二层不支持”的明确诊断且不产生候选；四层板上的盲孔、埋孔、内层走线与内层铜区域必须 fail-closed，不能被忽略；二层板携带未声明内层铜同样拒绝。这些负例只证明当前拒绝行为，多层搜索、平面/回流约束与盲埋孔工艺仍是 `planned`。
+
 ## 社区启动条件与维护分工
 
 1. **冻结一次可贡献的题目契约**：在现有 schema 上写清单位、物理层顺序、必需规则、支持范围和缺测行为。维护者发布固定的输入、请求、检查器与基线版本；改变题目或 checker 的 PR 与算法改善分开评价，不能靠放宽规则提升成绩。

@@ -372,7 +372,7 @@ LLM/Skill 可以把用户需求和器件资料整理为可审查的约束，求�
 |---|---|---|
 | 包隔离 | `go list` 显示四包仅依赖标准库及彼此；没有 Cobra、daemon、connector、文件或网络 I/O 依赖 | 算法贡献者可以离线工作，抽包不是仅目录改名 |
 | 真正的协调 | [solve.go](../pkg/pcbsolve/solve.go)投影布局、共同试布、累计预算；[joint.go](../pkg/pcbrouting/joint.go)有候选与排网次序回溯 | 可以增量改进现有闭环，不必再写第二个协调器 |
-| 二层边界 | [layout.go](../pkg/pcblayout/layout.go)的请求校验调用 `board.Validate(true)`；`Demand.MaxVias <= 2` | 多层当前明确未开放，修改应覆盖模型/检查/生成整条链 |
+| 二层边界 | [layout.go](../pkg/pcblayout/layout.go)的请求校验调用 `board.Validate(true)`，诊断给出声明层数与“多层未支持”；`Demand.MaxVias <= 2`；四/六层、盲埋孔、内层障碍负例在 [multilayer_negative_test.go](../pkg/pcbsolve/multilayer_negative_test.go) 与 [model_layers_test.go](../pkg/pcbmodel/model_layers_test.go) fail-closed | 多层当前明确未开放，修改应覆盖模型/检查/生成整条链；负例只证明拒绝行为 |
 | 路径候选 | [geometry.go](../pkg/pcbsolve/geometry.go)通常每个允许层求一条路线；换层策略枚举端点附近有限孔位与三段路径 | A2 有明确改善空间，但不能宣称某个尚未构造的反例已被解决 |
 | 独立复验 | `pcbsolve.Check` 从原板与 moves 重建候选，不调用 `Solve`；`routeChecker/segmentClear` 等几何判定被两条路径复用 | 对篡改与控制流错误有效；无法独立发现同一几何实现的共同错误 |
 | 精确参照 | [finite_oracle_test.go](../pkg/pcbsolve/finite_oracle_test.go)独立枚举 2～4 个移动组的有限位姿与手写路径集合，自带几何/层/过孔判定，覆盖直连、替代路径、二层换层、无解与预算耗尽；[solve_test.go](../pkg/pcbsolve/solve_test.go)保留最早的窄例 | 有限模型内可给出最优或无解证据，并核对生产候选的合法性与目标向量；仍不覆盖区域、平面和多层，生产漏解案例单列挑战集 |
@@ -419,7 +419,7 @@ flowchart LR
 3. **plane 不是一整张永远连通的 GND**。需检查实际填充区域、孔洞、连接与隔离；放置/布线改变后填充可能变化。首次实现可固定已经回读的平面几何，对会改变填充而无法复验的情况明确不支持；动态铺铜需另有可靠生成/回读链。
 4. **几何可达与电气成立不同**。参考层缺口、换参考层、局部回流和高速规则需明确输入。先检查可声明的几何规则，阻抗/时延/串扰/温升等按数据和专门模型逐项支持，不能用一条“回流评分”概括全部物理效果。
 
-顺序建议：A4 模型与拒绝负例 → 固定层叠的分层几何搜索 → 带实际平面和回流声明的案例 → typed 应用与真实重载。四信号层是算法诊断场景；SIGNAL/GND/GND/SIGNAL 和 SIGNAL/GND/PWR/SIGNAL 用于检验不同约束，不将其中任何一例直接宣布为通用高速推荐层叠。更多层提高潜在容量，也增加分支选择，不保证同预算更快或更优。
+顺序建议：A4 模型与拒绝负例（已落地，见 [详细稿](pcb-solver-community-design-detail.md#a4多层布局布线协调)）→ 固定层叠的分层几何搜索 → 带实际平面和回流声明的案例 → typed 应用与真实重载。四信号层是算法诊断场景；SIGNAL/GND/GND/SIGNAL 和 SIGNAL/GND/PWR/SIGNAL 用于检验不同约束，不将其中任何一例直接宣布为通用高速推荐层叠。更多层提高潜在容量，也增加分支选择，不保证同预算更快或更优。
 
 ### 6. 算法投入优先级与验证方式
 
