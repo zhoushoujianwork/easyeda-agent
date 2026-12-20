@@ -402,6 +402,9 @@ func zaaMapTermsAt(pre []zaaPinSnap, terms []zfPlacedTerm, pinSide map[string]st
 
 // zaaBuildExec 由计划 + 场景快照构造全部执行指令(纯函数,断言①在此落判)。
 func zaaBuildExec(out *zoneArrangeOut, scene *zaScene, opts partitionOpts) ([]zaaMemberExec, map[string]bool, error) {
+	if err := zaMultiUnitRefusal(scene.comps); err != nil {
+		return nil, nil, err
+	}
 	partOf := map[string]layoutComp{}
 	for _, c := range scene.comps {
 		if c.ComponentType == "part" || c.ComponentType == "" || c.ComponentType == schLayoutPartType {
@@ -1389,4 +1392,34 @@ func allSnaps(execs []zaaMemberExec) []zaaPinSnap {
 		out = append(out, m.Snaps...)
 	}
 	return out
+}
+
+// zaMultiUnitRefusal 拒绝落地含多单元器件(同一位号多个子件)的页面(#524)。
+// 规划与落地都按位号索引器件,同一位号的子件会合成一个、后读到的覆盖先读到的,
+// 落地会把子件叠到一起、引脚重连失败。按子件分别规划之前,这类页面的方案
+// 一律不能落地:规划时记为 applyRefusal,`sch compact-waive` 因此接受书面豁免。
+func zaMultiUnitRefusal(comps []layoutComp) error {
+	units := map[string]int{}
+	for _, c := range comps {
+		if c.ComponentType != "part" && c.ComponentType != "" {
+			continue
+		}
+		d := strings.ToUpper(strings.TrimSpace(label(c)))
+		if d == "" {
+			continue
+		}
+		units[d]++
+	}
+	var multi []string
+	for d, n := range units {
+		if n > 1 {
+			multi = append(multi, fmt.Sprintf("%s(%d 个子件)", d, n))
+		}
+	}
+	if len(multi) == 0 {
+		return nil
+	}
+	sort.Strings(multi)
+	return fmt.Errorf("本页有多单元器件 %s:紧凑布局暂不支持按子件分别摆放,落地会把子件叠在一起 —— 未改动画布;"+
+		"保留现布局并用 `easyeda sch compact-waive --reason \"多单元器件 …\"` 书面豁免", strings.Join(multi, "、"))
 }
