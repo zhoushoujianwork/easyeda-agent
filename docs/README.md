@@ -10,6 +10,7 @@
 | 知道能做什么、不能做什么 | [功能清单](FEATURES.md) · [CLI Status](cli-STATUS.md) · [已知问题](cli-known-bugs.md) |
 | 查某条命令怎么用 | [CLI 索引](cli/README.md)：[原理图](cli/schematic.md) · [PCB](cli/pcb.md) |
 | 接入 MCP 客户端 | [MCP 接入](../mcp/README.md) |
+| 了解合作推荐位的规则、联系合作 | [合作伙伴与推荐位说明](partners.md) |
 | 理解工作原理 | [架构](architecture.md) · [协议](protocol.md) · [概念表](concepts.md) |
 
 下面是面向贡献者和维护者的完整索引。
