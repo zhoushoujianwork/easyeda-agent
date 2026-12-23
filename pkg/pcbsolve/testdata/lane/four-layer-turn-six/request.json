@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "layout": {
+    "groups": [],
+    "fixedRefs": [
+      "U1",
+      "J1"
+    ],
+    "minGap": 5,
+    "maxStates": 10,
+    "maxCandidates": 1
+  },
+  "routing": {
+    "demands": [
+      {
+        "id": "d0",
+        "net": "N0",
+        "from": "U1.1",
+        "to": "J1.1",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d1",
+        "net": "N1",
+        "from": "U1.2",
+        "to": "J1.2",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d2",
+        "net": "N2",
+        "from": "U1.3",
+        "to": "J1.3",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d3",
+        "net": "N3",
+        "from": "U1.4",
+        "to": "J1.4",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d4",
+        "net": "N4",
+        "from": "U1.5",
+        "to": "J1.5",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d5",
+        "net": "N5",
+        "from": "U1.6",
+        "to": "J1.6",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      }
+    ],
+    "step": 10,
+    "maxDetour": 1200,
+    "maxStates": 5000000
+  },
+  "maxStates": 5000000,
+  "maxCandidates": 1
+}

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
@@ -36,6 +37,15 @@ type Expect struct {
 	MovedGroups             int    `json:"movedGroups"`
 	NewVias                 int    `json:"newVias"`
 	RequireIndependentCheck bool   `json:"requireIndependentCheck"`
+	// ErrorContains turns a case into an explicit-refusal case: the solver must
+	// fail with an error containing this text instead of returning a candidate.
+	ErrorContains string `json:"errorContains"`
+	// PlaneStitches requires at least this many independently verified same-net
+	// plane contacts in the first candidate.
+	PlaneStitches int `json:"planeStitches"`
+	// PlaneTerminations requires at least this many verified pad-to-plane
+	// witnesses.
+	PlaneTerminations int `json:"planeTerminations"`
 }
 
 // Case is one loaded case directory.
@@ -142,11 +152,19 @@ func Judge(ctx context.Context, id string, c Case) Result {
 		States: solve.States, Budget: solve.Budget, SearchComplete: solve.SearchComplete,
 	}
 	out.Cost = Cost{States: solve.States, ElapsedMillis: time.Since(start).Milliseconds(), AllocBytes: after.TotalAlloc - before.TotalAlloc}
+	want := c.Expect
+	if want.ErrorContains != "" {
+		if solveErr == nil || !strings.Contains(solveErr.Error(), want.ErrorContains) {
+			out.Reason = fmt.Sprintf("expected refusal containing %q, got error %v / status %s", want.ErrorContains, solveErr, solve.Status)
+			return out
+		}
+		out.Status = Pass
+		return out
+	}
 	if solveErr != nil {
 		out.Reason = "solve error: " + solveErr.Error()
 		return out
 	}
-	want := c.Expect
 	if solve.Status != want.Status {
 		out.Reason = fmt.Sprintf("solve status %s, expected %s (%s)", solve.Status, want.Status, solve.Reason)
 		return out
@@ -162,6 +180,14 @@ func Judge(ctx context.Context, id string, c Case) Result {
 		if metrics.MovedGroups != want.MovedGroups || metrics.NewVias != want.NewVias {
 			out.Reason = fmt.Sprintf("metrics movedGroups=%d newVias=%d, expected %d/%d",
 				metrics.MovedGroups, metrics.NewVias, want.MovedGroups, want.NewVias)
+			return out
+		}
+		if len(candidate.PlaneTerminations) < want.PlaneTerminations {
+			out.Reason = fmt.Sprintf("plane terminations %d, expected at least %d", len(candidate.PlaneTerminations), want.PlaneTerminations)
+			return out
+		}
+		if len(candidate.PlaneStitches) < want.PlaneStitches {
+			out.Reason = fmt.Sprintf("plane stitches %d, expected at least %d", len(candidate.PlaneStitches), want.PlaneStitches)
 			return out
 		}
 		if want.RequireIndependentCheck {

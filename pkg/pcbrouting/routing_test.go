@@ -104,6 +104,36 @@ func TestIncompleteIsNotGlobalInfeasibility(t *testing.T) {
 	}
 }
 
+// SolveCost lets negotiated congestion steer a path around penalized cells
+// while keeping the route geometrically valid.
+func TestSolveCostAvoidsPenalizedCells(t *testing.T) {
+	clear := func(a, b pcbrouting.Point) bool { return true }
+	req := pcbrouting.Request{From: pcbrouting.Point{0, 0}, To: pcbrouting.Point{100, 0}, Step: 2, MaxDetour: 40, MaxStates: 100000}
+	penalty := func(p pcbrouting.Point) float64 {
+		if p[0] > 40 && p[0] < 60 && p[1] > -8 && p[1] < 8 {
+			return 1000
+		}
+		return 0
+	}
+	result, err := pcbrouting.SolveCost(context.Background(), req, clear, penalty)
+	if err != nil || result.Status != pcbrouting.Found || len(result.Points) < 2 {
+		t.Fatalf("penalized solve: %v %+v", err, result)
+	}
+	for _, p := range result.Points {
+		if p[0] > 40 && p[0] < 60 && p[1] > -8 && p[1] < 8 {
+			t.Fatalf("path entered the penalized region at %v", p)
+		}
+	}
+	// Without the penalty the direct path is used.
+	plain, err := pcbrouting.Solve(context.Background(), req, clear)
+	if err != nil || plain.Status != pcbrouting.Found {
+		t.Fatalf("plain solve: %v %+v", err, plain)
+	}
+	if plain.Length > result.Length {
+		t.Fatalf("penalized path shorter than direct: %v > %v", result.Length, plain.Length)
+	}
+}
+
 func TestInputValidationAndCancellation(t *testing.T) {
 	for _, mutate := range []func(*pcbrouting.Request){
 		func(r *pcbrouting.Request) { r.Step = 0 }, func(r *pcbrouting.Request) { r.Step = math.NaN() },
@@ -207,6 +237,52 @@ func BenchmarkSolveDetour(b *testing.B) {
 		result, err := pcbrouting.Solve(context.Background(), r, clear)
 		if err != nil || result.Status != pcbrouting.Found {
 			b.Fatal(result, err)
+		}
+	}
+}
+
+func TestSolveCostEvaluatesExtraOncePerGridPoint(t *testing.T) {
+	clear := func(a, b pcbrouting.Point) bool { return true }
+	req := pcbrouting.Request{From: pcbrouting.Point{0, 0}, To: pcbrouting.Point{40, 0}, Step: 10, MaxDetour: 40, MaxStates: 10000}
+	counts := map[pcbrouting.Point]int{}
+	result, err := pcbrouting.SolveCost(context.Background(), req, clear, func(p pcbrouting.Point) float64 {
+		counts[p]++
+		return 0
+	})
+	if err != nil || result.Status != pcbrouting.Found {
+		t.Fatalf("SolveCost = %+v err=%v", result, err)
+	}
+	if len(counts) < 2 {
+		t.Fatalf("extra evaluated on only %d points", len(counts))
+	}
+	for point, count := range counts {
+		if count != 1 {
+			t.Fatalf("extra(%v) evaluated %d times, want once per grid point", point, count)
+		}
+	}
+}
+
+func TestSolveCachesClearPerUndirectedSegment(t *testing.T) {
+	counts := map[[4]float64]int{}
+	clear := func(a, b pcbrouting.Point) bool {
+		key := [4]float64{a[0], a[1], b[0], b[1]}
+		if key[0] > key[2] || (key[0] == key[2] && key[1] > key[3]) {
+			key = [4]float64{key[2], key[3], key[0], key[1]}
+		}
+		counts[key]++
+		return true
+	}
+	req := pcbrouting.Request{From: pcbrouting.Point{0, 0}, To: pcbrouting.Point{40, 0}, Step: 10, MaxDetour: 40, MaxStates: 10000}
+	result, err := pcbrouting.Solve(context.Background(), req, clear)
+	if err != nil || result.Status != pcbrouting.Found {
+		t.Fatalf("Solve = %+v err=%v", result, err)
+	}
+	if len(counts) < 2 {
+		t.Fatalf("clear evaluated on only %d segments", len(counts))
+	}
+	for segment, count := range counts {
+		if count != 1 {
+			t.Fatalf("clear(%v) evaluated %d times, want once per undirected segment", segment, count)
 		}
 	}
 }

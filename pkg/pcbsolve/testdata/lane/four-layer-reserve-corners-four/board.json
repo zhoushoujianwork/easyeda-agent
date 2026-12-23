@@ -1,0 +1,207 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "semanticHash": "lane-four-layer-reserve-corners-four-v1",
+  "outline": {
+    "bbox": {
+      "minX": 0,
+      "minY": 0,
+      "maxX": 700,
+      "maxY": 500
+    },
+    "points": [
+      [
+        0,
+        0
+      ],
+      [
+        700,
+        0
+      ],
+      [
+        700,
+        500
+      ],
+      [
+        0,
+        500
+      ]
+    ],
+    "source": "polygon"
+  },
+  "stackup": {
+    "copper": [
+      {
+        "id": 1,
+        "name": "TOP",
+        "role": "signal"
+      },
+      {
+        "id": 15,
+        "name": "IN1",
+        "role": "signal"
+      },
+      {
+        "id": 16,
+        "name": "IN2",
+        "role": "signal"
+      },
+      {
+        "id": 2,
+        "name": "BOTTOM",
+        "role": "signal"
+      }
+    ]
+  },
+  "rules": {
+    "clearance": 7.87,
+    "trackTrack": 7.87,
+    "copperToEdge": 7.87,
+    "trackWidthMinimum": 9.84,
+    "viaDiameter": 31.5,
+    "viaDrill": 15.75,
+    "holeClearance": 9.84,
+    "holeToHole": 9.84,
+    "source": "fixture"
+  },
+  "components": [
+    {
+      "ref": "U1",
+      "side": 1,
+      "anchor": [
+        170.0,
+        80.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 70,
+        "minY": 70,
+        "maxX": 270,
+        "maxY": 90
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "N0",
+          "layer": 12,
+          "center": [
+            80,
+            80
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "N1",
+          "layer": 12,
+          "center": [
+            140,
+            80
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "N2",
+          "layer": 12,
+          "center": [
+            200,
+            80
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "4",
+          "net": "N3",
+          "layer": 12,
+          "center": [
+            260,
+            80
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    },
+    {
+      "ref": "J1",
+      "side": 1,
+      "anchor": [
+        80.0,
+        260.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 70,
+        "minY": 190,
+        "maxX": 90,
+        "maxY": 330
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "N0",
+          "layer": 12,
+          "center": [
+            80,
+            200
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "N1",
+          "layer": 12,
+          "center": [
+            80,
+            240
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "N2",
+          "layer": 12,
+          "center": [
+            80,
+            280
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "4",
+          "net": "N3",
+          "layer": 12,
+          "center": [
+            80,
+            320
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    }
+  ]
+}

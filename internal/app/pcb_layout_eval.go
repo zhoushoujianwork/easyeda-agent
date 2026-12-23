@@ -41,6 +41,11 @@ func runPCBLayoutEval(casesDir, onlyCase string) (*pcbLayoutEvalReport, error) {
 		if onlyCase != "" && id != onlyCase {
 			continue
 		}
+		// Only directories carrying the frozen expect.json contract are eval
+		// cases; testdata/lane fixtures are judged by the pcbsolve tests.
+		if _, err := os.Stat(filepath.Join(casesDir, id, "expect.json")); err != nil {
+			continue
+		}
 		report.Cases = append(report.Cases, solvecase.Run(context.Background(), filepath.Join(casesDir, id), id))
 	}
 	sort.Slice(report.Cases, func(i, j int) bool { return report.Cases[i].ID < report.Cases[j].ID })

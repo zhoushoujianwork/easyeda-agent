@@ -31,6 +31,35 @@ func TestConcaveOutlineRejectsBBoxCrossingNotVisibleAtCorners(t *testing.T) {
 	}
 }
 
+func TestBoardValidateLayersBoundaries(t *testing.T) {
+	b := pcbmodel.Board{
+		SchemaVersion: 1,
+		Units:         "mil",
+		Outline:       pcbmodel.Outline{Source: "polygon", BBox: pcbmodel.BBox{MinX: 0, MinY: 0, MaxX: 100, MaxY: 100}, Points: []pcbmodel.Point{{0, 0}, {100, 0}, {100, 100}, {0, 100}}},
+		Stackup: pcbmodel.Stackup{Copper: []pcbmodel.Layer{
+			{ID: pcbmodel.LayerTop, Name: "TOP", Role: "signal"},
+			{ID: 15, Name: "IN1", Role: "signal"},
+			{ID: 16, Name: "IN2", Role: "plane", PlaneNet: "GND"},
+			{ID: pcbmodel.LayerBottom, Name: "BOTTOM", Role: "signal"},
+		}},
+		Rules: pcbmodel.Rules{Clearance: 5, TrackTrack: 5, CopperToEdge: 5, TrackWidthMinimum: 4, ViaDiameter: 16, ViaDrill: 8, Source: "fixture"},
+	}
+	if err := b.Validate(true); err == nil {
+		t.Fatal("two-layer validation accepted a four-layer stackup")
+	}
+	if err := b.ValidateLayers(3); err == nil {
+		t.Fatal("ValidateLayers(3) accepted four copper layers")
+	}
+	if err := b.ValidateLayers(4); err != nil {
+		t.Fatalf("ValidateLayers(4) rejected a valid four-layer stackup: %v", err)
+	}
+	// The role and plane-net rules are still enforced in the multilayer path.
+	b.Stackup.Copper[2].PlaneNet = ""
+	if err := b.ValidateLayers(4); err == nil {
+		t.Fatal("plane layer without a plane net was accepted")
+	}
+}
+
 func TestBoardValidateAcceptsMeasuredExistingEdgeConnector(t *testing.T) {
 	b := pcbmodel.Board{
 		SchemaVersion: 1,
