@@ -9,10 +9,10 @@ import (
 )
 
 // boardSnapshotToModel is the fail-closed host adapter for the public solver.
-// Two-layer snapshots keep the historical TOP/BOTTOM default. Four-layer
-// snapshots must carry the ordered stackup captured from pcb.layers.list
-// (TOP, enabled inner layers, BOTTOM) with signal/plane roles; a PLANE layer
-// needs an explicit or uniquely inferred same-layer copper net.
+// Snapshots with two copper layers keep the historical TOP/BOTTOM default.
+// Three/four-layer snapshots must carry the ordered stackup captured from
+// pcb.layers.list (TOP, enabled inner layers, BOTTOM) with signal/plane roles;
+// a PLANE layer needs an explicit or uniquely inferred same-layer copper net.
 func boardSnapshotToModel(snap *boardSnapshot) (pcbmodel.Board, error) {
 	if snap == nil {
 		return pcbmodel.Board{}, fmt.Errorf("board snapshot is missing")
@@ -28,7 +28,7 @@ func boardSnapshotToModel(snap *boardSnapshot) (pcbmodel.Board, error) {
 		if snap.CopperLayers > 2 {
 			return pcbmodel.Board{}, fmt.Errorf("snapshot reports %d copper layers but does not declare ordered layer roles; supported solver stackups are 2..4 layers", snap.CopperLayers)
 		}
-		return pcbmodel.Board{}, fmt.Errorf("two-layer solve requires a measured copperLayers value of 2")
+		return pcbmodel.Board{}, fmt.Errorf("board snapshot requires a measured copperLayers value in 2..4, got %d", snap.CopperLayers)
 	}
 	copper, err := snapshotCopperStackup(snap)
 	if err != nil {
@@ -223,7 +223,7 @@ func solvePadShape(p pcbPadP) (string, error) {
 		if math.Abs(p.ShapeW-p.ShapeH) <= netPathGeomEps {
 			return "circle", nil
 		}
-		return "", fmt.Errorf("pad %s.%s uses an elliptical shape not supported by the two-layer solver", p.Designator, p.Number)
+		return "", fmt.Errorf("pad %s.%s uses an elliptical shape not supported by the PCB solver", p.Designator, p.Number)
 	default:
 		return "", fmt.Errorf("pad %s.%s uses unsupported shape %s", p.Designator, p.Number, p.Shape)
 	}
