@@ -2,10 +2,48 @@ package pcbsolve
 
 import (
 	"fmt"
-	"reflect"
 
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
 )
+
+func sameCopperPointList(a, b []pcbmodel.Point) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameCopperRegion(a, b pcbmodel.Region) bool {
+	if a.ID != b.ID || a.Kind != b.Kind || a.Net != b.Net || a.Layer != b.Layer || a.Owner != b.Owner ||
+		!sameCopperPointList(a.Points, b.Points) ||
+		(a.Contours == nil) != (b.Contours == nil) || len(a.Contours) != len(b.Contours) {
+		return false
+	}
+	for i := range a.Contours {
+		if !sameCopperPointList(a.Contours[i], b.Contours[i]) {
+			return false
+		}
+	}
+	if (a.Rules == nil) != (b.Rules == nil) || len(a.Rules) != len(b.Rules) {
+		return false
+	}
+	for i := range a.Rules {
+		if a.Rules[i] != b.Rules[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameCopperTrack(a, b pcbmodel.Track) bool {
+	return a.ID == b.ID && a.Net == b.Net && a.Layer == b.Layer && a.Width == b.Width &&
+		a.Owner == b.Owner && sameCopperPointList(a.Points, b.Points)
+}
 
 // Existing pad/copper contacts are independent witnesses. A displacement may
 // not silently detach a feed just because the declared new demands can route.
@@ -14,10 +52,10 @@ func checkExistingPadCopper(base, projected pcbmodel.Board) error {
 	for ci, c := range base.Components {
 		for pi, p := range c.Pads {
 			q := projected.Components[ci].Pads[pi]
-			padChanged := !reflect.DeepEqual(p, q)
+			padChanged := p != q
 			for i, old := range base.Tracks {
 				next := projected.Tracks[i]
-				if !padChanged && reflect.DeepEqual(old, next) {
+				if !padChanged && sameCopperTrack(old, next) {
 					continue
 				}
 				if p.Net == old.Net && padTouchesTrack(p, old, 0) && !padTouchesTrack(q, next, 0) {
@@ -29,7 +67,7 @@ func checkExistingPadCopper(base, projected pcbmodel.Board) error {
 			}
 			for i, old := range base.Vias {
 				next := projected.Vias[i]
-				if !padChanged && reflect.DeepEqual(old, next) {
+				if !padChanged && old == next {
 					continue
 				}
 				if p.Net == old.Net && padPointDistance(p, old.At) <= old.Diameter/2+1e-7 && padPointDistance(q, next.At) > next.Diameter/2+1e-7 {
@@ -41,20 +79,20 @@ func checkExistingPadCopper(base, projected pcbmodel.Board) error {
 			}
 			for i, old := range base.Regions {
 				next := projected.Regions[i]
-				if old.Kind != "copper" || !padChanged && reflect.DeepEqual(old, next) {
+				if old.Kind != "copper" || !padChanged && sameCopperRegion(old, next) {
 					continue
 				}
 				if p.Net == old.Net && padTouchesRegion(p, old, 0) && !padTouchesRegion(q, next, 0) {
 					return fmt.Errorf("move breaks existing copper contact %s.%s -> region %s", c.Ref, p.Number, old.ID)
 				}
-				if q.Net != next.Net && padTouchesRegion(q, next, projected.Rules.Clearance) {
+				if q.Net != next.Net && !isPlaneRegion(next) && padTouchesRegion(q, next, projected.Rules.Clearance) {
 					return fmt.Errorf("moved pad/copper clearance fails %s.%s -> region %s", c.Ref, p.Number, next.ID)
 				}
 			}
 		}
 	}
 	for i, t := range projected.Tracks {
-		if reflect.DeepEqual(base.Tracks[i], t) {
+		if sameCopperTrack(base.Tracks[i], t) {
 			continue
 		}
 		clear := segmentClear(projected, Demand{Net: t.Net, Width: t.Width}, t.Layer, nil, nil)
@@ -65,7 +103,7 @@ func checkExistingPadCopper(base, projected pcbmodel.Board) error {
 		}
 	}
 	for i, v := range projected.Vias {
-		if !reflect.DeepEqual(base.Vias[i], v) {
+		if base.Vias[i] != v {
 			// viaClear uses the board's new-via dimensions. Existing dimensions can
 			// differ, so substitute this via's measured dimensions for the check.
 			measured := projected

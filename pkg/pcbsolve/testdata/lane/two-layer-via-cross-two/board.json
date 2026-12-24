@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "semanticHash": "lane-two-layer-via-cross-two-v1",
+  "outline": {
+    "bbox": {
+      "minX": 0,
+      "minY": 0,
+      "maxX": 900,
+      "maxY": 500
+    },
+    "points": [
+      [
+        0,
+        0
+      ],
+      [
+        900,
+        0
+      ],
+      [
+        900,
+        500
+      ],
+      [
+        0,
+        500
+      ]
+    ],
+    "source": "polygon"
+  },
+  "stackup": {
+    "copper": [
+      {
+        "id": 1,
+        "name": "TOP",
+        "role": "signal"
+      },
+      {
+        "id": 2,
+        "name": "BOTTOM",
+        "role": "signal"
+      }
+    ]
+  },
+  "rules": {
+    "clearance": 7.87,
+    "trackTrack": 7.87,
+    "copperToEdge": 7.87,
+    "trackWidthMinimum": 9.84,
+    "viaDiameter": 31.5,
+    "viaDrill": 15.75,
+    "holeClearance": 9.84,
+    "holeToHole": 9.84,
+    "source": "fixture"
+  },
+  "components": [
+    {
+      "ref": "U1",
+      "side": 1,
+      "anchor": [
+        265.0,
+        140.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 70,
+        "minY": 70,
+        "maxX": 460,
+        "maxY": 210
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "A",
+          "layer": 1,
+          "center": [
+            80,
+            200
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect"
+        },
+        {
+          "padNumber": "2",
+          "net": "B",
+          "layer": 1,
+          "center": [
+            450,
+            80
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect"
+        }
+      ]
+    },
+    {
+      "ref": "J1",
+      "side": 1,
+      "anchor": [
+        635.0,
+        310.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 440,
+        "minY": 190,
+        "maxX": 830,
+        "maxY": 430
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "A",
+          "layer": 1,
+          "center": [
+            820,
+            200
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect"
+        },
+        {
+          "padNumber": "2",
+          "net": "B",
+          "layer": 1,
+          "center": [
+            450,
+            420
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect"
+        }
+      ]
+    }
+  ]
+}

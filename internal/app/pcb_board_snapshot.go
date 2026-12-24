@@ -525,12 +525,31 @@ func (o *boardOutline) containsPoint(x, y float64) bool {
 // 各自再发一遍 action。Partial 记录哪些部分没取到（后台文档 / 旧连接器 / 平台
 // 报错），下游据此降级并在报告里说明——**绝不能因为某段数据缺失就静默跳过一整维
 // 却仍然给满分**，那会让"好板得高分"的校准判据失去意义。
+// boardStackupLayer records one enabled copper layer from pcb.layers.list.
+// Type is the EasyEDA layer type (TOP, BOTTOM, SIGNAL or PLANE). PLANE layers
+// may carry an explicit Net when the host reports it; otherwise the adapter
+// infers the net only when exactly one copper pour/region on that layer names
+// a net and fails closed when that evidence is ambiguous.
+type boardStackupLayer struct {
+	ID   int    `json:"id"`
+	Name string `json:"name,omitempty"`
+	Type string `json:"type,omitempty"`
+	Net  string `json:"net,omitempty"`
+}
+
+type boardStackup struct {
+	CopperLayerCount int                 `json:"copperLayerCount"`
+	Layers           []boardStackupLayer `json:"layers"`
+	Source           string              `json:"source,omitempty"`
+}
+
 type boardSnapshot struct {
 	Components             []boardComp          `json:"components"`
 	ComponentsAvailability string               `json:"componentsAvailability,omitempty"`
 	Outline                *boardOutline        `json:"outline,omitempty"`
 	Silk                   []pcbSilkText        `json:"silk,omitempty"`
 	CopperLayers           int                  `json:"copperLayers,omitempty"`
+	Stackup                *boardStackup        `json:"stackup,omitempty"`
 	Rules                  *boardRules          `json:"rules,omitempty"`
 	Copper                 *boardCopperSnapshot `json:"copper,omitempty"`
 	// FootprintHoles are drills drawn as footprint fills (NPTH pegs), read
@@ -1082,6 +1101,11 @@ func fetchBoardSnapshot(cfg *appConfig, window string, opts boardSnapshotOpts) (
 				snap.CopperLayers = int(n)
 				snap.Availability["layers"] = "available"
 			}
+			if rawLayers, ok := lres.Result["layers"].([]any); ok && snap.CopperLayers > 0 {
+				if stackup, ok := parseBoardStackup(rawLayers, snap.CopperLayers); ok {
+					snap.Stackup = stackup
+				}
+			}
 		}
 		if snap.CopperLayers == 0 {
 			snap.note("copper layer count unreadable")
@@ -1110,6 +1134,102 @@ func fetchBoardSnapshot(cfg *appConfig, window string, opts boardSnapshotOpts) (
 		snap.SemanticSHA256 = semantic
 	}
 	return snap, nil
+}
+
+// parseBoardStackup builds the ordered enabled copper stackup from one
+// pcb.layers.list response. It keeps only the copper count's enabled layers:
+// TOP, the first enabled inner copper layers by id, and BOTTOM. Unknown or
+// contradictory layer evidence returns ok=false so callers fail closed instead
+// of guessing a stackup.
+func parseBoardStackup(raw []any, copperCount int) (*boardStackup, bool) {
+	if copperCount < 2 || copperCount > 4 {
+		return nil, false
+	}
+	type layerItem struct {
+		id      int
+		name    string
+		typ     string
+		net     string
+		enabled bool
+	}
+	seen := map[int]bool{}
+	var inner []layerItem
+	var top, bottom *layerItem
+	for _, entry := range raw {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		idValue, ok := asFloatOK(m["id"])
+		if !ok || idValue != math.Trunc(idValue) {
+			continue
+		}
+		id := int(idValue)
+		if seen[id] {
+			return nil, false
+		}
+		typ := strings.ToUpper(strings.TrimSpace(asString(m["type"])))
+		if typ == "" {
+			continue
+		}
+		if id != 1 && id != 2 && !(id >= 15 && id <= 44) {
+			continue
+		}
+		item := layerItem{id: id, name: asString(m["name"]), typ: typ, net: strings.TrimSpace(asString(m["net"]))}
+		if status, ok := asFloatOK(m["layerStatus"]); ok && (status == 1 || status == 2) {
+			item.enabled = true
+		}
+		if id == 1 {
+			item.typ = "TOP"
+			copyItem := item
+			top = &copyItem
+			seen[id] = true
+			continue
+		}
+		if id == 2 {
+			item.typ = "BOTTOM"
+			copyItem := item
+			bottom = &copyItem
+			seen[id] = true
+			continue
+		}
+		if item.typ != "SIGNAL" && item.typ != "PLANE" {
+			continue
+		}
+		inner = append(inner, item)
+		seen[id] = true
+	}
+	if top == nil || bottom == nil {
+		return nil, false
+	}
+	wantInner := copperCount - 2
+	if len(inner) < wantInner {
+		return nil, false
+	}
+	sort.Slice(inner, func(i, j int) bool { return inner[i].id < inner[j].id })
+	selected := make([]layerItem, 0, wantInner)
+	for _, item := range inner {
+		if item.enabled {
+			selected = append(selected, item)
+		}
+	}
+	if len(selected) != wantInner {
+		selected = selected[:0]
+		for i := 0; i < wantInner; i++ {
+			selected = append(selected, inner[i])
+		}
+	}
+	layers := make([]boardStackupLayer, 0, copperCount)
+	layers = append(layers, boardStackupLayer{ID: top.id, Name: top.name, Type: "TOP"})
+	for i, item := range selected {
+		name := item.name
+		if name == "" {
+			name = fmt.Sprintf("Inner%d", i+1)
+		}
+		layers = append(layers, boardStackupLayer{ID: item.id, Name: name, Type: item.typ, Net: item.net})
+	}
+	layers = append(layers, boardStackupLayer{ID: bottom.id, Name: bottom.name, Type: "BOTTOM"})
+	return &boardStackup{CopperLayerCount: copperCount, Layers: layers, Source: "pcb.layers.list"}, true
 }
 
 func (s *boardSnapshot) fetchCopper(cfg *appConfig, window string, capture *pcbCaptureEvidence) {

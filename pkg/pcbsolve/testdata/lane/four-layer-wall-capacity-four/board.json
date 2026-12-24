@@ -1,0 +1,469 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "semanticHash": "lane-four-layer-wall-capacity-four-v1",
+  "outline": {
+    "bbox": {
+      "minX": 0,
+      "minY": 0,
+      "maxX": 900,
+      "maxY": 500
+    },
+    "points": [
+      [
+        0,
+        0
+      ],
+      [
+        900,
+        0
+      ],
+      [
+        900,
+        500
+      ],
+      [
+        0,
+        500
+      ]
+    ],
+    "source": "polygon"
+  },
+  "stackup": {
+    "copper": [
+      {
+        "id": 1,
+        "name": "TOP",
+        "role": "signal"
+      },
+      {
+        "id": 15,
+        "name": "IN1",
+        "role": "signal"
+      },
+      {
+        "id": 16,
+        "name": "IN2",
+        "role": "signal"
+      },
+      {
+        "id": 2,
+        "name": "BOTTOM",
+        "role": "signal"
+      }
+    ]
+  },
+  "rules": {
+    "clearance": 7.87,
+    "trackTrack": 7.87,
+    "copperToEdge": 7.87,
+    "trackWidthMinimum": 9.84,
+    "viaDiameter": 31.5,
+    "viaDrill": 15.75,
+    "holeClearance": 9.84,
+    "holeToHole": 9.84,
+    "source": "fixture"
+  },
+  "components": [
+    {
+      "ref": "U1",
+      "side": 1,
+      "anchor": [
+        60.0,
+        180.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 50,
+        "minY": 70,
+        "maxX": 70,
+        "maxY": 290
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "N0",
+          "layer": 12,
+          "center": [
+            60,
+            80
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "N1",
+          "layer": 12,
+          "center": [
+            60,
+            120
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "N2",
+          "layer": 12,
+          "center": [
+            60,
+            160
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "4",
+          "net": "N3",
+          "layer": 12,
+          "center": [
+            60,
+            200
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "5",
+          "net": "N4",
+          "layer": 12,
+          "center": [
+            60,
+            240
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "6",
+          "net": "N5",
+          "layer": 12,
+          "center": [
+            60,
+            280
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    },
+    {
+      "ref": "J1",
+      "side": 1,
+      "anchor": [
+        840.0,
+        180.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 830,
+        "minY": 70,
+        "maxX": 850,
+        "maxY": 290
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "N0",
+          "layer": 12,
+          "center": [
+            840,
+            80
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "N1",
+          "layer": 12,
+          "center": [
+            840,
+            120
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "N2",
+          "layer": 12,
+          "center": [
+            840,
+            160
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "4",
+          "net": "N3",
+          "layer": 12,
+          "center": [
+            840,
+            200
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "5",
+          "net": "N4",
+          "layer": 12,
+          "center": [
+            840,
+            240
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "6",
+          "net": "N5",
+          "layer": 12,
+          "center": [
+            840,
+            280
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    }
+  ],
+  "regions": [
+    {
+      "id": "wb-1",
+      "kind": "rule",
+      "layer": 1,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          0
+        ],
+        [
+          470,
+          0
+        ],
+        [
+          470,
+          120
+        ],
+        [
+          430,
+          120
+        ]
+      ]
+    },
+    {
+      "id": "wt-1",
+      "kind": "rule",
+      "layer": 1,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          160
+        ],
+        [
+          470,
+          160
+        ],
+        [
+          470,
+          500
+        ],
+        [
+          430,
+          500
+        ]
+      ]
+    },
+    {
+      "id": "wb-15",
+      "kind": "rule",
+      "layer": 15,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          0
+        ],
+        [
+          470,
+          0
+        ],
+        [
+          470,
+          120
+        ],
+        [
+          430,
+          120
+        ]
+      ]
+    },
+    {
+      "id": "wt-15",
+      "kind": "rule",
+      "layer": 15,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          160
+        ],
+        [
+          470,
+          160
+        ],
+        [
+          470,
+          500
+        ],
+        [
+          430,
+          500
+        ]
+      ]
+    },
+    {
+      "id": "wb-16",
+      "kind": "rule",
+      "layer": 16,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          0
+        ],
+        [
+          470,
+          0
+        ],
+        [
+          470,
+          120
+        ],
+        [
+          430,
+          120
+        ]
+      ]
+    },
+    {
+      "id": "wt-16",
+      "kind": "rule",
+      "layer": 16,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          160
+        ],
+        [
+          470,
+          160
+        ],
+        [
+          470,
+          500
+        ],
+        [
+          430,
+          500
+        ]
+      ]
+    },
+    {
+      "id": "wb-2",
+      "kind": "rule",
+      "layer": 2,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          0
+        ],
+        [
+          470,
+          0
+        ],
+        [
+          470,
+          120
+        ],
+        [
+          430,
+          120
+        ]
+      ]
+    },
+    {
+      "id": "wt-2",
+      "kind": "rule",
+      "layer": 2,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          430,
+          160
+        ],
+        [
+          470,
+          160
+        ],
+        [
+          470,
+          500
+        ],
+        [
+          430,
+          500
+        ]
+      ]
+    }
+  ]
+}
