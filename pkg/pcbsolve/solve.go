@@ -75,6 +75,11 @@ type Request struct {
 	Routing       RoutingRequest    `json:"routing"`
 	MaxStates     int               `json:"maxStates"`
 	MaxCandidates int               `json:"maxCandidates"`
+	// PlacementSeed is empty/"movement" (frozen minimum-movement initial
+	// ordering) or "congestion" (opt-in estimated routing-demand seed order).
+	// It only reorders the finite initial candidate pool; route feedback
+	// expansion and final independent Check are unchanged.
+	PlacementSeed string `json:"placementSeed,omitempty"`
 }
 
 type Metrics struct {
@@ -129,22 +134,29 @@ type LayoutOutcome struct {
 }
 
 type Report struct {
-	SchemaVersion  int              `json:"schemaVersion"`
-	Status         string           `json:"status"`
-	Reason         string           `json:"reason,omitempty"`
-	RequestHash    string           `json:"requestHash"`
-	Layout         pcblayout.Report `json:"layout"`
-	Attempts       []Attempt        `json:"attempts"`
-	Candidates     []Candidate      `json:"candidates,omitempty"`
-	States         int              `json:"states"`
-	Budget         int              `json:"budget"`
-	Exhausted      bool             `json:"exhausted,omitempty"`
-	SearchComplete bool             `json:"searchComplete"`
+	SchemaVersion      int                 `json:"schemaVersion"`
+	Status             string              `json:"status"`
+	Reason             string              `json:"reason,omitempty"`
+	RequestHash        string              `json:"requestHash"`
+	Layout             pcblayout.Report    `json:"layout"`
+	PlacementSeed      string              `json:"placementSeed,omitempty"`
+	PlacementEstimates []PlacementEstimate `json:"placementEstimates,omitempty"`
+	Attempts           []Attempt           `json:"attempts"`
+	Candidates         []Candidate         `json:"candidates,omitempty"`
+	States             int                 `json:"states"`
+	Budget             int                 `json:"budget"`
+	Exhausted          bool                `json:"exhausted,omitempty"`
+	SearchComplete     bool                `json:"searchComplete"`
 }
 
 func (r Request) Validate(board pcbmodel.Board) error {
 	if r.SchemaVersion != 1 || r.Units != "mil" || r.MaxCandidates < 1 || r.MaxCandidates > 3 || r.MaxStates < 1 || r.MaxStates > pcbrouting.MaxSearchStates {
 		return fmt.Errorf("solve requires schemaVersion=1, units=mil, 1..3 output candidates and a bounded total maxStates")
+	}
+	switch normalizePlacementSeed(r.PlacementSeed) {
+	case PlacementSeedMovement, PlacementSeedCongestion:
+	default:
+		return fmt.Errorf("placementSeed must be empty, %q or %q", PlacementSeedMovement, PlacementSeedCongestion)
 	}
 	if err := r.Layout.Validate(board); err != nil {
 		return err
@@ -271,6 +283,22 @@ func Solve(ctx context.Context, board pcbmodel.Board, req Request) (Report, erro
 		return rep, err
 	}
 	pending := append([]pcblayout.Candidate(nil), layout.Candidates...)
+	rep.PlacementSeed = normalizePlacementSeed(req.PlacementSeed)
+	if rep.PlacementSeed == PlacementSeedCongestion {
+		estimates, ordered := estimatePlacementSeeds(req, layout.Candidates)
+		rep.PlacementEstimates = ordered
+		sort.SliceStable(pending, func(i, j int) bool {
+			a := estimates[pcblayout.StateKey(pending[i])]
+			b := estimates[pcblayout.StateKey(pending[j])]
+			if math.Abs(a.Score-b.Score) > 1e-9 {
+				return a.Score < b.Score
+			}
+			if math.Abs(a.EstimatedLength-b.EstimatedLength) > 1e-9 {
+				return a.EstimatedLength < b.EstimatedLength
+			}
+			return pcblayout.Less(pending[i], pending[j])
+		})
+	}
 	visited := map[string]bool{}
 	for _, c := range pending {
 		visited[pcblayout.StateKey(c)] = true

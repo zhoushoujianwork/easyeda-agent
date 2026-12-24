@@ -2,7 +2,8 @@
 
 社区入口：[问题范围、可认领任务与离线验证](../../docs/pcb-solver-community-design.md)。
 
-协调 `pcblayout` 与 `pcbrouting` 的 PCB 布局布线求解器，长期覆盖多层，当前实现二层。
+协调 `pcblayout` 与 `pcbrouting` 的 PCB 布局布线求解器，长期覆盖多层，当前支持 2–4 个
+已声明铜层。
 它先生成完整布局候选，再在每个固定投影上
 共同求解所有声明网络；实际拒绝线段中的焊盘、已有铜和竞争路径驱动相关完整组让位。布局、共同路由和单次寻路受
 同一总状态预算约束，预算耗尽报告 `incomplete`，不声称全局无解。
@@ -275,8 +276,16 @@ demand 可显式声明 `allowPlaneTermination`：允许每个 pad 用一个贯�
 
 `testdata/` 保存文件式典型案例，每例包含来源、开始状态、参数、独立期望和验证状态。期望可用
 `errorContains` 声明**显式拒绝**分支：求解器必须报错并包含该文本，而不是返回候选。
-`four-layer-inner` 覆盖四层叠层的 IN1 直连（0 过孔、独立 Check），`four-layer-via-refused`
-覆盖超过两层的 via 请求必须报 `declare maxVias=0`。
+`four-layer-inner`、`four-layer-inner-detour`、`four-layer-plane-stitch` 等附有
+`witness.json`，由 `pkg/pcbsolve/evalcheck` 独立验证 2–4 层贯穿孔路径、跨度、预算、分段
+连续性和异网净距；平面 stitch/回流、精确焊盘形状和差分/等长等仍明确记为 `unsupported`。
+
+`Request.PlacementSeed` 默认空/`movement` 保持冻结的最小移动候选排序；显式设为
+`congestion` 时，用声明的需求方向与通道占用估计重排**同一有限初始候选池**（见
+`placement_seed.go`），报告写入 `placementSeed` 与逐候选 `placementEstimates`。该估计忽略
+既有铜障碍和过孔落点，只作引导，不排除机械合法候选；冲突反馈扩展仍按原最小移动目标，
+所有候选最终都通过同一 Router、同一共享预算和独立 `Check`（A3 对照与“估计好但不可布”负例
+见 `placement_seed_test.go`）。
 
 `testdata/lane/` 保存 11 个文件式 lane 合成案例（`TestLaneFileCases`），覆盖 2/4 层、2–10 条
 demand、8 网并行走廊、10 网横竖交叉、贴边十字交叉、通孔/SMD 焊盘、TOP/BOTTOM 墙体容量、
