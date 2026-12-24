@@ -49,7 +49,7 @@ func normalizePlacementSeed(value string) string {
 // copper/walls are intentionally not consulted here: this is only an ordering
 // estimate, and a low estimate can still be physically unroutable.
 func estimatePlacementSeeds(req Request, candidates []pcblayout.Candidate) (map[string]PlacementEstimate, []PlacementEstimate) {
-	byKey := make(map[string]PlacementEstimate, len(candidates))
+	byID := make(map[string]PlacementEstimate, len(candidates))
 	ordered := make([]PlacementEstimate, 0, len(candidates))
 	for _, candidate := range candidates {
 		length, congestion, peak, score := estimatePlacementBoard(candidate.Board, req.Routing)
@@ -60,7 +60,7 @@ func estimatePlacementSeeds(req Request, candidates []pcblayout.Candidate) (map[
 			PeakOccupancy:       peak,
 			Score:               score,
 		}
-		byKey[pcblayout.StateKey(candidate)] = estimate
+		byID[candidate.ID] = estimate
 		ordered = append(ordered, estimate)
 	}
 	sort.SliceStable(ordered, func(i, j int) bool {
@@ -72,7 +72,7 @@ func estimatePlacementSeeds(req Request, candidates []pcblayout.Candidate) (map[
 		}
 		return ordered[i].LayoutID < ordered[j].LayoutID
 	})
-	return byKey, ordered
+	return byID, ordered
 }
 
 func estimatePlacementBoard(board pcbmodel.Board, req RoutingRequest) (length, congestion, peak, score float64) {
@@ -89,27 +89,23 @@ func estimatePlacementBoard(board pcbmodel.Board, req RoutingRequest) (length, c
 		if load <= 0 {
 			load = 1
 		}
+		start, end := estimateCellOf(from.Center, cell), estimateCellOf(to.Center, cell)
 		bestSet := false
 		var bestLayer int
-		var bestCells [][2]int
+		bestHorizontalFirst := true
 		bestIncrement := math.Inf(1)
 		for _, layer := range demand.Layers {
 			if stack, ok := board.Stackup.Layer(layer); !ok || stack.Role != "signal" {
 				continue
 			}
+			// A nil map is a valid empty read; allocate only for the layer that
+			// actually receives the committed corridor below.
 			layerOccupied := occupied[layer]
-			if layerOccupied == nil {
-				layerOccupied = map[[2]int]float64{}
+			if increment := lPathOverlapIncrement(layerOccupied, start, end, true, load, cell); !bestSet || increment < bestIncrement-1e-9 {
+				bestSet, bestLayer, bestHorizontalFirst, bestIncrement = true, layer, true, increment
 			}
-			for _, horizontalFirst := range []bool{true, false} {
-				cells := lPathCells(from.Center, to.Center, horizontalFirst, cell)
-				increment := pathOverlapIncrement(layerOccupied, cells, load, cell)
-				if !bestSet || increment < bestIncrement-1e-9 {
-					bestSet = true
-					bestLayer = layer
-					bestCells = cells
-					bestIncrement = increment
-				}
+			if increment := lPathOverlapIncrement(layerOccupied, start, end, false, load, cell); increment < bestIncrement-1e-9 {
+				bestSet, bestLayer, bestHorizontalFirst, bestIncrement = true, layer, false, increment
 			}
 		}
 		if !bestSet {
@@ -118,15 +114,10 @@ func estimatePlacementBoard(board pcbmodel.Board, req RoutingRequest) (length, c
 		if occupied[bestLayer] == nil {
 			occupied[bestLayer] = map[[2]int]float64{}
 		}
-		layerOccupied := occupied[bestLayer]
-		for _, key := range bestCells {
-			before := layerOccupied[key]
-			after := before + load
-			congestion += positive(after-cell) - positive(before-cell)
-			layerOccupied[key] = after
-			if ratio := after / cell; ratio > peak {
-				peak = ratio
-			}
+		delta, layerPeak := commitLCells(occupied[bestLayer], start, end, bestHorizontalFirst, load, cell)
+		congestion += delta
+		if layerPeak > peak {
+			peak = layerPeak
 		}
 		length += math.Abs(to.Center[0]-from.Center[0]) + math.Abs(to.Center[1]-from.Center[1])
 	}
@@ -150,52 +141,8 @@ func estimateCellSize(board pcbmodel.Board, req RoutingRequest) float64 {
 	return cell
 }
 
-func lPathCells(from, to pcbmodel.Point, horizontalFirst bool, cell float64) [][2]int {
-	cellOf := func(p pcbmodel.Point) [2]int {
-		return [2]int{int(math.Floor(p[0] / cell)), int(math.Floor(p[1] / cell))}
-	}
-	start, end := cellOf(from), cellOf(to)
-	var cells [][2]int
-	seen := map[[2]int]bool{}
-	add := func(x, y int) {
-		key := [2]int{x, y}
-		if !seen[key] {
-			seen[key] = true
-			cells = append(cells, key)
-		}
-	}
-	if horizontalFirst {
-		stepX := stepSign(start[0], end[0])
-		for x := start[0]; ; x += stepX {
-			add(x, start[1])
-			if x == end[0] {
-				break
-			}
-		}
-		stepY := stepSign(start[1], end[1])
-		for y := start[1]; ; y += stepY {
-			add(end[0], y)
-			if y == end[1] {
-				break
-			}
-		}
-	} else {
-		stepY := stepSign(start[1], end[1])
-		for y := start[1]; ; y += stepY {
-			add(start[0], y)
-			if y == end[1] {
-				break
-			}
-		}
-		stepX := stepSign(start[0], end[0])
-		for x := start[0]; ; x += stepX {
-			add(x, end[1])
-			if x == end[0] {
-				break
-			}
-		}
-	}
-	return cells
+func estimateCellOf(p pcbmodel.Point, cell float64) [2]int {
+	return [2]int{int(math.Floor(p[0] / cell)), int(math.Floor(p[1] / cell))}
 }
 
 func stepSign(from, to int) int {
@@ -205,13 +152,100 @@ func stepSign(from, to int) int {
 	return 1
 }
 
-func pathOverlapIncrement(occupied map[[2]int]float64, cells [][2]int, load, cell float64) float64 {
+// lPathOverlapIncrement and commitLCells walk the same L-shaped corridor without
+// allocating a cell slice or seen map: the two axis-aligned legs share only
+// their corner, so skipping the second leg's first cell deduplicates it.
+func lPathOverlapIncrement(occupied map[[2]int]float64, start, end [2]int, horizontalFirst bool, load, cell float64) float64 {
 	increment := 0.0
-	for _, key := range cells {
-		before := occupied[key]
-		increment += positive(before+load-cell) - positive(before-cell)
+	if horizontalFirst {
+		stepX := stepSign(start[0], end[0])
+		for x := start[0]; ; x += stepX {
+			increment += cellOverlapIncrement(occupied, [2]int{x, start[1]}, load, cell)
+			if x == end[0] {
+				break
+			}
+		}
+		if start[1] != end[1] {
+			stepY := stepSign(start[1], end[1])
+			for y := start[1] + stepY; ; y += stepY {
+				increment += cellOverlapIncrement(occupied, [2]int{end[0], y}, load, cell)
+				if y == end[1] {
+					break
+				}
+			}
+		}
+		return increment
+	}
+	stepY := stepSign(start[1], end[1])
+	for y := start[1]; ; y += stepY {
+		increment += cellOverlapIncrement(occupied, [2]int{start[0], y}, load, cell)
+		if y == end[1] {
+			break
+		}
+	}
+	if start[0] != end[0] {
+		stepX := stepSign(start[0], end[0])
+		for x := start[0] + stepX; ; x += stepX {
+			increment += cellOverlapIncrement(occupied, [2]int{x, end[1]}, load, cell)
+			if x == end[0] {
+				break
+			}
+		}
 	}
 	return increment
+}
+
+func cellOverlapIncrement(occupied map[[2]int]float64, key [2]int, load, cell float64) float64 {
+	before := occupied[key]
+	return positive(before+load-cell) - positive(before-cell)
+}
+
+func commitLCells(occupied map[[2]int]float64, start, end [2]int, horizontalFirst bool, load, cell float64) (congestion, peak float64) {
+	commit := func(key [2]int) {
+		before := occupied[key]
+		after := before + load
+		congestion += positive(after-cell) - positive(before-cell)
+		occupied[key] = after
+		if ratio := after / cell; ratio > peak {
+			peak = ratio
+		}
+	}
+	if horizontalFirst {
+		stepX := stepSign(start[0], end[0])
+		for x := start[0]; ; x += stepX {
+			commit([2]int{x, start[1]})
+			if x == end[0] {
+				break
+			}
+		}
+		if start[1] != end[1] {
+			stepY := stepSign(start[1], end[1])
+			for y := start[1] + stepY; ; y += stepY {
+				commit([2]int{end[0], y})
+				if y == end[1] {
+					break
+				}
+			}
+		}
+		return congestion, peak
+	}
+	stepY := stepSign(start[1], end[1])
+	for y := start[1]; ; y += stepY {
+		commit([2]int{start[0], y})
+		if y == end[1] {
+			break
+		}
+	}
+	if start[0] != end[0] {
+		stepX := stepSign(start[0], end[0])
+		for x := start[0] + stepX; ; x += stepX {
+			commit([2]int{x, end[1]})
+			if x == end[0] {
+				break
+			}
+		}
+	}
+	return congestion, peak
 }
 
 func positive(value float64) float64 {

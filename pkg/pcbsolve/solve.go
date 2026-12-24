@@ -288,8 +288,8 @@ func Solve(ctx context.Context, board pcbmodel.Board, req Request) (Report, erro
 		estimates, ordered := estimatePlacementSeeds(req, layout.Candidates)
 		rep.PlacementEstimates = ordered
 		sort.SliceStable(pending, func(i, j int) bool {
-			a := estimates[pcblayout.StateKey(pending[i])]
-			b := estimates[pcblayout.StateKey(pending[j])]
+			a := estimates[pending[i].ID]
+			b := estimates[pending[j].ID]
 			if math.Abs(a.Score-b.Score) > 1e-9 {
 				return a.Score < b.Score
 			}
