@@ -68,6 +68,53 @@ Skill 目录。源码位置不改变发布包内的 `easyeda-agent/` 根目录�
 入口和索引只路由到该位置。历史报告说明特定版本发生过什么，不覆盖当前规范，也不证明新版
 已验证。具体导航与归属表见 [文档索引](README.md)，设计理由见 [Agent 协作设计](agent-collaboration.md)。
 
+## 设计记忆（design memory）
+
+**设计记忆**是一条成功完整设计轨迹的不可变、内容寻址、可检索记录：需求、选型决策理由、
+Connectivity IR、布局计划、布线结果与回读 diff，附跨阶段取舍、踩坑修法和复用适配契约。
+**复用单元**（module / decision / board）是记录内的检索与适配切片；优先检索模块与决策单元，
+整板记录作为溯源和跨模块集成约束。它是轨迹层，不替代 `standard-parts`、`blocks`、`examples`
+或运行审计；模块单元引用已有块时不复制第二份拓扑。当前设计为 `planned`，见
+[设计记忆设计](design-memory-design.md)。
+
+**轨迹阶段状态**按阶段独立计算：`source-only` / `offline-verified` / `live-verified`，缺文件或
+未完成记为 `missing` / `incomplete`。需求可追溯即为 `source-only`；记录级 `live-verified` 要求
+需求可追溯、选型有证据且 `connectivity`、`layout-plan`、`routing`、`readback-diff` 四个执行阶段
+均为 `live-verified`；其余混合为 `partial-live-verified` 或 `offline-verified`。**证据依据**
+由校验派生：`locally-replayable` 表示本地独立证据库中原件存在且哈希一致；`attested` 表示精选记录
+带审阅背书但只有历史摘要，不能本机复算。阶段状态和证据依据只描述记录当时，不证明当前板或版本。
+
+**复用级别**（reuseLevel）分 `deterministic` / `guidance` / `not-reusable`：只有现有规划/校验工具
+能直接消费或核对的结构化字段（如模块连接子图、布局约束）才是确定性复用并进入按阶段的
+`verdicts[stage]` 与请求范围 `overall` 判定；`incompatible` 压过 `unknown`，没有确定性消费者的
+策略、顺序和经验只作 `guidance` 提示，不进入 verdict，也不宣称机器复用。确定性资格只允许
+`connectivity`、`layout-plan`、`routing`，其余阶段声明确定性是输入错误。
+
+**受控目标事实与类型化谓词**是 P0 冻结的兼容性输入：目标需求被归一化为 `target.*` 规范路径的
+`target facts`（未知字段拒绝、缺失字段 unknown），数量值带单位并精确换算成整数基本单位
+（µm、mV、mA、mdeg、raw）；复用前提与选型/布局/布线条件只使用封闭谓词语法
+（`eq|ne|lte|gte|in|range|exists|allOf|anyOf|not`）和三值求值。没有自由表达式、脚本或未注册字段，
+代码与测试在 `internal/designmemory`。
+
+**可信库来源**（library origin）指出记录实际来自内置库、显式配置的可信只读库、本地库、导入还是
+未知；它由加载配置决定，不能从记录 JSON 自报。只有内置库或可信只读库来源且审阅记录的记录 ID 与
+语义 SHA-256 匹配时才可判 `attested`；本地/导入/未知来源即使自带 `attestation.json` 仍是
+`incomplete`。`locally-replayable` 只表示本地证据原件齐全且哈希一致，两者都不证明当前板正确。
+
+**记忆复用计划**（reuse plan）是离线比较复用单元槽位与当前需求/真实数据后的计划输出，给出
+`compatible` / `compatible-with-adaptations` / `incompatible` / `unknown` 之一、槽位绑定、适配项
+和必须重算的阶段。它只提供参数、约束与策略，不复制旧坐标或旧铜，不自动写入；未知不等同于匹配，
+适配后仍须走现有 typed 流程并完成保存、重载与回读验收。
+
+**复用结果台账**是仅追加的本地记录，保存每次复用计划的结果、阶段、失败类别与归因：工具按证据
+给出 `suggestedAttribution`，Agent/人确认或修正为 `attribution`，抽查更正以追加事件记录。统计按
+`(recordId, unitId, recordVersion)` 聚合，只有确认的 `record-defect` 计入该单元失败并影响排序；
+`target-mismatch`、`requirement-gap`、`tool-defect`、`environment`、`unknown` 不计入，未确认失败
+只在记忆卡作为警告提示。不改写旧设计记忆；完整复用的新轨迹另封存为记录并标明 `derivedFrom`。
+
+**使用台账**是本地追加的观测事件（`match`、`no-match`、候选采纳/忽略、`guidance-used` 等），只
+包含哈希、单元 ID 与枚举，不含工程身份或私有原文；它只用于价值实验和行为分析，不参与排序。
+
 ## 原理图组合输入契约
 
 **原理图组合输入契约**由 `sch compose schema` 离线输出：字段名与类型取自组合源和
