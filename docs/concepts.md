@@ -95,6 +95,18 @@ WebSocket 入站回调只负责立即登记动作，不等待其完成；实际�
 `health.windows[].host` 输出 `{kind,userAgent}`。宿主只用于区分同一工程的多个窗口和解释路由歧义，
 不证明窗口可见、前台或目标文档正确；路由仍以 `windowId` 与实时上下文为准。
 
+## 嘉立创下单前 DFM 体检（`pcb dfm`）
+
+**嘉立创下单前 DFM 体检**（`pkg/jlcdfm` / `easyeda pcb dfm`）基于嘉立创公开 PCB/SMT 工艺档位，对 `pcb dump --include-copper` 离线快照或实时板级回读执行纯确定性毫米级检查：覆盖板材/层数/尺寸/板厚/内外层铜厚、过孔与通孔焊盘钻孔及单边焊环、最小线宽、同层异网最小线距、旋转焊盘到走线间距（区分普通/BGA）、丝印清晰度、可选同网焊盘间距，以及可选的经济型/标准型 SMT 工艺检查（焊接面、层数、板厚、尺寸、最小阻容封装、IC 引脚距、BGA 球距）。
+规则参考 Apache-2.0 扩展 `easyeda/eext-jlc-order-dfm-checker` 与嘉立创工艺文档。任何缺测库存（如无板框、无铜快照）输出 `unknown` 且 `verdict:incomplete`，不伪造通过；槽孔、盲埋孔叠层和封装内部非焊盘铜仍须结合原生 DRC 与嘉立创下单预览复核。
+
+## 原理图跨页网络与电源贯通审计（`sch net-audit`）
+
+**原理图跨页网络与电源贯通审计**（`pkg/schnetaudit` / `easyeda sch net-audit`）在布局无关的 Connectivity IR（`sch connectivity --all-pages`）上跨页合并同名网络：
+- **短接符号并组**：将 2 引脚短接符（Short-Symbol / NetTie）桥接的端点网络合并为同一电气组，且短接符不计入有效器件数；
+- **电源网络识别与贯通传播**：结合网络角色、通配符网络/引脚规则，以及跨 2 引脚电感/磁珠（精确位号前缀 `L`/`FB`，避免误伤 `LED`/`LS`）和低阻采样/零欧电阻（默认 `< 1 Ω`）的不动点链式传播，输出完整传播路径；
+- **跨页单连接与悬空电源检测**：检出仅有单端点的疑似拼错电源网（`unreferenced-power-net`，如 `MCU_3V3123`）、跨页单脚信号网（`single-pin-net`）、单器件网络（`single-component-net`）和未标 NC 的孤立引脚（`dangling-pin`）。算法思路参考开源扩展 `easyeda/eext-signal-absence-detection` 与 `easyeda/eext-power-net-highlighter`。
+
 ## PCB 图面与铜几何复核
 
 **PCB 交付复核**将网名密度（labelDensity）、文字碰撞（textCollisions）和铜几何
