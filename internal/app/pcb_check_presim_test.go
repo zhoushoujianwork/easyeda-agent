@@ -576,6 +576,76 @@ func TestPresimReferenceNetsFilterAndEvidence(t *testing.T) {
 	}
 }
 
+func TestPresimNetReferenceDomains(t *testing.T) {
+	in := presimTestInput()
+	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
+	in.PouredFillsKnown = true
+	in.GNDFills = []pcbCopperArea{
+		presimRectArea("agnd-cover", "AGND", 2, -50, -50, 300, 50),
+		presimRectArea("gnd-cover", "GND", 2, -50, 150, 300, 250),
+	}
+	in.Tracks = []pcbTrack{
+		trk("a", "SIG_ANALOG", 1, 0, 0, 400, 0),
+		trk("b", "SIG_DIGITAL", 1, 0, 200, 500, 200),
+	}
+	for i := range in.Tracks {
+		in.Tracks[i].Width = 4
+	}
+	// Global referenceNets AGND only: analog gap 100mil; digital sees no AGND cover -> 500mil.
+	cfg := defaultPcbPreSimConfig()
+	cfg.ReferenceNets = []string{"AGND"}
+	in.Config = cfg
+	rep := buildPcbPreSimReport(in)
+	fs := presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 2 {
+		t.Fatalf("want 2 findings with global AGND filter, got %+v", fs)
+	}
+	byNet := map[string]pcbCheckFinding{}
+	for _, f := range fs {
+		byNet[f.Net] = f
+	}
+	if run := byNet["SIG_ANALOG"].Evidence["maxUncoveredRunMil"].(float64); run < 99.9 || run > 100.1 {
+		t.Fatalf("analog global filter gap=%.2f want 100", run)
+	}
+	if run := byNet["SIG_DIGITAL"].Evidence["maxUncoveredRunMil"].(float64); run < 499.9 || run > 500.1 {
+		t.Fatalf("digital global filter gap=%.2f want 500", run)
+	}
+	if byNet["SIG_ANALOG"].Evidence["referenceNetScope"] != "global-filter" || byNet["SIG_ANALOG"].Evidence["referenceNets"].([]string)[0] != "AGND" {
+		t.Fatalf("global scope evidence wrong: %+v", byNet["SIG_ANALOG"].Evidence)
+	}
+	// Per-net domains override global: ANALOG->AGND (100mil gap), DIGITAL->GND (200mil gap).
+	cfg.NetReferenceDomains = map[string][]string{
+		"SIG_ANALOG":  {"AGND"},
+		"SIG_DIGITAL": {"GND"},
+		"ABSENT_NET":  {"GND"},
+	}
+	in.Config = cfg
+	rep = buildPcbPreSimReport(in)
+	fs = presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 2 {
+		t.Fatalf("want 2 findings with per-net domains, got %+v", fs)
+	}
+	byNet = map[string]pcbCheckFinding{}
+	for _, f := range fs {
+		byNet[f.Net] = f
+	}
+	if run := byNet["SIG_ANALOG"].Evidence["maxUncoveredRunMil"].(float64); run < 99.9 || run > 100.1 {
+		t.Fatalf("analog net-domain gap=%.2f want 100", run)
+	}
+	if run := byNet["SIG_DIGITAL"].Evidence["maxUncoveredRunMil"].(float64); run < 199.9 || run > 200.1 {
+		t.Fatalf("digital net-domain gap=%.2f want 200", run)
+	}
+	for net, wantRef := range map[string]string{"SIG_ANALOG": "AGND", "SIG_DIGITAL": "GND"} {
+		ev := byNet[net].Evidence
+		if ev["referenceNetScope"] != "net-domain" || len(ev["referenceNets"].([]string)) != 1 || ev["referenceNets"].([]string)[0] != wantRef || len(ev["gndFillNets"].([]string)) != 1 || ev["gndFillNets"].([]string)[0] != wantRef {
+			t.Fatalf("%s net-domain evidence wrong: %+v", net, ev)
+		}
+	}
+	if !strings.Contains(strings.Join(rep.Limitations, " "), `netReferenceDomains["ABSENT_NET"] net not present on board`) {
+		t.Fatalf("missing absent net-domain limitation: %v", rep.Limitations)
+	}
+}
+
 func TestPresimReturnPathCycleMerge(t *testing.T) {
 	in := presimTestInput()
 	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
@@ -1285,12 +1355,12 @@ func TestPresimZeroFindingLimitationsAreCompactInText(t *testing.T) {
 }
 
 func TestPresimConfigParseValidation(t *testing.T) {
-	cfg, err := parsePcbPreSimConfig([]byte(`{"disabledRules":["thermal-risk"],"maxDiffSkewMil":25,"includeNameHeuristics":true,"coverageStepMil":10,"minReferenceGapMil":150,"referenceModel":"adjacent-coplanar","coplanarMaxGapMil":15,"referenceNets":["AGND","GND"]}`))
+	cfg, err := parsePcbPreSimConfig([]byte(`{"disabledRules":["thermal-risk"],"maxDiffSkewMil":25,"includeNameHeuristics":true,"coverageStepMil":10,"minReferenceGapMil":150,"referenceModel":"adjacent-coplanar","coplanarMaxGapMil":15,"referenceNets":["AGND","GND"],"netReferenceDomains":{"SIG":["AGND"]}}`))
 	if err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
 	if cfg.MaxDiffSkewMil != 25 || !cfg.IncludeNameHeuristics || len(cfg.DisabledRules) != 1 || cfg.DecapMaxMil != pcbDecapMaxMil || cfg.CoverageStepMil != 10 || cfg.MinReferenceGapMil != 150 ||
-		cfg.ReferenceModel != "adjacent-coplanar" || cfg.CoplanarMaxGapMil != 15 || len(cfg.ReferenceNets) != 2 {
+		cfg.ReferenceModel != "adjacent-coplanar" || cfg.CoplanarMaxGapMil != 15 || len(cfg.ReferenceNets) != 2 || len(cfg.NetReferenceDomains["SIG"]) != 1 {
 		t.Fatalf("config not applied over defaults: %+v", cfg)
 	}
 	// coverageStepMil is a deprecated compatibility key: accepted for any numeric
@@ -1313,6 +1383,9 @@ func TestPresimConfigParseValidation(t *testing.T) {
 		"zero coplanar gap":      `{"coplanarMaxGapMil":0}`,
 		"empty referenceNets":    `{"referenceNets":[""]}`,
 		"non-gnd referenceNets":  `{"referenceNets":["VCC"]}`,
+		"empty net domain key":   `{"netReferenceDomains":{" ":["GND"]}}`,
+		"empty net domain list":  `{"netReferenceDomains":{"SIG":[]}}`,
+		"non-gnd net domain":     `{"netReferenceDomains":{"SIG":["VCC"]}}`,
 		"trailing data":          `{} {}`,
 	} {
 		if _, err := parsePcbPreSimConfig([]byte(raw)); err == nil {

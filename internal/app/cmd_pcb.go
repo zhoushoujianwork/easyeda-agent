@@ -4436,7 +4436,7 @@ Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
   --pre-sim-config <json> overrides thresholds / disabledRules / includeNameHeuristics
   / netDeclarations / currentCopperThicknessOz / currentOuterCopperThicknessOz /
   currentInnerCopperThicknessOz / currentMaxTempRiseC / minReferenceGapMil /
-  referenceModel / coplanarMaxGapMil / referenceNets
+  referenceModel / coplanarMaxGapMil / referenceNets / netReferenceDomains
   (coverageStepMil is accepted for compatibility and ignored by exact geometry).`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb check

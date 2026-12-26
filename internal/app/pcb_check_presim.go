@@ -145,7 +145,8 @@ type pcbPreSimConfig struct {
 	CurrentMaxTempRiseC           float64                     `json:"currentMaxTempRiseC,omitempty"`
 	ReferenceModel                string                      `json:"referenceModel,omitempty"` // adjacent | adjacent-coplanar | nearest-plane (through-void)
 	CoplanarMaxGapMil             float64                     `json:"coplanarMaxGapMil,omitempty"`
-	ReferenceNets                 []string                    `json:"referenceNets,omitempty"` // empty = any GND-like net
+	ReferenceNets                 []string                    `json:"referenceNets,omitempty"`       // empty = any GND-like net
+	NetReferenceDomains           map[string][]string         `json:"netReferenceDomains,omitempty"` // signal net -> allowed GND-like reference nets
 }
 
 var presimKnownRules = map[string]bool{
@@ -224,18 +225,18 @@ func (c pcbPreSimConfig) withDefaults() pcbPreSimConfig {
 		c.CoplanarMaxGapMil = d.CoplanarMaxGapMil
 	}
 	if len(c.ReferenceNets) > 0 {
-		normalized := make([]string, 0, len(c.ReferenceNets))
-		seen := map[string]bool{}
-		for _, n := range c.ReferenceNets {
-			n = strings.TrimSpace(n)
-			if n == "" || seen[strings.ToLower(n)] {
+		c.ReferenceNets = presimNormalizeReferenceNets(c.ReferenceNets)
+	}
+	if len(c.NetReferenceDomains) > 0 {
+		normalized := make(map[string][]string, len(c.NetReferenceDomains))
+		for k, v := range c.NetReferenceDomains {
+			k = strings.TrimSpace(k)
+			if k == "" {
 				continue
 			}
-			seen[strings.ToLower(n)] = true
-			normalized = append(normalized, n)
+			normalized[k] = presimNormalizeReferenceNets(v)
 		}
-		sort.Strings(normalized)
-		c.ReferenceNets = normalized
+		c.NetReferenceDomains = normalized
 	}
 	if len(c.NetDeclarations) > 0 {
 		normalized := make(map[string]pcbPreSimNetDecl, len(c.NetDeclarations))
@@ -246,6 +247,21 @@ func (c pcbPreSimConfig) withDefaults() pcbPreSimConfig {
 		c.NetDeclarations = normalized
 	}
 	return c
+}
+
+func presimNormalizeReferenceNets(nets []string) []string {
+	out := make([]string, 0, len(nets))
+	seen := map[string]bool{}
+	for _, n := range nets {
+		n = strings.TrimSpace(n)
+		if n == "" || seen[strings.ToLower(n)] {
+			continue
+		}
+		seen[strings.ToLower(n)] = true
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func validatePcbPreSimConfig(c pcbPreSimConfig) error {
@@ -295,6 +311,23 @@ func validatePcbPreSimConfig(c pcbPreSimConfig) error {
 		}
 		if !isGndNetName(n) {
 			return fmt.Errorf("referenceNets entry %q must be a GND-like net", n)
+		}
+	}
+	for net, refs := range c.NetReferenceDomains {
+		if strings.TrimSpace(net) == "" {
+			return fmt.Errorf("netReferenceDomains contains an empty net name")
+		}
+		if len(refs) == 0 {
+			return fmt.Errorf("netReferenceDomains[%q] must list at least one GND-like reference net", net)
+		}
+		for _, r := range refs {
+			r = strings.TrimSpace(r)
+			if r == "" {
+				return fmt.Errorf("netReferenceDomains[%q] contains an empty reference net", net)
+			}
+			if !isGndNetName(r) {
+				return fmt.Errorf("netReferenceDomains[%q] entry %q must be a GND-like net", net, r)
+			}
 		}
 	}
 	for _, r := range c.DisabledRules {
@@ -596,20 +629,45 @@ func fetchPcbPouredGNDFills(cfg *appConfig, window string) (areas []pcbCopperAre
 // presimReferenceNetAllowed applies the optional referenceNets filter:
 // omitted filter keeps the legacy GND-like net-name match; configured names are
 // matched case-insensitively against exact net names.
-func presimReferenceNetAllowed(net string, cfg pcbPreSimConfig) bool {
+func presimReferenceNetAllowedList(net string, allowed []string) bool {
 	net = strings.TrimSpace(net)
 	if net == "" {
 		return false
 	}
-	if len(cfg.ReferenceNets) == 0 {
+	if len(allowed) == 0 {
 		return isGndNetName(net)
 	}
-	for _, r := range cfg.ReferenceNets {
+	for _, r := range allowed {
 		if strings.EqualFold(strings.TrimSpace(r), net) {
 			return true
 		}
 	}
 	return false
+}
+
+func presimReferenceNetAllowed(net string, cfg pcbPreSimConfig) bool {
+	return presimReferenceNetAllowedList(net, cfg.ReferenceNets)
+}
+
+// presimEffectiveReferenceNets resolves the reference net domain for one
+// signal net: per-net netReferenceDomains override global referenceNets, and
+// omitting both keeps the legacy any-GND-like net match.
+func presimEffectiveReferenceNets(signalNet string, cfg pcbPreSimConfig) (allowed []string, scope string) {
+	signalNet = strings.TrimSpace(signalNet)
+	if len(cfg.NetReferenceDomains) > 0 && signalNet != "" {
+		if v, ok := cfg.NetReferenceDomains[signalNet]; ok && len(v) > 0 {
+			return v, "net-domain"
+		}
+		for k, v := range cfg.NetReferenceDomains {
+			if strings.EqualFold(strings.TrimSpace(k), signalNet) && len(v) > 0 {
+				return v, "net-domain"
+			}
+		}
+	}
+	if len(cfg.ReferenceNets) > 0 {
+		return cfg.ReferenceNets, "global-filter"
+	}
+	return nil, "all-gnd-like"
 }
 
 func presimNeedsMaterializedGND(in *pcbPreSimInput, cfg pcbPreSimConfig) bool {
@@ -921,7 +979,7 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	rep.Scope = []string{
 		"pre-simulation heuristic hints only — not a signal/power/thermal simulation; thresholds are configurable defaults",
 		"not judged: via-density clusters; via stitching/layer spans (pcb.via.list carries no layer span; return-via-far covers via-to-ground-via distance); power-device copper-area/thermal-via sufficiency (deferred)",
-		"reference coverage uses exact interval intersection for straight track segments and connector-flattened arc polylines against materialized GND fill polygons; referenceModel selects adjacent (default, immediate neighbors), adjacent-coplanar (neighbors + same-layer GND fill within coplanarMaxGapMil), or nearest-plane (all GND layers through voids + coplanar); optional referenceNets filters allowed GND-like reference nets; known GND PLANE layers are assumed continuous (negative-plane voids not exposed by the API); evidence reports gndFillNets/gndPlaneNets/referenceModel",
+		"reference coverage uses exact interval intersection for straight track segments and connector-flattened arc polylines against materialized GND fill polygons; referenceModel selects adjacent (default, immediate neighbors), adjacent-coplanar (neighbors + same-layer GND fill within coplanarMaxGapMil), or nearest-plane (all GND layers through voids + coplanar); optional referenceNets filters allowed GND-like reference nets and netReferenceDomains overrides allowed reference nets per signal net; known GND PLANE layers are assumed continuous (negative-plane voids not exposed by the API); evidence reports gndFillNets/gndPlaneNets/referenceModel/referenceNetScope",
 		"materialized fill geometry (>=2048 edges) is accelerated with an edge-grid + winding index; blind PLANE layers are skipped per path/layer with evidence and a limitation; T-junction projection uses per-layer run bbox cells and connectivity graph traversal is exact for tree/small cyclic components (<=128 edges) and bounded otherwise",
 	}
 	for _, d := range cfg.DisabledRules {
@@ -958,6 +1016,23 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 		}
 		cfg.NetDeclarations = effective
 		in.ExplicitPairs = explicitPairs
+	}
+	if len(cfg.NetReferenceDomains) > 0 {
+		boardNets := presimBoardNetSet(in.Pads, in.Tracks, in.Vias)
+		keys := make([]string, 0, len(cfg.NetReferenceDomains))
+		for net := range cfg.NetReferenceDomains {
+			keys = append(keys, net)
+		}
+		sort.Strings(keys)
+		effective := make(map[string][]string, len(keys))
+		for _, net := range keys {
+			if !boardNets[net] {
+				rep.Limitations = append(rep.Limitations, fmt.Sprintf("netReferenceDomains[%q] net not present on board — ignored", net))
+				continue
+			}
+			effective[net] = cfg.NetReferenceDomains[net]
+		}
+		cfg.NetReferenceDomains = effective
 	}
 	// Merge report + constraints availability into one limitation when both
 	// optional inventories are unavailable, instead of two near-identical lines.
@@ -2917,60 +2992,11 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 	for i, l := range in.Stackup.Order {
 		orderPos[l] = i
 	}
-	gndPlanes := map[int]bool{}
-	planeNetSet := map[string]bool{}
-	for _, pl := range in.Planes {
-		for _, n := range pl.Nets {
-			if presimReferenceNetAllowed(n, cfg) {
-				gndPlanes[pl.Layer] = true
-				if name := strings.TrimSpace(n); name != "" {
-					planeNetSet[name] = true
-				}
-				break
-			}
-		}
-	}
 	blindPlanes := presimBlindPlaneSet(in.Planes)
-	areas := in.GNDFills
-	if len(cfg.ReferenceNets) > 0 {
-		filtered := make([]pcbCopperArea, 0, len(in.GNDFills))
-		for _, a := range in.GNDFills {
-			if presimReferenceNetAllowed(a.Net, cfg) {
-				filtered = append(filtered, a)
-			}
-		}
-		areas = filtered
-	}
-	boxesByLayer := presimBoxesByLayer(areas)
+	allBoxesByLayer := presimBoxesByLayer(in.GNDFills)
 	for l := range blindPlanes {
-		delete(boxesByLayer, l)
+		delete(allBoxesByLayer, l)
 	}
-	fillLayers := make([]int, 0, len(boxesByLayer))
-	fillNetSet := map[string]bool{}
-	for l, boxes := range boxesByLayer {
-		fillLayers = append(fillLayers, l)
-		for _, b := range boxes {
-			if name := strings.TrimSpace(b.area.Net); name != "" {
-				fillNetSet[name] = true
-			}
-		}
-	}
-	sort.Ints(fillLayers)
-	fillNets := make([]string, 0, len(fillNetSet))
-	for n := range fillNetSet {
-		fillNets = append(fillNets, n)
-	}
-	sort.Strings(fillNets)
-	planeNets := make([]string, 0, len(planeNetSet))
-	for n := range planeNetSet {
-		planeNets = append(planeNets, n)
-	}
-	sort.Strings(planeNets)
-	planeLayers := make([]int, 0, len(gndPlanes))
-	for l := range gndPlanes {
-		planeLayers = append(planeLayers, l)
-	}
-	sort.Ints(planeLayers)
 	referenceModel := cfg.ReferenceModel
 	if referenceModel == "" {
 		referenceModel = pcbPresimReferenceModelDefault
@@ -2980,6 +3006,74 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 		IncludeCoplanar: includeCoplanar,
 		CoplanarGapMil:  cfg.CoplanarMaxGapMil,
 	}
+	type referenceView struct {
+		boxesByLayer map[int][]presimAreaBox
+		fillLayers   []int
+		fillNets     []string
+		gndPlanes    map[int]bool
+		planeLayers  []int
+		planeNets    []string
+	}
+	buildView := func(allowed []string) referenceView {
+		view := referenceView{
+			boxesByLayer: map[int][]presimAreaBox{},
+			gndPlanes:    map[int]bool{},
+		}
+		fillNetSet := map[string]bool{}
+		for l, boxes := range allBoxesByLayer {
+			for _, b := range boxes {
+				if !presimReferenceNetAllowedList(b.area.Net, allowed) {
+					continue
+				}
+				view.boxesByLayer[l] = append(view.boxesByLayer[l], b)
+				if name := strings.TrimSpace(b.area.Net); name != "" {
+					fillNetSet[name] = true
+				}
+			}
+		}
+		for l := range view.boxesByLayer {
+			view.fillLayers = append(view.fillLayers, l)
+		}
+		sort.Ints(view.fillLayers)
+		for n := range fillNetSet {
+			view.fillNets = append(view.fillNets, n)
+		}
+		sort.Strings(view.fillNets)
+		planeNetSet := map[string]bool{}
+		for _, pl := range in.Planes {
+			for _, n := range pl.Nets {
+				if !presimReferenceNetAllowedList(n, allowed) {
+					continue
+				}
+				view.gndPlanes[pl.Layer] = true
+				if name := strings.TrimSpace(n); name != "" {
+					planeNetSet[name] = true
+				}
+				break
+			}
+		}
+		for l := range view.gndPlanes {
+			view.planeLayers = append(view.planeLayers, l)
+		}
+		sort.Ints(view.planeLayers)
+		for n := range planeNetSet {
+			view.planeNets = append(view.planeNets, n)
+		}
+		sort.Strings(view.planeNets)
+		return view
+	}
+	viewCache := map[string]referenceView{}
+	viewFor := func(allowed []string) referenceView {
+		key := strings.ToLower(strings.Join(presimNormalizeReferenceNets(allowed), "\x00"))
+		if v, ok := viewCache[key]; ok {
+			return v
+		}
+		v := buildView(allowed)
+		viewCache[key] = v
+		return v
+	}
+	// Default view (all GND-like nets) reused for all unscoped nets.
+	defaultView := viewFor(nil)
 
 	type coverageNet struct {
 		paths   []presimCoveragePath
@@ -3065,6 +3159,11 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 	var out []pcbCheckFinding
 	for _, net := range netNames {
 		entry := netsByNet[net]
+		allowedRefs, refScope := presimEffectiveReferenceNets(net, cfg)
+		view := defaultView
+		if len(allowedRefs) > 0 {
+			view = viewFor(allowedRefs)
+		}
 		viaList := viasByNet[net]
 		totalLength, uncoveredLength := 0.0, 0.0
 		maxRunMil := 0.0
@@ -3100,19 +3199,19 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 			judgedLayers[path.layer] = true
 			hasRefForLayer := false
 			for _, adj := range refLayers {
-				if gndPlanes[adj] || len(boxesByLayer[adj]) > 0 {
+				if view.gndPlanes[adj] || len(view.boxesByLayer[adj]) > 0 {
 					hasRefForLayer = true
 					break
 				}
 			}
-			if !hasRefForLayer && includeCoplanar && len(boxesByLayer[path.layer]) > 0 {
+			if !hasRefForLayer && includeCoplanar && len(view.boxesByLayer[path.layer]) > 0 {
 				hasRefForLayer = true
 			}
 			if !hasRefForLayer {
 				noAdjacentRef = true
 			}
 			totalLength += path.length
-			uncovered := presimPathUncoveredIntervalsWithOptions(path, refLayers, gndPlanes, boxesByLayer, coverageOpts)
+			uncovered := presimPathUncoveredIntervalsWithOptions(path, refLayers, view.gndPlanes, view.boxesByLayer, coverageOpts)
 			for _, iv := range uncovered {
 				runLen := iv.b - iv.a
 				uncoveredLength += runLen
@@ -3179,14 +3278,15 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 			"layers":                  layers,
 			"viaCount":                len(viaList),
 			"stackupOrderTopToBottom": in.Stackup.Order,
-			"gndFillLayers":           fillLayers,
-			"gndFillNets":             fillNets,
-			"gndPlaneLayers":          planeLayers,
-			"gndPlaneNets":            planeNets,
+			"gndFillLayers":           view.fillLayers,
+			"gndFillNets":             view.fillNets,
+			"gndPlaneLayers":          view.planeLayers,
+			"gndPlaneNets":            view.planeNets,
 			"referenceModel":          referenceModel,
+			"referenceNetScope":       refScope,
 		}
-		if len(cfg.ReferenceNets) > 0 {
-			evidence["referenceNets"] = cfg.ReferenceNets
+		if len(allowedRefs) > 0 {
+			evidence["referenceNets"] = allowedRefs
 		}
 		if blindSkippedPaths > 0 {
 			skipped := make([]int, 0, len(blindSkippedLayers))
@@ -3235,45 +3335,64 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 // pour fills are unavailable: verified stackup order + GND pour/plane layer
 // presence only (cannot detect a split inside a poured boundary).
 func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFinding {
-	gndByLayer := map[int]bool{}
-	refNetSet := map[string]bool{}
-	for _, p := range in.Pours {
-		if presimReferenceNetAllowed(p.Net, cfg) {
-			gndByLayer[p.Layer] = true
-			if n := strings.TrimSpace(p.Net); n != "" {
-				refNetSet[n] = true
-			}
-		}
-	}
-	for _, pl := range in.Planes {
-		for _, n := range pl.Nets {
-			if presimReferenceNetAllowed(n, cfg) {
-				gndByLayer[pl.Layer] = true
-				if name := strings.TrimSpace(n); name != "" {
-					refNetSet[name] = true
-				}
-			}
-		}
-	}
-	refNets := make([]string, 0, len(refNetSet))
-	for n := range refNetSet {
-		refNets = append(refNets, n)
-	}
-	sort.Strings(refNets)
 	orderPos := map[int]int{}
 	for i, l := range in.Stackup.Order {
 		orderPos[l] = i
 	}
-	var refs []int
-	for l := range gndByLayer {
-		if _, ok := orderPos[l]; ok {
-			refs = append(refs, l)
-		}
-	}
-	sort.Slice(refs, func(i, j int) bool { return orderPos[refs[i]] < orderPos[refs[j]] })
-	refsIDs := append([]int(nil), refs...)
 	blindPlanes := presimBlindPlaneSet(in.Planes)
-
+	type fallbackRefSet struct {
+		gndByLayer map[int]bool
+		refs       []int
+		refsIDs    []int
+		refNets    []string
+	}
+	buildRefs := func(allowed []string) fallbackRefSet {
+		out := fallbackRefSet{gndByLayer: map[int]bool{}}
+		refNetSet := map[string]bool{}
+		for _, p := range in.Pours {
+			if presimReferenceNetAllowedList(p.Net, allowed) {
+				out.gndByLayer[p.Layer] = true
+				if n := strings.TrimSpace(p.Net); n != "" {
+					refNetSet[n] = true
+				}
+			}
+		}
+		for _, pl := range in.Planes {
+			for _, n := range pl.Nets {
+				if presimReferenceNetAllowedList(n, allowed) {
+					out.gndByLayer[pl.Layer] = true
+					if name := strings.TrimSpace(n); name != "" {
+						refNetSet[name] = true
+					}
+				}
+			}
+		}
+		for n := range refNetSet {
+			out.refNets = append(out.refNets, n)
+		}
+		sort.Strings(out.refNets)
+		for l := range out.gndByLayer {
+			if _, ok := orderPos[l]; ok {
+				out.refs = append(out.refs, l)
+			}
+		}
+		sort.Slice(out.refs, func(i, j int) bool { return orderPos[out.refs[i]] < orderPos[out.refs[j]] })
+		out.refsIDs = append([]int(nil), out.refs...)
+		return out
+	}
+	refCache := map[string]fallbackRefSet{}
+	refsFor := func(allowed []string) fallbackRefSet {
+		if len(allowed) == 0 {
+			return buildRefs(nil)
+		}
+		key := strings.ToLower(strings.Join(presimNormalizeReferenceNets(allowed), "\x00"))
+		if v, ok := refCache[key]; ok {
+			return v
+		}
+		v := buildRefs(allowed)
+		refCache[key] = v
+		return v
+	}
 	netTracks := collectPresimNetStats(in)
 	viasByNet := map[string][]pcbViaP{}
 	for _, v := range in.Vias {
@@ -3292,6 +3411,8 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 	var out []pcbCheckFinding
 	for _, net := range nets {
 		stats := netTracks[net]
+		allowedRefs, refScope := presimEffectiveReferenceNets(net, cfg)
+		refData := refsFor(allowedRefs)
 		viaList := viasByNet[net]
 		var layers []int
 		blindSkippedLayers := map[int]bool{}
@@ -3301,7 +3422,7 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 			}
 			if len(blindPlanes) > 0 {
 				adjacent := presimAdjacentLayers(l, in.Stackup.Order)
-				if blindPlanes[l] || presimAdjacentBlind(adjacent, blindPlanes) || !presimLayerHasAdjacentGND(l, in.Stackup.Order, gndByLayer) {
+				if blindPlanes[l] || presimAdjacentBlind(adjacent, blindPlanes) || !presimLayerHasAdjacentGND(l, in.Stackup.Order, refData.gndByLayer) {
 					blindSkippedLayers[l] = true
 					continue
 				}
@@ -3317,11 +3438,12 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 			"coverageSource": "layer-presence-fallback",
 			"layers":         layers, "viaCount": len(viaList),
 			"stackupOrderTopToBottom": in.Stackup.Order,
-			"gndReferenceLayers":      refsIDs,
-			"gndReferenceNets":        refNets,
+			"gndReferenceLayers":      refData.refsIDs,
+			"gndReferenceNets":        refData.refNets,
+			"referenceNetScope":       refScope,
 		}
-		if len(cfg.ReferenceNets) > 0 {
-			evidence["referenceNets"] = cfg.ReferenceNets
+		if len(allowedRefs) > 0 {
+			evidence["referenceNets"] = allowedRefs
 		}
 		if len(blindSkippedLayers) > 0 {
 			skipped := make([]int, 0, len(blindSkippedLayers))
@@ -3337,7 +3459,7 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 		}
 		prims := presimPrimitives(stats, viaList, 8)
 
-		if len(refs) == 0 {
+		if len(refData.refs) == 0 {
 			if !layerChange {
 				continue
 			}
@@ -3359,7 +3481,7 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 		for _, layer := range layers {
 			pos := orderPos[layer]
 			bestRef, bestDist := 0, math.MaxInt
-			for _, r := range refs {
+			for _, r := range refData.refs {
 				d := pos - orderPos[r]
 				if d < 0 {
 					d = -d

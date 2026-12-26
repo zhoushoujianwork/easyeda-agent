@@ -701,11 +701,12 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   连通图：端点 0.05mil 容差吸附、端点落在线段内部形成 T 接分割、分支按最长简单路径合并（树取直径，
   小环用有界遍历），避免分段走线低估连续缺口。参考模式由 `referenceModel` 配置：
   `adjacent`（默认，仅紧邻上下铜层）、`adjacent-coplanar`（紧邻层 + 同层 GND 铺铜在
-  `coplanarMaxGapMil` 默认 20mil 内，按 ±(half+gap/2/ gap) 探针判定）、`nearest-plane`
+  `coplanarMaxGapMil` 默认 20mil 内，按 ±(half+gap/2)、±(half+gap) 探针判定）、`nearest-plane`
   （所有其他 GND 参考层穿透空洞 + 同层共面；间距/优化语义见 `scope`）；可选
   `referenceNets` 按精确网名（大小写不敏感）过滤允许的 GND-like 参考网，为空时沿用含 `gnd`
-  网络匹配。证据新增 `gndFillNets`/`gndPlaneNets`/`referenceModel`（配置过滤时附
-  `referenceNets`），回退证据附 `gndReferenceNets`。已知 GND PLANE 层视为连续参考（**负片内电层
+  网络匹配；`netReferenceDomains` 可按信号网覆盖参考域（`{"SIG":["AGND"]}`，键不在板上写入
+  limitation 并忽略）。证据新增 `gndFillNets`/`gndPlaneNets`/`referenceModel`/
+  `referenceNetScope`（配置过滤或按网域时附 `referenceNets`），回退证据附 `gndReferenceNets`。已知 GND PLANE 层视为连续参考（**负片内电层
   空洞未由 API 暴露、不采样**，写入 `scope`）；盲 PLANE 所在层或相邻层含盲 PLANE 的路径跳过并
   记录 `blindPlaneSkippedPaths`/`blindPlaneSkippedLayers` 与 limitation，其他已知参考层仍求交
   （`nearest-plane` 会从候选参考层剔除盲层，仍跳过自身/紧邻盲层的路径）；只有连续
@@ -771,7 +772,7 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
 `pairWith`）、`currentCopperThicknessOz`、`currentOuterCopperThicknessOz`、
 `currentInnerCopperThicknessOz`、`currentMaxTempRiseC`、`minReferenceGapMil`、`referenceModel`
 （`adjacent`/`adjacent-coplanar`/`nearest-plane`）、`coplanarMaxGapMil`（正值）、`referenceNets`
-（GND-like 非空网络名）；`coverageStepMil` 仅为旧配置兼容键保留，解析后完全忽略（无默认值、
+（GND-like 非空网络名）、`netReferenceDomains`（信号网→非空 GND-like 参考网列表）；`coverageStepMil` 仅为旧配置兼容键保留，解析后完全忽略（无默认值、
 不做正值校验）。未知字段/未知规则名/未知声明类型（`rf` 等不支持类型拒绝）/非正值（分侧铜厚可
 省略或 0 继承基础铜厚，负值拒绝）、`pairWith` 非 `diff_pair` 或自配、负值 `maxVias`、无效
 `referenceModel`/`coplanarMaxGapMil`/`referenceNets` 直接报错。典型字段：
