@@ -118,16 +118,26 @@ func BuildJoin(b *board.Board, nets []string, fans []Fanout, r Rules, joins map[
 	et := r.Width/2 + r.Clr
 	ev := r.ViaD/2 + r.Clr
 
-	// board edge: distance to outline, and inside test
+	// Only segments within the larger clearance can affect this row.
+	// This also retains every crossing used by the point-in-polygon test.
+	reach := math.Max(r.Width, r.ViaD)/2 + r.Edge
+	var edges []int
 	for j := 0; j < p.NY; j++ {
 		y := p.Y0 + float64(j)*g
+		edges = edges[:0]
+		m := len(b.Outline)
+		for k, a := range b.Outline {
+			c := b.Outline[(k+1)%m]
+			if y+reach >= math.Min(a.Y, c.Y) && y-reach <= math.Max(a.Y, c.Y) {
+				edges = append(edges, k)
+			}
+		}
 		for i := 0; i < p.NX; i++ {
 			x := p.X0 + float64(i)*g
 			pt := geom.Pt{X: x, Y: y}
 			d := math.Inf(1)
 			inside := false
-			m := len(b.Outline)
-			for k := 0; k < m; k++ {
+			for _, k := range edges {
 				a, c := b.Outline[k], b.Outline[(k+1)%m]
 				if dd := geom.SegPt(a, c, pt); dd < d {
 					d = dd

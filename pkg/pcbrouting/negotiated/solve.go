@@ -94,6 +94,7 @@ type Result struct {
 	Moved, Gained, Lost, Failed []string
 	Violations                  []check.Violation
 	TimedOut                    bool
+	RejectedLosses              []string // existing nets that a discarded trial failed to restore
 }
 
 // Solve works on clones. A partial result is diagnostic only, never a replacement plan.
@@ -128,8 +129,6 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 			return Result{}, fmt.Errorf("invalid width")
 		}
 	}
-	b := full.Clone()
-	stripSpecs(b, specs)
 	fans := opt.Fans
 	po := plane.DefaultOptions()
 	po.ViaD = opt.Rules.ViaD
@@ -144,7 +143,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 			opt.Log(f, args...)
 		}
 	}
-	planes := plane.Layers(b)
+	planes := plane.Layers(full)
 	layerCost := [route.NL]float64{1, 1, 1.5}
 	for l := 0; l < route.NL; l++ {
 		if planes>>l&1 == 1 {
@@ -199,6 +198,23 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 				}
 			}
 			p := route.BuildJoin(b, nn, fans, rules, joins)
+			if len(fans) == 0 && len(joins) == 0 {
+				blocked := route.BlockedPairs(p)
+				count := 0
+				for _, v := range blocked {
+					if v {
+						count++
+					}
+				}
+				if count == len(nn) {
+					log("fixed copper blocks all %d pairs on this grid\n", count)
+					for _, n := range nn {
+						all = append(all, route.PlanNet{Net: n, Width: rules.Width, Failed: true})
+					}
+					done += len(group)
+					continue
+				}
+			}
 			log("level %d: %d nets, width %.1f, grid %dx%d, budget %s\n", lv.level, len(nn), rules.Width, p.NX, p.NY, time.Until(stageEnd).Round(time.Second))
 			if len(p.Unreachable) > 0 {
 				log("  pads with no legal entry cell: %v\n", p.Unreachable)
@@ -253,7 +269,14 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 			done += len(group)
 			log("level %d done: unrouted %d of %d (seed %d)\n", lv.level, results[best].st.Unrouted, len(nn), best)
 		}
-		if planes != 0 {
+		hasCopper := false
+		for _, pn := range all {
+			if !pn.Failed {
+				hasCopper = true
+				break
+			}
+		}
+		if planes != 0 && hasCopper {
 			var pulled []string
 			// the stages can overrun while they legalise; the repair still gets its full share
 			if t := time.Now().Add(opt.Budget / 5); t.After(end) {
@@ -271,25 +294,52 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 	for _, n := range opt.Movable {
 		movable[n] = true
 	}
-	var all []route.PlanNet
-	var moved []string
-	const rounds = 3
-	for round := 0; ; round++ {
-		deadline := final
-		if len(movable) > 0 && round < rounds-1 { // leave time for a wider attempt
-			deadline = time.Now().Add(time.Until(final) / 2)
-		}
-		if round > 0 {
-			b = full.Clone()
-			stripSpecs(b, specs)
-		}
-		all = attempt(b, specs, deadline)
+	limits := check.Limits{Clr: opt.Rules.Clr, ClrTT: opt.Rules.ClrTT, Edge: opt.Rules.Edge, ViaD: opt.Rules.ViaD, Plane: &po, MinWidth: opt.Classes.WidthFor}
+	var best Result
+	rejected := map[string]bool{}
+	// Every attempt starts from the original board. Never let a failed
+	// expansion replace a checked result from a smaller neighbourhood.
+	evaluate := func(trial []NetSpec, moved []string, deadline time.Time) []string {
+		working := full.Clone()
+		stripSpecs(working, trial)
+		plans := attempt(working, trial, deadline)
+		gains, losses := changes(plans, moved)
 		var failed []string
-		for _, pn := range all {
-			if pn.Failed {
-				failed = append(failed, pn.Net)
+		for _, p := range plans {
+			if p.Failed {
+				failed = append(failed, p.Net)
 			}
 		}
+		sort.Strings(failed)
+		if len(losses) > 0 {
+			log("reject: existing routes lost %v; keep previous candidate\n", losses)
+			for _, n := range losses {
+				rejected[n] = true
+			}
+			return failed
+		}
+		if best.Plans != nil && len(best.Violations) == 0 && len(gains) <= len(best.Gained) {
+			return failed
+		}
+		pristine := full.Clone()
+		stripSpecs(pristine, trial)
+		r := Result{Plans: plans, Moved: append([]string(nil), moved...), Gained: gains, Failed: failed}
+		if len(gains) > 0 || len(moved) > 0 {
+			r.Violations = check.Plan(pristine, plans, limits)
+		}
+		if best.Plans == nil || len(r.Violations) == 0 {
+			best = r
+		}
+		return failed
+	}
+	var moved []string
+	const rounds = 3
+	for round := 0; round < rounds; round++ {
+		deadline := final
+		if len(movable) > 0 && round < rounds-1 {
+			deadline = time.Now().Add(time.Until(final) / 2)
+		}
+		failed := evaluate(specs, moved, deadline)
 		if len(failed) == 0 || len(movable) == 0 || round == rounds-1 || !time.Now().Before(final) {
 			break
 		}
@@ -297,37 +347,78 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 		if len(add) == 0 {
 			break
 		}
-		log("%d net(s) do not fit; ripping up %d routed net(s) near them and trying again: %v\n", len(failed), len(add), add)
-		for _, n := range add {
-			delete(movable, n)
-			// the rule minimum, or with -keep-width the narrowest width the net was drawn with
-			w := math.Inf(1)
-			for _, sg := range full.Segs {
-				if sg.Net == n {
-					w = math.Min(w, sg.W)
+		// Try one blocker first, before opening an entire neighbourhood.
+		// Screen candidates with the original substrate and the same grid.
+		if round == 0 && len(add) > 1 && len(best.Gained) == 0 && len(fans) == 0 {
+			stop := time.Now().Add(time.Until(final) / 3)
+			for _, n := range add {
+				if !time.Now().Before(stop) {
+					break
+				}
+				extra := movableSpec(full, n, opt)
+				if !canUnlock(full, specs, extra, opt.Rules) {
+					continue
+				}
+				log("try one movable net: %s\n", n)
+				evaluate(append(specs, extra), []string{n}, stop)
+				if len(best.Failed) == 0 && len(best.Violations) == 0 {
+					break
 				}
 			}
-			if math.IsInf(w, 1) {
-				w = 0
+			if len(best.Failed) == 0 && len(best.Violations) == 0 || !time.Now().Before(final) {
+				break
 			}
-			specs = append(specs, NetSpec{Net: n, Width: math.Max(w, math.Max(opt.Rules.Width, opt.Classes.WidthFor(n)))})
+		}
+		log("%d net(s) do not fit; trial with %d nearby routes: %v\n", len(failed), len(add), add)
+		for _, n := range add {
+			delete(movable, n)
+			specs = append(specs, movableSpec(full, n, opt))
 		}
 		moved = append(moved, add...)
 	}
+	for n := range rejected {
+		best.RejectedLosses = append(best.RejectedLosses, n)
+	}
+	sort.Strings(best.RejectedLosses)
+	sort.Strings(best.Moved)
+	best.TimedOut = timedOut
+	return best, nil
+}
 
-	sort.Strings(moved)
-	gains, losses := changes(all, moved)
-	pristine := full.Clone()
-	stripSpecs(pristine, specs)
-	limits := check.Limits{Clr: opt.Rules.Clr, ClrTT: opt.Rules.ClrTT, Edge: opt.Rules.Edge, ViaD: opt.Rules.ViaD, Plane: &po, MinWidth: opt.Classes.WidthFor}
-	result := Result{Plans: all, Moved: moved, Gained: gains, Lost: losses, TimedOut: timedOut, Violations: check.Plan(pristine, all, limits)}
-	for _, n := range all {
-		if n.Failed {
-			result.Failed = append(result.Failed, n.Net)
+func movableSpec(full *board.Board, n string, opt Options) NetSpec {
+	w := math.Inf(1)
+	for _, sg := range full.Segs {
+		if sg.Net == n {
+			w = math.Min(w, sg.W)
 		}
 	}
-	sort.Strings(result.Failed)
-	return result, nil
+	if math.IsInf(w, 1) {
+		w = 0
+	}
+	return NetSpec{Net: n, Width: math.Max(w, math.Max(opt.Rules.Width, opt.Classes.WidthFor(n)))}
+}
+
+func canUnlock(full *board.Board, specs []NetSpec, extra NetSpec, rules route.Rules) bool {
+	for _, sp := range specs {
+		if sp.Join || sp.Width != extra.Width || sp.Level != extra.Level {
+			return false
+		}
+	}
+	b := full.Clone()
+	trial := append(specs, extra)
+	stripSpecs(b, trial)
+	rules.Width = extra.Width
+	p := route.Build(b, names(trial), nil, rules)
+	blocked := route.BlockedPairs(p)
+	if blocked[len(specs)] {
+		return false
+	}
+	for i := range specs {
+		if !blocked[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // changes separates requested routes from repairs to pre-existing movable nets.
