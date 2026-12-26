@@ -1474,3 +1474,58 @@ func TestMemoryLibraryFlagOfflinePoC(t *testing.T) {
 		t.Fatalf("library match should hit: %s", out)
 	}
 }
+
+func TestMemoryMatchIncludeGuidanceExposesGuidanceOnlyUnits(t *testing.T) {
+	records := memoryLoadAllValidRecords([]string{memFixtureHome()}, nil, filepath.Join(memFixtureHome(), "evidence"))
+	if len(records) == 0 {
+		t.Fatal("fixture records not loaded")
+	}
+	rec := records[0]
+	units, err := memoryRecordUnitsDoc(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	units.Units = append(units.Units, memoryUnit{
+		ID: "rule-guidance-test", Kind: "decision", Title: "Rule guidance test",
+		ReuseLevels: map[string]string{"routing": "guidance"},
+		Preconditions: []string{"apply test rule"},
+	})
+	raw, err := json.Marshal(units)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Docs[memoryAuxUnits] = memoryDoc{File: "units.json", Raw: raw, JSON: units}
+	q, err := loadMemoryRequirements(filepath.Join(memFixtureQueries(), "req_ldo_3v3.json"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, err := memoryMatchCards([]*memoryRecord{rec}, q, nil, "", nil, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range without {
+		if c.UnitID == "rule-guidance-test" {
+			t.Fatalf("guidance-only unit must be hidden by default: %+v", c)
+		}
+	}
+	with, err := memoryMatchCards([]*memoryRecord{rec}, q, nil, "", nil, false, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, c := range with {
+		if c.UnitID != "rule-guidance-test" {
+			continue
+		}
+		found = true
+		if !c.GuidanceOnly {
+			t.Fatal("guidance-only unit card must set guidanceOnly")
+		}
+		if len(c.Guidance) == 0 || c.Guidance[0] != "apply test rule" {
+			t.Fatalf("guidance missing: %+v", c.Guidance)
+		}
+	}
+	if !found {
+		t.Fatal("--include-guidance did not expose guidance-only unit")
+	}
+}
