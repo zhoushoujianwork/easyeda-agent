@@ -21,14 +21,10 @@ func TestZaMultiUnitRefusal(t *testing.T) {
 	multi := append(single, layoutComp{ID: "g", Designator: "u1", ComponentType: "part"},
 		layoutComp{ID: "h", Designator: "U1", ComponentType: ""})
 	err := zaMultiUnitRefusal(multi)
-	if err == nil || !strings.Contains(err.Error(), "U1(3 个子件)") || !strings.Contains(err.Error(), "compact-waive") {
+	if err == nil || !strings.Contains(err.Error(), "U1(3 个子件)") || !strings.Contains(err.Error(), "未改动画布") {
 		t.Fatalf("want multi-unit refusal for U1, got %v", err)
 	}
 	if _, _, berr := zaaBuildExec(&zoneArrangeOut{}, &zaScene{comps: multi}, defaultPartitionOpts()); berr == nil {
 		t.Fatal("zaaBuildExec must refuse a page with a multi-unit part")
-	}
-	out := &zoneArrangeOut{Verdict: "pass", ApplyRefusal: err.Error()}
-	if why := schCompactWaiveRefusal(out, nil); why != "" {
-		t.Fatalf("waiver must be accepted when apply is refused, got %q", why)
 	}
 }

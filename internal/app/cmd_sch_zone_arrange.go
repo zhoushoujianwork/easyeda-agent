@@ -328,8 +328,10 @@ func absF(v float64) float64 {
 // (判定坐标 = 落地坐标定律):重新取数得到的场景可能已变,拿它执行等于
 // 按另一张图落位。
 type zaScene struct {
-	comps []layoutComp
-	wires []schGroupWire
+	// 紧凑重排前的真实快照，检查实体直连时不得计入解耦生成的虚拟端子。
+	source *zaInput
+	comps  []layoutComp
+	wires  []schGroupWire
 	// ties are the page's short symbols with both pins connected, read from the
 	// page as it is (sch_zone_arrange_ties.go); tieErr is why they cannot be
 	// kept through an apply.
@@ -490,7 +492,7 @@ func planZoneArrangeInput(in zaInput, opts partitionOpts, pinReq *zoneArrangePin
 		out.WireRead = wireRead
 		out.Decoupled = decoupled
 		out.KeptWires = kept
-		scene := &zaScene{comps: comps, wires: wires}
+		scene := &zaScene{comps: comps, wires: wires, source: &in}
 		scene.placed = placedShorts
 		scene.ties, scene.tieErr = zaShortTies(realComps, realWires, decoupled)
 		for _, t := range scene.ties {
@@ -550,7 +552,13 @@ func planZoneArrangeInput(in zaInput, opts partitionOpts, pinReq *zoneArrangePin
 			for i := range kept.Ties {
 				kept.Ties[i].Why = "随所在的组摆放后整页排不下"
 			}
-			return kept, keptScene, nil
+			out, scene = kept, keptScene
+		}
+	}
+	// 保留完整的试布结果与普通导线回退原因，同时阻止丢失带标记的实体直连。
+	if out.Verdict == "pass" && out.ApplyRefusal == "" {
+		if err := zaaGateMarkedTrees(out, scene); err != nil {
+			out.ApplyRefusal = err.Error()
 		}
 	}
 	return out, scene, nil
@@ -1052,7 +1060,7 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			}
 			renderZoneArrange(out, stdout)
 			if outPath != "" {
-				fmt.Fprintf(stdout, "方案已写入 %s(只规划,画布未改,不算完成紧凑布局)\n", outPath)
+				fmt.Fprintf(stdout, "方案已写入 %s(只规划,画布未改)\n", outPath)
 				if out.Verdict == "pass" && out.ApplyRefusal == "" {
 					fmt.Fprintf(stdout, "下一步 → 落地:%s\n  不落地就在总结里写明原因\n", zaApplyCommand(autoGroup, zaDecoupleModeOf(decouple, decoupleAll), groupsPath, outPath))
 				}
@@ -1060,6 +1068,10 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			if !apply {
 				if out.Verdict != "pass" {
 					return fmt.Errorf("zone-arrange: %s", out.Verdict)
+				}
+				if out.ApplyRefusal != "" {
+					fmt.Fprintf(stdout, "只读规划，不能落地：%s\n", out.ApplyRefusal)
+					return nil
 				}
 				fmt.Fprintln(stdout, "dry-run(默认):未改画布 —— 加 --apply 落地(断言① → 页级 sweep → 落位重连 → 断言② → 自检)")
 				return nil
@@ -1085,19 +1097,14 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 					fmt.Fprintf(stderr, "⚠ 页面已落地并保存,但自动分组没有登记成功(%v)—— 用 `sch group create` 补登\n", rerr)
 				}
 			}
-			if aerr == nil {
-				if rerr := recordSchCompacted(pinnedCfg, win); rerr != nil {
-					fmt.Fprintf(stderr, "⚠ 页面已落地并保存,但没记下「本页已紧凑布局」(%v)—— sch save / sch check 仍会提示,可忽略\n", rerr)
-				}
-			}
 			return aerr
 		},
 	}
 	c.Flags().BoolVar(&asJSON, "json", false, "emit the full two-phase plan + validation as JSON")
 	c.Flags().StringVar(&pinsPath, "pins", "", "固定区位置文件 {pageSemanticSha256, zones:{区名:{x,y}}}(区框左下角);页面版本不符即拒绝")
 	c.Flags().BoolVar(&autoGroup, "auto-group", false, "给还没入区的器件按核心器件自动分组(只读;结果标 origin=auto,不登记)")
-	c.Flags().BoolVar(&decouple, "decouple-wires", false, "处理没有标记的直连导线:引脚同在一个区的保留为导线,落位后按新位置重画(画不通的改端口,方案 wireFallbacks 逐条写原因);跨区或连到区外的改网络端口(每只引脚一个同名端口;没有网络名的按所连芯片引脚自动命名,如 U2_5)。连接关系不变")
-	c.Flags().BoolVar(&decoupleAll, "decouple-all-wires", false, "把全部直连导线都改成网络端口,区内的也不保留(--decouple-wires 在 2026-12-16 之前的行为)")
+	c.Flags().BoolVar(&decouple, "decouple-wires", false, "处理没有标记的直连导线:引脚同在一个区的保留为导线,落位后按新位置重画(画不通的改端口,方案 wireFallbacks 逐条写原因);跨区或连到区外的改网络端口(每只引脚一个同名端口;没有网络名的按所连芯片引脚自动命名,如 U2_5)。带标记的区内实体直连暂不支持重建，见 applyRefusal")
+	c.Flags().BoolVar(&decoupleAll, "decouple-all-wires", false, "把全部无标记直连导线都改成网络端口,区内的也不保留(--decouple-wires 在 2026-12-16 之前的行为)")
 	c.Flags().StringVar(&groupsPath, "groups", "", "与 --auto-group 同用:人工归属文件 {pageSemanticSha256, groups:{外围位号:核心位号|null}, cores:[位号]};页面版本不符即拒绝")
 	c.Flags().StringVar(&planPath, "plan", "", "与 --apply 同用:按先前 --json 输出的方案落地;页面版本或重算方案不一致即拒绝,不改画布")
 	c.Flags().StringVar(&outPath, "out", "", "规划时把完整方案 JSON 写到这个文件(覆盖同名文件),终端只打印人读摘要;该文件就是 --apply --plan 的输入。不能与 --apply 同用")

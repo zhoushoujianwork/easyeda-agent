@@ -10,7 +10,7 @@
 
 ## 可选文件
 
-- `witness.json`：`[]pcbrouting.JointCandidate`，人工构造的可审查路径集合。存在时必须由 `pkg/pcbsolve/evalcheck` 独立判定通过；该判定不调用生产 `Solve`/`Check`/`CheckJoint`。多层或过孔形式的 witness 明确记为 `unsupported`，不等于通过。间距只比较 witness 与同层、不同网络的铜（witness 之间、已有走线、过孔、焊盘），已有铜之间不互相比较；焊盘按外接圆保守判定，精确焊盘形状仍是 `unsupported`。
+- `witness.json`：`[]pcbrouting.JointCandidate`，人工构造的可审查路径集合。存在时必须由 `pkg/pcbsolve/evalcheck` 独立判定通过；该判定不调用生产 `Solve`/`Check`/`CheckJoint`。独立检查覆盖声明 2–4 层上的单层零过孔与贯穿孔多层路径：需求身份、焊盘端点/网络、每层合法性与声明线宽、45°路径与转向、过孔跨度/层链/`maxVias`/尺寸、全物理跨度上的异网焊盘（外接圆保守判定）/既有铜/过孔/规则及非平面铜区净距、孔径/孔距与板边净距。现有 `two-layer-via`、`four-layer-inner`、`four-layer-inner-detour`、`four-layer-plane-stitch` 附见证。精确焊盘形状、平面/填充连通、平面 stitch/反焊盘/回流、平面 demand/终止 witness、差分/等长、盲埋微孔工艺和全局最优性仍逐项列为 `unsupported`，不等于通过；已有铜之间不互相比较。
 
 ## 报告字段
 

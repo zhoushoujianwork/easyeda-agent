@@ -35,9 +35,13 @@ func zaPlanMode(t *testing.T, in zaInput, mode zaDecoupleMode) (*zoneArrangeOut,
 	return out, scene
 }
 
+// 夹具另有一棵带标记的 LDO_3V3 树。三条普通直连的试布仍须完整，
+// 整页写入则必须报告这棵树会被拆散。
+const zaLdoMarkedRefusal = "带标记的区内直连会被拆成独立端子，拒绝落地：auto_U201 LDO_3V3 [C202:2 U201:5]"
+
 func TestZoneArrangeKeepsWiresInsideAZone(t *testing.T) {
 	out, scene := zaPlanMode(t, zaLdoInput(t), zaDecoupleCrossZone)
-	if out.Verdict != "pass" || out.ApplyRefusal != "" {
+	if out.Verdict != "pass" || out.ApplyRefusal != zaLdoMarkedRefusal {
 		t.Fatalf("verdict=%s applyRefusal=%q", out.Verdict, out.ApplyRefusal)
 	}
 	if len(out.Decoupled) != 0 || len(out.WireFallbacks) != 0 {
@@ -157,7 +161,7 @@ func TestZoneArrangeDecouplesOnlyWiresThatLeaveTheZone(t *testing.T) {
 		return in
 	}
 	out, _ := zaPlanMode(t, split(), zaDecoupleCrossZone)
-	if out.Verdict != "pass" || out.ApplyRefusal != "" {
+	if out.Verdict != "pass" || out.ApplyRefusal != zaLdoMarkedRefusal {
 		t.Fatalf("verdict=%s applyRefusal=%q", out.Verdict, out.ApplyRefusal)
 	}
 	if len(out.Decoupled) != 1 || strings.Join(out.Decoupled[0].Pins, " ") != "D201:1 R203:1" || len(out.KeptWires) != 2 {
@@ -167,7 +171,7 @@ func TestZoneArrangeDecouplesOnlyWiresThatLeaveTheZone(t *testing.T) {
 		t.Fatalf("跨区改端口不算退回:%+v", out.WireFallbacks)
 	}
 	all, _ := zaPlanMode(t, zaLdoInput(t), zaDecoupleAll)
-	if all.Verdict != "pass" || all.ApplyRefusal != "" || len(all.Decoupled) != 3 || len(all.KeptWires) != 0 {
+	if all.Verdict != "pass" || all.ApplyRefusal != zaLdoMarkedRefusal || len(all.Decoupled) != 3 || len(all.KeptWires) != 0 {
 		t.Fatalf("全部改端口:verdict=%s refusal=%q decoupled=%d kept=%d", all.Verdict, all.ApplyRefusal, len(all.Decoupled), len(all.KeptWires))
 	}
 	plain, _ := zaPlanMode(t, zaLdoInput(t), zaDecoupleNone)
@@ -187,7 +191,7 @@ func TestZoneArrangeFallsBackToPortsWithAReason(t *testing.T) {
 		}
 	}
 	out, _ := zaPlanMode(t, in, zaDecoupleCrossZone)
-	if out.Verdict != "pass" || out.ApplyRefusal != "" || len(out.KeptWires) != 2 || len(out.Decoupled) != 1 {
+	if out.Verdict != "pass" || out.ApplyRefusal != zaLdoMarkedRefusal || len(out.KeptWires) != 2 || len(out.Decoupled) != 1 {
 		t.Fatalf("verdict=%s refusal=%q kept=%d decoupled=%+v", out.Verdict, out.ApplyRefusal, len(out.KeptWires), out.Decoupled)
 	}
 	if len(out.WireFallbacks) != 1 {
@@ -330,31 +334,6 @@ func TestZaMoveWireTreesNamesUnnamedTrees(t *testing.T) {
 	}
 }
 
-func TestSchCompactWaiveRefusal(t *testing.T) {
-	out, _ := zaPlanMode(t, zaLdoInput(t), zaDecoupleCrossZone)
-	if why := schCompactWaiveRefusal(out, nil); !strings.Contains(why, "不接受豁免") || !strings.Contains(why, "--by-user") || !strings.Contains(why, "--apply --plan") {
-		t.Fatalf("能落地的方案应拒绝豁免并指出落地命令:%q", why)
-	}
-	for name, o := range map[string]*zoneArrangeOut{
-		"blocked": {Verdict: "blocked"},
-		"拒绝落地":    {Verdict: "pass", ApplyRefusal: "断言①红"},
-		"有直连退回端口": {Verdict: "pass", WireFallbacks: []zaWireFallback{{Pins: []string{"R1:1", "U1:2"}, Reason: "画不通"}}},
-	} {
-		if why := schCompactWaiveRefusal(o, nil); why != "" {
-			t.Errorf("%s:应接受豁免,却拒绝:%s", name, why)
-		}
-	}
-	if why := schCompactWaiveRefusal(nil, &zoneArrangePhaseAError{Zone: "U1", Err: errors.New("摆不开")}); why != "" {
-		t.Errorf("区内排不出来是豁免理由:%s", why)
-	}
-	if why := schCompactWaiveRefusal(nil, &schCompactPlanError{Err: errors.New("自动分组失败")}); why != "" {
-		t.Fatalf("页面读到了但规划不出来,算不能落地:%s", why)
-	}
-	if why := schCompactWaiveRefusal(nil, errors.New("daemon 没响应")); !strings.Contains(why, "daemon 没响应") {
-		t.Errorf("读不到页面不能当成落不了地:%q", why)
-	}
-}
-
 // 13 件的单片机区(ceshi P1):三脚的复位、晶振网络和绕到另一侧的 BOOT0 也都保留。
 // 这份读数没有引脚朝向,按引脚所在的本体边补。
 func TestZoneArrangeKeepsMultiPinWireTrees(t *testing.T) {
@@ -366,7 +345,7 @@ func TestZoneArrangeKeepsMultiPinWireTrees(t *testing.T) {
 		}
 	}
 	out, scene := zaPlanMode(t, zaInput{project: "ceshi", zones: zones, comps: comps, wires: wires, noteSizes: map[string]zoneNoteSize{}}, zaDecoupleCrossZone)
-	if out.Verdict != "pass" || out.ApplyRefusal != "" || len(out.KeptWires) != 4 || len(out.WireFallbacks) != 0 {
+	if out.Verdict != "pass" || !strings.Contains(out.ApplyRefusal, "+3V3 [C1:1 C3:1 U1:4]") || len(out.KeptWires) != 4 || len(out.WireFallbacks) != 0 {
 		t.Fatalf("verdict=%s refusal=%q kept=%d fallbacks=%+v", out.Verdict, out.ApplyRefusal, len(out.KeptWires), out.WireFallbacks)
 	}
 	landedC, landedW := zaLandedComps(out, scene)

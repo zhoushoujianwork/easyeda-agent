@@ -50,7 +50,11 @@ The --from JSON can declare layout.groups[].translationSearch with step and
 maxDistance in mil to generate positions automatically. Existing offsets remain
 supported. Automatic movement requires a complete demand graph for external
 connections of the movable groups. Reports include attempted conflicts and
-planned route/clearance reservations; these are not added to existing copper.`,
+planned route/clearance reservations; these are not added to existing copper.
+The optional request field placementSeed:"congestion" reorders the same finite
+initial candidate pool using a cheap routing-demand estimate (default or
+"movement" keeps the frozen minimum-movement order); it only guides order and
+never replaces the exact router or independent Check.`,
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			if boardPath == "" || fromPath == "" || outPath == "" {

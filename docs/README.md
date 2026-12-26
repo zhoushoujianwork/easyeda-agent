@@ -12,6 +12,8 @@
 | 接入 MCP 客户端 | [MCP 接入](../mcp/README.md) |
 | 理解工作原理 | [架构](architecture.md) · [协议](protocol.md) · [概念表](concepts.md) |
 
+[工程插件设计](agent-plugin.md)说明如何将现有 Skill、CLI 和 MCP 组合成可复用能力包。当前安装仍按快速开始执行。
+
 下面是面向贡献者和维护者的完整索引。
 
 按当前问题选择入口，不需要先读全部文档。操作电路使用公开设计 Skill；查询或维护源码可以
