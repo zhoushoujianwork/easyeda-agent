@@ -96,7 +96,7 @@ const catalog = discovery.ok ? discovery.result : null;
 const readTools = new Map();
 if (catalog?.schemaVersion === 1 && /^[a-f0-9]{64}$/.test(catalog.digest) && Array.isArray(catalog.tools)) {
   for (const tool of catalog.tools) {
-    if (!['project_context', 'component_search', 'component_resolve', 'schematic_read', 'schematic_check'].includes(tool.id)) continue;
+    if (!['project_context', 'component_search', 'component_resolve', 'schematic_read', 'schematic_check', 'schematic_plan', 'design_verify'].includes(tool.id)) continue;
     if (!tool.actions?.length || !tool.actions.every(name => catalog.access?.[name]?.effect === 'read')) continue;
     readTools.set('easyeda_' + tool.id, tool);
   }
