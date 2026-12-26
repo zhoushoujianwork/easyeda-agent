@@ -749,6 +749,40 @@ func memoryStringAt(m map[string]any, keys ...string) string {
 	return s
 }
 
+// memoryRecordEnvelope builds the canonical semantic envelope used for content
+// ID and full semantic hash. It mirrors auditMemoryRecord's ID calculation.
+func memoryRecordEnvelope(manifest memoryManifest, docs map[string]memoryDoc) (map[string]any, error) {
+	compat, err := memoryDecodeAny(manifest.Compatibility)
+	if err != nil {
+		return nil, fmt.Errorf("compatibility: %w", err)
+	}
+	links, err := memoryDecodeAny(manifest.Links)
+	if err != nil {
+		return nil, fmt.Errorf("links: %w", err)
+	}
+	stages := map[string]any{}
+	for _, s := range memoryStageNames {
+		if d, ok := docs[s]; ok {
+			stages[s] = d.CanonicalSHA256
+		}
+	}
+	aux := map[string]any{}
+	for _, a := range memoryRequiredAuxNames {
+		if d, ok := docs[a]; ok {
+			aux[a] = d.CanonicalSHA256
+		}
+	}
+	return map[string]any{
+		"schemaVersion": manifest.SchemaVersion,
+		"kind":          manifest.Kind,
+		"title":         manifest.Title,
+		"stages":        stages,
+		"auxiliary":     aux,
+		"compatibility": compat,
+		"links":         links,
+	}, nil
+}
+
 // memoryLibrariesFromRecords lists record directories from a library.
 func memoryLoadLibrary(lib memoryLibrary, evidenceDir string) []*memoryRecord {
 	var records []*memoryRecord

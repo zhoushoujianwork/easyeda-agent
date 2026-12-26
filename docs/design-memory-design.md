@@ -9,8 +9,9 @@
 [详细稿](design-memory-design-detail.md)。状态：**v0.1 方案冻结（2026-12-26）**。P0 核心接口已
 由纯离线 Go 包 `internal/designmemory` 的类型、校验函数与单测定稿（受控 target facts、类型化谓词、
 按阶段 verdict、`attested` 信任边界、规范化内容 ID，见详细稿“P0 接口定稿”）；第 2 步离线 PoC 的
-`easyeda memory schema|validate|search|match|show|reuse-plan` 已实现并有合成 fixture；其余
-`capture/seal/outcome/usage`、持久索引、导出导入等仍按步骤实施，未实现命令不在当前可用清单内。
+`easyeda memory schema|validate|search|match|show|reuse-plan` 已实现并有合成 fixture；第 3 步离线
+闭环 `capture init/add`、`seal`、`outcome record/audit`、`usage record` 也已实现。真实 EDA 轨迹、
+价值对照实验、自动使用观测埋点、持久索引、导出导入等仍未实施，未实现内容不在当前可用清单内。
 
 ## 现状与缺口
 
@@ -248,8 +249,9 @@
 
 全部离线，不调用 daemon、连接器或 EDA 动作；`reuse-plan` 只产出计划数据，不写工程。
 当前已实现第 2 步 PoC 子集：`schema`、`validate`、`search`、`match`、`show`、`reuse-plan`（含
-`--facts`、`--trusted-library`、`--stage`、`--exit-code` 等 PoC 参数）；`capture`、`seal`、`outcome`、
-`usage` 与 P2 命令仍为 planned，见[详细稿](design-memory-design-detail.md#第-2-步离线-poc-实现已完成)。
+`--facts`、`--trusted-library`、`--stage`、`--exit-code` 等 PoC 参数），以及第 3 步离线平台闭环：
+`capture init/add`、`seal`、`outcome record/audit`、`usage record`。真实 EDA 轨迹、价值对照实验、
+自动使用观测埋点与 P2 命令仍未实施，见详细稿“第 2/3 步离线实现”。
 
 ```sh
 # MVP：模板与采集 → 封存 → 校验 → 检索/记忆卡 → 复用计划 → 结果台账
@@ -295,11 +297,13 @@ easyeda memory purge ...                          # 证据库清理/配额与墓
 2. **手工 fixture 离线 PoC（已完成）**：实现并验证 `memory schema`、`validate`、`search`、`match`、
    `show`、`reuse-plan`；合成 fixture 位于 `internal/app/testdata/design-memory/`（两条模块记录、
    正/负标注 `cases.json` 与查询/bindings），自动测试见 `cmd_memory_test.go`；仍不建采集平台。
-3. **真实轨迹与平台闭环**：PoC 通过后补 `capture init/add`、`seal`、独立证据库、扫描检索/匹配、
-   单元级归因与使用台账；用 ESP32-S3 最小点灯板和经验证模块跑通 2–3 条完整 `live-verified` 轨迹，
-   按“价值验证与实验门槛”以现有标准工作流为基线做对照，覆盖对抗性负例；未达门槛先修设计/场景，
-   不进公开库。Skill 与精选库只在验证有效后加入，精选库需两次独立成功（或独立复核）且脱敏审阅；
-   P2 项按真实需要再逐项启动。
+3. **平台闭环离线部分（已完成）**：实现 `capture init/add`、`seal`、独立证据库写入、自校验记录、
+   `outcome record/audit`、`usage record`，并以合成 fixture 走通 capture → seal → validate → match →
+   reuse-plan → outcome/usage 离线链路；仍不解析工具输出字段、不自动写 usage。下一步是真实轨迹与
+   价值验证：用 ESP32-S3 最小点灯板和经验证模块跑通 2–3 条完整 `live-verified` 轨迹，按“价值验证与
+   实验门槛”以现有标准工作流为基线做对照，覆盖对抗性负例；未达门槛先修设计/场景，不进公开库。
+   Skill 与精选库只在验证有效后加入，精选库需两次独立成功（或独立复核）且脱敏审阅；P2 项按真实
+   需要再逐项启动。
 
 验收分两层：
 

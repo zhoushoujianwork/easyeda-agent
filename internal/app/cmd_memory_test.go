@@ -712,6 +712,324 @@ func TestMemoryReusePlan(t *testing.T) {
 	}
 }
 
+func copyFileForTest(t *testing.T, src, dst string) {
+	t.Helper()
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryCaptureSealClosedLoop(t *testing.T) {
+	home := t.TempDir()
+	capDir := filepath.Join(t.TempDir(), "capture")
+	code, out, errOut := runMemoryCLI(t, home, "capture", "init", "--out", capDir, "--title", "PoC sealed LDO", "--json")
+	if code != 0 {
+		t.Fatalf("capture init code=%d out=%s err=%s", code, out, errOut)
+	}
+	// Fill notes from the synthetic fixture record.
+	fixtureRec := filepath.Join(memFixtureHome(), "records", memFixtureA)
+	for _, name := range memoryCaptureNotesOrder {
+		copyFileForTest(t, filepath.Join(fixtureRec, name+".json"), filepath.Join(capDir, "notes", name+".json"))
+	}
+	// Register every fixture proof original as a captured source.
+	evRaw, err := os.ReadFile(filepath.Join(fixtureRec, "evidence.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evDoc struct {
+		Proofs []struct {
+			ID       string `json:"id"`
+			Kind     string `json:"kind"`
+			Artifact struct {
+				SHA256 string `json:"sha256"`
+			} `json:"artifact"`
+		} `json:"proofs"`
+	}
+	if err := json.Unmarshal(evRaw, &evDoc); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range evDoc.Proofs {
+		code, out, _ = runMemoryCLI(t, home, "capture", "add", "--capture", capDir,
+			"--kind", p.Kind, "--file", filepath.Join(memFixtureHome(), "evidence", p.Artifact.SHA256),
+			"--id", p.ID, "--result", "pass", "--tool-version", "easyedaCli=fixture-poc", "--json")
+		if code != 0 {
+			t.Fatalf("capture add %s code=%d out=%s", p.ID, code, out)
+		}
+	}
+	code, out, errOut = runMemoryCLI(t, home, "seal", "--from", capDir, "--json")
+	if code != 0 {
+		t.Fatalf("seal code=%d out=%s err=%s", code, out, errOut)
+	}
+	sealed := decodeTestMap(t, out)
+	newID := memTestStr(t, sealed, "id")
+	if !strings.HasPrefix(newID, "dm_") || sealed["recordStatus"] != "live-verified" || sealed["evidenceBasis"] != "locally-replayable" {
+		t.Fatalf("seal result wrong: %v", sealed)
+	}
+	// New record validates and is locally replayable in the temp home.
+	code, out, _ = runMemoryCLI(t, home, "validate", newID, "--json")
+	if code != 0 {
+		t.Fatalf("validate sealed code=%d out=%s", code, out)
+	}
+	vm := decodeTestMap(t, out)
+	if !memTestBool(t, vm, "valid") || vm["evidenceBasis"] != "locally-replayable" || vm["recordStatus"] != "live-verified" {
+		t.Fatalf("validated sealed record wrong: %v", vm)
+	}
+	// Sealed record works with match and reuse-plan without --library.
+	code, out, _ = runMemoryCLI(t, home, "match", "--requirements", filepath.Join(memFixtureQueries(), "req_ldo_3v3.json"), "--json")
+	if code != 0 {
+		t.Fatalf("match sealed code=%d out=%s", code, out)
+	}
+	mm := decodeTestMap(t, out)
+	if memTestBool(t, mm, "noMatch") {
+		t.Fatalf("sealed record should match: %s", out)
+	}
+	top := sliceAt(t, mm, "cards")[0].(map[string]any)
+	if top["memoryId"] != newID || top["unitId"] != "ldo-3v3" || top["verdict"] != "compatible-with-adaptations" {
+		t.Fatalf("sealed match card wrong: %v", top)
+	}
+	planPath := filepath.Join(t.TempDir(), "reuse.json")
+	code, _, errOut = runMemoryCLI(t, home, "reuse-plan", "--memory", newID, "--unit", "ldo-3v3",
+		"--requirements", filepath.Join(memFixtureQueries(), "req_ldo_3v3.json"),
+		"--bindings", filepath.Join(memFixtureQueries(), "bindings_ldo.json"),
+		"--out", planPath, "--json")
+	if code != 0 {
+		t.Fatalf("reuse-plan sealed code=%d err=%s", code, errOut)
+	}
+	plan := decodeTestMap(t, readTestFile(t, planPath))
+	up := sliceAt(t, plan, "units")[0].(map[string]any)
+	if up["overall"] != "compatible-with-adaptations" {
+		t.Fatalf("sealed plan overall=%v", up["overall"])
+	}
+	// Idempotent seal to the same target returns existing record.
+	code, out, _ = runMemoryCLI(t, home, "seal", "--from", capDir, "--json")
+	if code != 0 || decodeTestMap(t, out)["idempotent"] != true {
+		t.Fatalf("idempotent seal code=%d out=%s", code, out)
+	}
+	// Sealing again with an explicit different existing target conflicts.
+	otherDir := t.TempDir()
+	// not a record -> conflict target check
+	code, _, _ = runMemoryCLI(t, home, "seal", "--from", capDir, "--out", otherDir)
+	if code == 0 {
+		t.Fatal("seal into an existing non-empty target directory should fail")
+	}
+}
+
+func readTestFile(t *testing.T, path string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestMemoryCaptureInitAddErrorsAndPartialSeal(t *testing.T) {
+	home := t.TempDir()
+	nonEmpty := t.TempDir()
+	if err := os.WriteFile(filepath.Join(nonEmpty, "x.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runMemoryCLI(t, home, "capture", "init", "--out", nonEmpty); code == 0 {
+		t.Fatal("capture init accepted non-empty directory")
+	}
+	capDir := filepath.Join(t.TempDir(), "cap")
+	if code, out, _ := runMemoryCLI(t, home, "capture", "init", "--out", capDir); code != 0 {
+		t.Fatalf("capture init failed: %s", out)
+	}
+	rawFile := filepath.Join(t.TempDir(), "brief.json")
+	if err := os.WriteFile(rawFile, []byte(`{"brief":"synthetic"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runMemoryCLI(t, home, "capture", "add", "--capture", capDir, "--kind", "nope", "--file", rawFile); code == 0 {
+		t.Fatal("invalid kind accepted")
+	}
+	code, out, _ := runMemoryCLI(t, home, "capture", "add", "--capture", capDir, "--kind", "brief", "--file", rawFile, "--json")
+	if code != 0 {
+		t.Fatalf("capture add failed: code=%d out=%s", code, out)
+	}
+	addRes := decodeTestMap(t, out)
+	src := mapAt(t, addRes, "source")
+	if src["id"] != "ev:brief-001" || src["kind"] != "brief" {
+		t.Fatalf("auto proof id/kind wrong: %v", src)
+	}
+	if code, _, _ := runMemoryCLI(t, home, "capture", "add", "--capture", capDir, "--kind", "brief", "--file", rawFile, "--id", "ev:brief-001"); code == 0 {
+		t.Fatal("duplicate proof id accepted")
+	}
+	// Copy only valid units/reuse; stages and other aux stay templates so the
+	// record is incomplete and remove connectivity note so its stage is missing.
+	for _, name := range []string{"units", "reuse"} {
+		copyFileForTest(t, filepath.Join(memFixtureHome(), "records", memFixtureA, name+".json"), filepath.Join(capDir, "notes", name+".json"))
+	}
+	if err := os.Remove(filepath.Join(capDir, "notes", "connectivity.json")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runMemoryCLI(t, home, "seal", "--from", capDir); code == 0 {
+		t.Fatal("seal without --allow-partial accepted incomplete stages")
+	}
+	code, out, errOut := runMemoryCLI(t, home, "seal", "--from", capDir, "--allow-partial", "--json")
+	if code != 0 {
+		t.Fatalf("partial seal failed: code=%d out=%s err=%s", code, out, errOut)
+	}
+	res := decodeTestMap(t, out)
+	if res["recordStatus"] != "incomplete" || res["evidenceBasis"] != "locally-replayable" {
+		t.Fatalf("partial seal result wrong: %v", res)
+	}
+	pid := memTestStr(t, res, "id")
+	code, out, _ = runMemoryCLI(t, home, "validate", pid, "--json")
+	if code != 0 {
+		t.Fatalf("partial record validate code=%d out=%s", code, out)
+	}
+	vm := decodeTestMap(t, out)
+	if vm["recordStatus"] != "incomplete" || !memTestBool(t, vm, "valid") {
+		t.Fatalf("partial validate wrong: %v", vm)
+	}
+}
+
+func TestMemoryOutcomeAuditAndUsageLedgers(t *testing.T) {
+	home := t.TempDir()
+	// Evidence is needed for --library fixture records to validate.
+	copyDirForTest(t, filepath.Join(memFixtureHome(), "evidence"), filepath.Join(home, "evidence"))
+	lib := filepath.Join(memFixtureHome(), "records")
+	// Build an incompatible plan for attribution suggestions.
+	planBad := filepath.Join(t.TempDir(), "plan-bad.json")
+	code, _, errOut := runMemoryCLI(t, home, "reuse-plan", "--library", lib,
+		"--memory", memFixtureA, "--unit", "ldo-3v3",
+		"--requirements", filepath.Join(memFixtureQueries(), "req_unrelated_5v.json"),
+		"--out", planBad, "--json")
+	if code != 0 {
+		t.Fatalf("build bad plan code=%d err=%s", code, errOut)
+	}
+	// Failed outcome without --attribution: suggestion from incompatible plan.
+	evidenceFile := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(evidenceFile, []byte("synthetic evidence"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, _ := runMemoryCLI(t, home, "outcome", "record", "--reuse", planBad, "--result", "failed",
+		"--stage", "connectivity", "--failure-class", "compatibility", "--evidence", evidenceFile, "--json")
+	if code != 0 {
+		t.Fatalf("outcome record code=%d out=%s", code, out)
+	}
+	first := decodeTestMap(t, out)
+	if first["kind"] != "outcome" || first["result"] != "failed" || first["recordId"] != memFixtureA {
+		t.Fatalf("outcome line wrong: %v", first)
+	}
+	if first["suggestedAttribution"] != "target-mismatch" || first["attribution"] != "target-mismatch" || first["attributionSource"] != "auto-confirmed" {
+		t.Fatalf("auto attribution wrong: %v", first)
+	}
+	if !strings.HasPrefix(fmt.Sprint(first["evidenceRefs"]), "[sha256:") {
+		t.Fatalf("evidence hash reference missing: %v", first["evidenceRefs"])
+	}
+	firstID := memTestStr(t, first, "id")
+
+	// Explicit confirmed/overridden attribution.
+	code, out, _ = runMemoryCLI(t, home, "outcome", "record", "--reuse", planBad, "--result", "failed",
+		"--stage", "layout-plan", "--attribution", "record-defect", "--json")
+	if code != 0 {
+		t.Fatalf("outcome override code=%d out=%s", code, out)
+	}
+	over := decodeTestMap(t, out)
+	if over["attribution"] != "record-defect" || over["attributionSource"] != "overridden" || over["suggestedAttribution"] != "target-mismatch" {
+		t.Fatalf("override attribution wrong: %v", over)
+	}
+
+	// Build a compatible plan for a success outcome.
+	planGood := filepath.Join(t.TempDir(), "plan-good.json")
+	code, _, _ = runMemoryCLI(t, home, "reuse-plan", "--library", lib,
+		"--memory", memFixtureA, "--unit", "ldo-3v3",
+		"--requirements", filepath.Join(memFixtureQueries(), "req_ldo_3v3.json"),
+		"--bindings", filepath.Join(memFixtureQueries(), "bindings_ldo.json"),
+		"--out", planGood, "--json")
+	if code != 0 {
+		t.Fatalf("build good plan code=%d", code)
+	}
+	code, out, _ = runMemoryCLI(t, home, "outcome", "record", "--reuse", planGood, "--result", "success",
+		"--stage", "readback-diff", "--json")
+	if code != 0 {
+		t.Fatalf("success outcome code=%d out=%s", code, out)
+	}
+	succ := decodeTestMap(t, out)
+	if succ["result"] != "success" || succ["attributionSource"] != nil && succ["attributionSource"] != "" {
+		t.Fatalf("success outcome wrong: %v", succ)
+	}
+	if _, has := succ["suggestedAttribution"]; has {
+		t.Fatalf("success outcome should not carry suggestedAttribution: %v", succ)
+	}
+
+	// Audit correction appends a line, preserving the original.
+	code, out, _ = runMemoryCLI(t, home, "outcome", "audit", "--outcome", firstID,
+		"--attribution", "record-defect", "--note", "independent review", "--json")
+	if code != 0 {
+		t.Fatalf("outcome audit code=%d out=%s", code, out)
+	}
+	corr := decodeTestMap(t, out)
+	if corr["kind"] != "correction" || corr["corrects"] != firstID || corr["attribution"] != "record-defect" {
+		t.Fatalf("correction line wrong: %v", corr)
+	}
+	rawLedger, err := os.ReadFile(filepath.Join(home, "ledger", "outcomes.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(rawLedger)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("outcome ledger lines=%d want 4:\n%s", len(lines), rawLedger)
+	}
+	// The original line is still present and unchanged.
+	if !strings.Contains(lines[0], firstID) || !strings.Contains(lines[0], `"attribution":"target-mismatch"`) {
+		t.Fatalf("original outcome line changed: %s", lines[0])
+	}
+	if !strings.Contains(lines[3], `"kind":"correction"`) || !strings.Contains(lines[3], firstID) {
+		t.Fatalf("last line is not correction: %s", lines[3])
+	}
+	// Audit of unknown outcome fails.
+	if code, _, _ := runMemoryCLI(t, home, "outcome", "audit", "--outcome", "out_missing", "--attribution", "record-defect"); code == 0 {
+		t.Fatal("audit unknown outcome should fail")
+	}
+	// Invalid attribution/result/stage are rejected.
+	if code, _, _ := runMemoryCLI(t, home, "outcome", "record", "--reuse", planBad, "--result", "failed", "--stage", "routing", "--attribution", "magic"); code == 0 {
+		t.Fatal("invalid attribution accepted")
+	}
+	if code, _, _ := runMemoryCLI(t, home, "outcome", "record", "--reuse", planBad, "--result", "weird", "--stage", "routing"); code == 0 {
+		t.Fatal("invalid result accepted")
+	}
+
+	// Usage ledger explicit events.
+	code, out, _ = runMemoryCLI(t, home, "usage", "record", "--event", "ignored",
+		"--memory", memFixtureA, "--unit", "ldo-3v3", "--note", "needs low noise", "--json")
+	if code != 0 {
+		t.Fatalf("usage ignored code=%d out=%s", code, out)
+	}
+	use := decodeTestMap(t, out)
+	if use["kind"] != "usage" || use["event"] != "ignored" || use["memoryId"] != memFixtureA || use["unitId"] != "ldo-3v3" {
+		t.Fatalf("usage line wrong: %v", use)
+	}
+	code, out, _ = runMemoryCLI(t, home, "usage", "record", "--event", "guidance-used",
+		"--memory", memFixtureA, "--unit", "ldo-3v3", "--reuse", planGood, "--json")
+	if code != 0 {
+		t.Fatalf("usage guidance code=%d out=%s", code, out)
+	}
+	use2 := decodeTestMap(t, out)
+	if use2["event"] != "guidance-used" || use2["reusePlanSha256"] == "" {
+		t.Fatalf("usage guidance line wrong: %v", use2)
+	}
+	usageRaw, err := os.ReadFile(filepath.Join(home, "ledger", "usage.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(strings.Split(strings.TrimSpace(string(usageRaw)), "\n")) != 2 {
+		t.Fatalf("usage ledger lines wrong:\n%s", usageRaw)
+	}
+	if code, _, _ := runMemoryCLI(t, home, "usage", "record", "--event", "bogus", "--memory", memFixtureA, "--unit", "ldo-3v3"); code == 0 {
+		t.Fatal("invalid usage event accepted")
+	}
+}
+
 func TestMemoryLibraryFlagOfflinePoC(t *testing.T) {
 	// Library records without local evidence are invalid; copying evidence into
 	// an isolated memory home makes the same --library records locally replayable.

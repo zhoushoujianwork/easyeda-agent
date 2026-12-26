@@ -32,6 +32,12 @@ never can.`,
   easyeda memory show dm_0123456789abcdef --unit ldo-3v3 --json
   easyeda memory reuse-plan --library ./fixtures --memory dm_0123456789abcdef --unit ldo-3v3 --requirements req.json --out reuse.json --json`,
 	}
+	capture := &cobra.Command{
+		Use:   "capture",
+		Short: "Create a capture workspace and register original tool outputs as evidence",
+		Long:  `Offline capture workspace commands: init creates capture.json and notes templates; add copies an original output into raw/ and appends a typed evidence proof.`,
+	}
+	capture.AddCommand(newMemoryCaptureInitCmd(stdout), newMemoryCaptureAddCmd(stdout))
 	cmd.AddCommand(
 		newMemorySchemaCmd(stdout),
 		newMemoryValidateCmd(stdout),
@@ -39,6 +45,10 @@ never can.`,
 		newMemoryMatchCmd(stdout),
 		newMemoryShowCmd(stdout),
 		newMemoryReusePlanCmd(stdout),
+		capture,
+		newMemorySealCmd(stdout),
+		newMemoryOutcomeCmd(stdout),
+		newMemoryUsageCmd(stdout),
 	)
 	return cmd
 }
