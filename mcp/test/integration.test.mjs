@@ -35,7 +35,12 @@ test('stdio MCP initializes, lists tools, and invokes offline discovery', async 
       assert.match(reply.content[0].text, /--out/);
       assert.match(reply.content[0].text, /--strict/);
     }
-    assert.equal(listed.tools.length, guide ? 23 : placement ? 22 : schematic ? 20 : supportsPlugin ? 18 : 15);
+    const silk = listed.tools.some(t => t.name === 'easyeda_pcb_silk_plan');
+    if (silk) {
+      assert.ok(listed.tools.some(t => t.name === 'easyeda_pcb_silk_verify'));
+      assert.ok(!listed.tools.some(t => t.name === 'easyeda_pcb_silk_apply'));
+    }
+    assert.equal(listed.tools.length, silk ? 26 : guide ? 23 : placement ? 22 : schematic ? 20 : supportsPlugin ? 18 : 15);
     if (schematic) {
       const check = listed.tools.find(t => t.name === 'easyeda_schematic_check');
       assert.deepEqual(check.inputSchema.required, ['documentUuid', 'window']);
