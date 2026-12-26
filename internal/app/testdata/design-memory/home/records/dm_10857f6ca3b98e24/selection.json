@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "role": "ldo",
+      "function": "3.3V 线性稳压",
+      "requirementRefs": [
+        "REQ-PWR-01",
+        "REQ-PWR-02"
+      ],
+      "selected": {
+        "part": "TPS7A2033-fixture",
+        "libraryUuid": "fixture-lib-tps7a2033",
+        "deviceUuid": "fixture-dev-tps7a2033",
+        "lcsc": "C999999-fixture",
+        "package": "SOT-223",
+        "symbol": "fixture-sym-dm_placeholder_b",
+        "footprint": "fixture-fp-dm_placeholder_b",
+        "pinEvidenceRef": "ev:lib-readback-001"
+      },
+      "rationale": [
+        "低噪声与高 PSRR 指标满足要求",
+        "四层板提供连续地参考面"
+      ],
+      "rationaleStatus": "recorded",
+      "preconditions": [
+        "目标 3.3V 电流需求 ≤300mA",
+        "明确要求低噪声 LDO"
+      ],
+      "alternatives": [
+        {
+          "part": "AMS1117-3.3",
+          "reasonRejected": "噪声与 PSRR 不满足低噪声指标"
+        }
+      ],
+      "evidenceRefs": [
+        "ev:lib-readback-001"
+      ]
+    }
+  ]
+}

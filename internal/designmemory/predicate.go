@@ -83,6 +83,12 @@ func PredicateKinds() []string {
 	return []string{"eq", "ne", "lte", "gte", "in", "range", "exists", "allOf", "anyOf", "not"}
 }
 
+// PredicateMaxDepth returns the frozen nesting limit.
+func PredicateMaxDepth() int { return maxPredicateDepth }
+
+// PredicateMaxNodes returns the frozen tree node limit.
+func PredicateMaxNodes() int { return maxPredicateNodes }
+
 // ParsePredicates decodes and compiles a JSON array of predicates using strict
 // unknown-field rejection.
 func ParsePredicates(raw []byte) ([]*CompiledPredicate, error) {

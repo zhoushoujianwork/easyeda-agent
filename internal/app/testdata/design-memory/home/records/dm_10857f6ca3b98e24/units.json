@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "units": [
+    {
+      "id": "ldo-3v3-lownoise",
+      "kind": "module",
+      "title": "低噪声 3.3V LDO 外围（300mA，四层）",
+      "blockRef": null,
+      "requirementRefs": [
+        "REQ-PWR-01",
+        "REQ-PWR-02"
+      ],
+      "stageRefs": {
+        "selection": [
+          "ldo",
+          "cin",
+          "cout"
+        ],
+        "connectivity": {
+          "components": [
+            "ldo",
+            "cin",
+            "cout"
+          ],
+          "nets": [
+            "pwr:3v3",
+            "pwr:gnd",
+            "sig:vin"
+          ],
+          "modules": [
+            "ldo-module"
+          ]
+        },
+        "layout-plan": {
+          "module": "ldo-module",
+          "constraints": [
+            "con-ldo-adjacent",
+            "con-ldo-cout"
+          ],
+          "strategy": [
+            "输入/输出电容贴近对应引脚，GND 回流短直"
+          ]
+        },
+        "routing": {
+          "netPlans": [
+            "pwr:3v3"
+          ],
+          "pitfalls": [
+            "PIT-001"
+          ]
+        }
+      },
+      "reuseLevels": {
+        "selection": "guidance",
+        "connectivity": "deterministic",
+        "layout-plan": "deterministic",
+        "routing": "guidance"
+      },
+      "preconditions": [
+        "目标 3.3V 电流需求 ≤300mA",
+        "明确要求低噪声 LDO"
+      ]
+    }
+  ]
+}

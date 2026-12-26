@@ -55,11 +55,13 @@ easyeda <domain> <action> [flags]
 
 输入、图源与朝向见[清晰设计图交付](../.agents/skills/easyeda-agent/references/design-drawings.md)。
 
-## 设计记忆接口（planned）
+## 设计记忆接口（部分实现：离线 PoC）
 
 离线顶层 `easyeda memory` 负责成功设计轨迹的采集、封存、校验、单元级检索与复用计划，不注册
 typed action、不调用 daemon/连接器、不写工程；`reuse-plan` 只产出计划数据，写入仍走现有授权与
-typed 流程。首期 MVP 范围：
+typed 流程。**已实现离线 PoC 子集**：`schema`、`validate`、`search`、`match`、`show`、
+`reuse-plan`（另有 `--facts`、`--trusted-library`、`reuse-plan --stage`、`match --exit-code` 等
+PoC 参数）；`capture`、`seal`、`outcome`、`usage` 与 P2 命令仍为 planned。目标命令范围：
 
 ```text
 easyeda memory schema [target-facts|predicates|requirements|selection|connectivity|layout-plan|routing|readback-diff|units|reuse|decisions|pitfalls]

@@ -8,8 +8,9 @@
 本页定义问题、方案与边界；字段、规范化、检索算法、命令签名与测试见
 [详细稿](design-memory-design-detail.md)。状态：**v0.1 方案冻结（2026-12-26）**。P0 核心接口已
 由纯离线 Go 包 `internal/designmemory` 的类型、校验函数与单测定稿（受控 target facts、类型化谓词、
-按阶段 verdict、`attested` 信任边界、规范化内容 ID，见详细稿“P0 接口定稿”）；其余 `easyeda memory`
-CLI、采集、存储、检索和复用计划编排仍按步骤实施，本页不表示这些命令已可用。
+按阶段 verdict、`attested` 信任边界、规范化内容 ID，见详细稿“P0 接口定稿”）；第 2 步离线 PoC 的
+`easyeda memory schema|validate|search|match|show|reuse-plan` 已实现并有合成 fixture；其余
+`capture/seal/outcome/usage`、持久索引、导出导入等仍按步骤实施，未实现命令不在当前可用清单内。
 
 ## 现状与缺口
 
@@ -246,6 +247,9 @@ CLI、采集、存储、检索和复用计划编排仍按步骤实施，本页�
 ## 命令接口（MVP 与后续）
 
 全部离线，不调用 daemon、连接器或 EDA 动作；`reuse-plan` 只产出计划数据，不写工程。
+当前已实现第 2 步 PoC 子集：`schema`、`validate`、`search`、`match`、`show`、`reuse-plan`（含
+`--facts`、`--trusted-library`、`--stage`、`--exit-code` 等 PoC 参数）；`capture`、`seal`、`outcome`、
+`usage` 与 P2 命令仍为 planned，见[详细稿](design-memory-design-detail.md#第-2-步离线-poc-实现已完成)。
 
 ```sh
 # MVP：模板与采集 → 封存 → 校验 → 检索/记忆卡 → 复用计划 → 结果台账
@@ -288,8 +292,9 @@ easyeda memory purge ...                          # 证据库清理/配额与墓
 1. **P0 接口定稿（已完成，v0.1 冻结）**：`internal/designmemory` 实现受控 target facts、类型化
    谓词与三值求值、按阶段 verdict、`locally-replayable`/`attested` 信任边界、规范化与内容 ID；
    不接 daemon/连接器、不改 `protocol`，单测见 `go test ./internal/designmemory/`。
-2. **手工 fixture 离线 PoC（进行中）**：实现 `memory schema`、`validate`、`search`、`match`、`show`、
-   `reuse-plan`，用 1–2 个手工模块单元与正/负标注对验证单元模型和 verdict 是否可用；仍不建采集平台。
+2. **手工 fixture 离线 PoC（已完成）**：实现并验证 `memory schema`、`validate`、`search`、`match`、
+   `show`、`reuse-plan`；合成 fixture 位于 `internal/app/testdata/design-memory/`（两条模块记录、
+   正/负标注 `cases.json` 与查询/bindings），自动测试见 `cmd_memory_test.go`；仍不建采集平台。
 3. **真实轨迹与平台闭环**：PoC 通过后补 `capture init/add`、`seal`、独立证据库、扫描检索/匹配、
    单元级归因与使用台账；用 ESP32-S3 最小点灯板和经验证模块跑通 2–3 条完整 `live-verified` 轨迹，
    按“价值验证与实验门槛”以现有标准工作流为基线做对照，覆盖对抗性负例；未达门槛先修设计/场景，

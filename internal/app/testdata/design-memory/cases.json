@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "description": "Synthetic offline PoC labeled design pairs; not real EDA evidence.",
+  "cases": [
+    {
+      "id": "pos-ldo-3v3-two-layer",
+      "requirements": "queries/req_ldo_3v3.json",
+      "expected": {
+        "noMatch": false,
+        "topMemoryId": "dm_a227e638de118b36",
+        "topUnitId": "ldo-3v3",
+        "topVerdict": "compatible-with-adaptations"
+      }
+    },
+    {
+      "id": "pos-lownoise-four-layer",
+      "requirements": "queries/req_lownoise.json",
+      "expected": {
+        "noMatch": false,
+        "topMemoryId": "dm_10857f6ca3b98e24",
+        "topUnitId": "ldo-3v3-lownoise",
+        "topVerdict": "compatible"
+      }
+    },
+    {
+      "id": "neg-unrelated-5v",
+      "requirements": "queries/req_unrelated_5v.json",
+      "expected": {
+        "noMatch": true,
+        "topVerdict": "incompatible"
+      }
+    },
+    {
+      "id": "neg-missing-facts-unknown",
+      "requirements": "queries/req_missing_facts.json",
+      "expected": {
+        "noMatch": true,
+        "topVerdict": "unknown"
+      }
+    }
+  ]
+}

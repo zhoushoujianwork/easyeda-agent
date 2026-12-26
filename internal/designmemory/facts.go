@@ -142,6 +142,12 @@ type Facts struct {
 	values        map[string]FactValue
 }
 
+// EmptyFacts returns a valid facts document with no supplied fields. Every
+// predicate then evaluates to unknown until facts are provided.
+func EmptyFacts() *Facts {
+	return &Facts{SchemaVersion: SchemaVersion, values: map[string]FactValue{}}
+}
+
 // Get returns a supplied fact; absent fields are reported as (zero, false) and
 // predicate evaluation maps that to unknown, never to false/true.
 func (f *Facts) Get(path string) (FactValue, bool) {

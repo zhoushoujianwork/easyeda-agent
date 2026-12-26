@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "kind": "design-memory",
+  "id": "dm_a227e638de118b36",
+  "title": "PoC 夹具：ESP32-S3 最小点灯板 3.3V LDO 模块（两层）",
+  "recordStatus": "live-verified",
+  "stages": {
+    "requirements": {
+      "file": "requirements.json",
+      "sha256": "37cb91ad09c9542747ac118d2c8617b83e52f28e108194301b97fb8d1330fb07",
+      "status": "source-only"
+    },
+    "selection": {
+      "file": "selection.json",
+      "sha256": "ec0b12169a0303ba68cfdd51c9f869fc000c94f0d7b8c4564c7066ce3a6ed62c",
+      "status": "offline-verified"
+    },
+    "connectivity": {
+      "file": "connectivity.json",
+      "sha256": "7cf16edc5f39c194d68a7a2186002b2d9d52a01dda9cbe28b5ff3b3fbc17b0b6",
+      "status": "live-verified"
+    },
+    "layout-plan": {
+      "file": "layout-plan.json",
+      "sha256": "2795ea32565382f4043a0b6fbb3481a2dee68c7d24f2f337758f180d556804b4",
+      "status": "live-verified"
+    },
+    "routing": {
+      "file": "routing.json",
+      "sha256": "15d03a7122996ba46131bcb4cf19650bd81116a43dcd0cf4ac30901212f47a1e",
+      "status": "live-verified"
+    },
+    "readback-diff": {
+      "file": "readback-diff.json",
+      "sha256": "8e4958e503edffb53537493880cfeb9d16d933498fa8849d12d98ffc3dfe8177",
+      "status": "live-verified"
+    }
+  },
+  "auxiliary": {
+    "units": {
+      "file": "units.json",
+      "sha256": "1d0e6eaa57e35ec2473e26016d44097017109f77122466c81eb0b9bff4886123"
+    },
+    "decisions": {
+      "file": "decisions.json",
+      "sha256": "7eb6948fdace450ca7ffef239022009d0c0fac59ce84b69ffc617bc3e79025aa"
+    },
+    "pitfalls": {
+      "file": "pitfalls.json",
+      "sha256": "9dd444153af1de362aee3b0ee66f08994724c69b54bb67e5e3ede2070e54321b"
+    },
+    "reuse": {
+      "file": "reuse.json",
+      "sha256": "768afa3a06418199a50ca33cf3e51bdb389d4879d64e042eacd5d0388485dd40"
+    },
+    "evidence": {
+      "file": "evidence.json",
+      "sha256": "c9c6371aa9f0a3f5dd255379bd469ea11786ab8b185d286225b95c78a03177ad"
+    }
+  },
+  "compatibility": {
+    "recordSchema": 1,
+    "tools": {
+      "easyedaCli": "1.22.0-fixture",
+      "connector": "n/a",
+      "edaHost": "synthetic-fixture"
+    }
+  },
+  "links": {
+    "parts": [
+      {
+        "role": "ldo",
+        "lcsc": "C6186",
+        "deviceUuid": "fixture-dev-ams1117-33"
+      }
+    ],
+    "blocks": [],
+    "derivedFrom": [],
+    "supersedes": []
+  },
+  "completeness": {
+    "gaps": []
+  },
+  "provenance": {
+    "capturedAt": "2026-12-26T00:00:00Z",
+    "sealedAt": "2026-12-26T00:00:00Z",
+    "captureId": "synthetic-poc-dm_placeholder_a",
+    "sanitized": true
+  }
+}

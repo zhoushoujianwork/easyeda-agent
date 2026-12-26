@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "targetSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "checkpoint": {
+    "save": {
+      "saved": true,
+      "evidenceRef": "ev:save-001"
+    },
+    "reload": {
+      "completed": true,
+      "evidenceRef": "ev:reload-001"
+    },
+    "freshReadback": {
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "scope": "full",
+      "evidenceRef": "ev:readback-fresh-001"
+    }
+  },
+  "diff": {
+    "tool": "sch design-diff",
+    "matched": true,
+    "coverage": {
+      "identity": true,
+      "pinNet": true,
+      "nc": true,
+      "geometry": true
+    },
+    "mismatches": [],
+    "evidenceRef": "ev:diff-001"
+  },
+  "checks": {
+    "connectivity": {
+      "status": "pass",
+      "evidenceRef": "ev:conn-check-001"
+    },
+    "drc": {
+      "status": "pass",
+      "findings": 0,
+      "evidenceRef": "ev:drc-final-001"
+    },
+    "geometry": {
+      "status": "pass",
+      "evidenceRef": "ev:geom-final-001"
+    },
+    "visual": {
+      "status": "pass",
+      "evidenceRef": "ev:visual-final-001"
+    },
+    "unresolved": []
+  }
+}

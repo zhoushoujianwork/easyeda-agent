@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 1,
+  "schematic": {
+    "parameters": {
+      "paper": {
+        "kind": "A4",
+        "strategy": "single-sheet"
+      },
+      "modules": [
+        {
+          "id": "ldo-module",
+          "core": "ldo",
+          "members": [
+            "ldo",
+            "cin",
+            "cout"
+          ],
+          "ownership": "explicit",
+          "layout": {
+            "readingOrder": 0,
+            "placement": "core-center"
+          }
+        }
+      ],
+      "strategy": [
+        "输入/输出电容贴近对应 LDO 引脚",
+        "GND 回流短直"
+      ]
+    },
+    "solver": {
+      "commands": [
+        "sch layout-plan"
+      ],
+      "version": "fixture-poc"
+    },
+    "checks": {
+      "ownership": "pass",
+      "overlap": "pass",
+      "evidenceRefs": [
+        "ev:sch-layout-check-001"
+      ]
+    }
+  },
+  "pcb": {
+    "parameters": {
+      "board": {
+        "sizeMm": {
+          "width": 40,
+          "height": 30,
+          "mode": "adjustable"
+        },
+        "copperLayers": 4
+      },
+      "constraints": [
+        {
+          "id": "con-ldo-adjacent",
+          "kind": "adjacent",
+          "a": "ldo",
+          "b": "cin",
+          "maxMm": 3,
+          "hard": true,
+          "consumer": "pcb.layout-plan"
+        },
+        {
+          "id": "con-ldo-cout",
+          "kind": "adjacent",
+          "a": "ldo",
+          "b": "cout",
+          "maxMm": 3,
+          "hard": true,
+          "consumer": "pcb.layout-plan"
+        },
+        {
+          "id": "con-ldo-thermal",
+          "kind": "thermal",
+          "role": "ldo",
+          "hard": false,
+          "consumer": "guidance"
+        }
+      ],
+      "modules": [
+        {
+          "id": "ldo-module",
+          "members": [
+            "ldo",
+            "cin",
+            "cout"
+          ],
+          "fixedAxis": [],
+          "allowRotate": true
+        }
+      ],
+      "strategy": [
+        "输入/输出电容贴近对应引脚",
+        "GND 回流短直"
+      ]
+    },
+    "solver": {
+      "commands": [
+        "pcb layout-plan"
+      ],
+      "version": "fixture-poc"
+    },
+    "checks": {
+      "round1": {
+        "status": "pass",
+        "evidenceRef": "ev:sch-layout-check-001"
+      },
+      "round2": {
+        "status": "pass",
+        "save": true,
+        "reload": true,
+        "freshReadback": true,
+        "freshRender": true,
+        "evidenceRef": "ev:layout-round2-001"
+      }
+    },
+    "instance": {
+      "note": "provenance only; must never be read by reuse-plan or deterministic consumers",
+      "placements": [
+        {
+          "role": "ldo",
+          "xUm": 18500,
+          "yUm": 12000,
+          "rotationMdeg": 0,
+          "side": "top"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,294 @@
+{
+  "schemaVersion": 1,
+  "proofs": [
+    {
+      "id": "ev:brief-001",
+      "kind": "brief",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "510bb8bdbbccbbfa24856538bf33d65c30233d5daaac9d8d9b55a050c90138f3",
+        "bytes": 174,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:lib-readback-001",
+      "kind": "lib-readback",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "67a1b6c6cf4882c075457652bc6e41e665c14fb713496880c9ff2fb6fc1bb2fa",
+        "bytes": 188,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:conn-readback-001",
+      "kind": "connectivity-readback",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "22b08cb593a1f1dc8e54d63a0d7528c12b06049480395d1005d9b4f1bc8f5dbe",
+        "bytes": 198,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:sch-layout-check-001",
+      "kind": "layout-check",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "70ce49e6f0264170c1cb1b46acc4556dfc35506f71ccc07bfe23e7822367b7d1",
+        "bytes": 192,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:layout-round2-001",
+      "kind": "layout-check",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "4cef50ddb574b972d9fee20ff7766e0c7f478e624209f2e148981b7c44b1720e",
+        "bytes": 189,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:rules-readback-001",
+      "kind": "plan",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "682a1018f93bd4d567696cbcb865826e4704c868c93b1d7f174e2885279271b7",
+        "bytes": 182,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:route-reconcile-001",
+      "kind": "route-readback",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "eadb43d4ba6f729c9aaa9587e8918c6a6be3ffd50fadbb08917cf5102e3c2e6a",
+        "bytes": 193,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:write-reconcile-001",
+      "kind": "write-reconcile",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "99b971112c31f494ac4c2fca557572123652917bb983f3d35024af4fa3253d30",
+        "bytes": 194,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:pcb-drc-001",
+      "kind": "drc",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "22e143d114a3bfc3f0ddf122904e9d4f60dd4c38ce4aa54975b362213d4f87aa",
+        "bytes": 174,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:save-001",
+      "kind": "save",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "99d5123ca8c784f4cddbce38d188aaa7fa5f45834787de03c722d4f617bc1d3c",
+        "bytes": 172,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:reload-001",
+      "kind": "reload",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "6a3b00e7c98ee4c169dc34934839a3ce498ede48896cc884701397d1fc9cbad8",
+        "bytes": 176,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:readback-fresh-001",
+      "kind": "readback",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "7044271f84b610774640463ef869438bf22018cac48ebb71314bc2fba1e4eef5",
+        "bytes": 186,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:diff-001",
+      "kind": "diff",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "c158ab445253eb7bc51376a95381fe6adef1b18595c552d23a7410f31a228f9b",
+        "bytes": 172,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:conn-check-001",
+      "kind": "connectivity-check",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "96c24e757a5c9493e5ffa48b16120fe87c5953e4d9341210f2a65405a2d89506",
+        "bytes": 192,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:drc-final-001",
+      "kind": "drc",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "4b966917cfb8bf4a04eb624c1a8e1d6c0e275320425719f11cdfc532c15bf14f",
+        "bytes": 176,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:geom-final-001",
+      "kind": "plan",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "9f265ba549490b8a93e7fbddc19d187bc860ec306321764543a1cd8ba2c97e92",
+        "bytes": 178,
+        "mediaType": "application/json"
+      }
+    },
+    {
+      "id": "ev:visual-final-001",
+      "kind": "visual-check",
+      "result": "pass",
+      "capturedAt": "2026-12-26T00:00:00Z",
+      "toolVersions": {
+        "easyedaCli": "1.22.0-fixture",
+        "daemon": "offline",
+        "connector": "n/a",
+        "edaHost": "synthetic-fixture"
+      },
+      "artifact": {
+        "sha256": "56060c442122159da4e79179084737644d3810e8a1e9dcdda4ee2a1a0381bec3",
+        "bytes": 188,
+        "mediaType": "application/json"
+      }
+    }
+  ]
+}

@@ -4,8 +4,10 @@
 证据依据、兼容性、检索、价值验证、CLI 签名、包边界与验收用例。
 
 状态：**v0.1 方案冻结（2026-12-26）**。P0 核心接口已落在纯离线 Go 包
-`internal/designmemory`（用 `go test ./internal/designmemory/` 验证），后续 CLI、存储、采集、
-检索与复用计划编排仍按下面顺序实施；文中标为 planned/P2 的命令不是当前可用命令。
+`internal/designmemory`（用 `go test ./internal/designmemory/` 验证）；第 2 步离线 PoC 的
+`easyeda memory schema|validate|search|match|show|reuse-plan` 已实现并有合成 fixture 与自动测试。
+`capture init/add`、`seal`、`outcome`、`usage`、持久索引、导出导入等仍按下面顺序实施；文中标为
+planned/P2 的命令不是当前可用命令。
 
 ## P0 接口定稿（v0.1 冻结）
 
@@ -134,6 +136,35 @@ HTML 转义的确定 JSON 编码；`SemanticHash` 返回完整 SHA-256；`Conten
 小写十六进制；`ValidRecordID` 校验形状。记录组装方须只把语义字段放入哈希信封（不包含
 `id`、`recordStatus`、`evidenceBasis`、`attestation`、`provenance` 时间/捕获 ID、`sanitized`
 和原始证据字节），具体信封在后续 seal 步骤实现并由测试锁定。
+
+## 第 2 步离线 PoC 实现（已完成）
+
+已实现范围（全部离线，不接 daemon/连接器/EDA，不注册 typed action）：
+
+| 命令 | 实现要点 |
+|---|---|
+| `easyeda memory schema [section]` | 总览或单个段（`target-facts`、`predicates`、`manifest`、`requirements`、`selection`、`connectivity`、`layout-plan`、`routing`、`readback-diff`、`units`、`reuse`、`decisions`、`pitfalls`、`evidence`、`attestation`）；facts/predicates 词表与 `internal/designmemory` 同源 |
+| `easyeda memory validate <dir\|id>` | 校验 manifest、文件 SHA-256、canonical content ID、派生 recordStatus、units/reuse schema、证据引用与 live 证据门槛、`locally-replayable`/`attested` 证据依据；有效退出 0，无效/证据依据不完整退出 3 |
+| `easyeda memory search` | 校验通过的本地/`--library`/`--trusted-library` 记录/单元文本、标签、阶段、状态过滤；信息性结果不产生兼容性 verdict |
+| `easyeda memory match` | 读结构化需求 + 可选 `--facts`/requirements `targetFacts` + 可选目标连接哈希；对单元调用 `AssessUnit` 生成按阶段 verdict 记忆卡（matched/gaps/unknowns/adaptations/guidance/warnings/reasons），`--exit-code` 无 compatible/compatible-with-adaptations 时退出 2 |
+| `easyeda memory show` | 输出整条记录（默认隐藏 `layout-plan.pcb.instance`）、指定 section 或指定 unit |
+| `easyeda memory reuse-plan` | 解析记录/单元、可选 bindings/目标连接哈希/`--stage`，写复用计划 JSON：按阶段 scope/verdicts/overall、bindings、adaptations、stageInputs、guidance、requiredChecks、ignoredInstancePaths；不读实例坐标、不写工程 |
+
+手工合成 fixture 位于 `internal/app/testdata/design-memory/`（README 明确标注 **synthetic，不是真实
+EDA 证据**）：
+
+- 两条完整记录 `dm_a227e638de118b36`（两层 3.3V LDO `ldo-3v3`）与
+  `dm_10857f6ca3b98e24`（四层低噪声 LDO `ldo-3v3-lownoise`），含 17 个合成证据 blob 与完整六段文档；
+- 正/负标注用例 `cases.json`、`queries/`（requirements、facts、bindings、目标连接草稿）：两层正例命中
+  A 为 `compatible-with-adaptations`，低噪声正例命中 B 为 `compatible`，无关 5V 任务为
+  `incompatible`/noMatch，缺少事实为 `unknown`/noMatch；
+- 测试覆盖：schema、validate（fixture/篡改/路径穿越/缺证据/可信库审阅边界）、search/show、
+  match 正负用例与 scope/`--facts`/`--require-replayable`/`--exit-code`、reuse-plan（正常、scope、
+  缺 bindings unknown、不兼容、无实例坐标泄漏）、`--library` 离线加载。
+
+**PoC 边界**：仍不实现采集自动化（`capture/seal`）、台账（`outcome/usage`）、目标连接 IR 实例化与
+`sch design-diff` 对比（`--connectivity` 当前只计算目标哈希）、真实现场记录与精选库。fixture 仅验证
+接口与离线行为，不能作为现场或价值验收证据。
 
 ## 存储与目录
 
@@ -1037,6 +1068,9 @@ score = 0.30 * unitRequirementMatch   # 目标需求中可评估并通过的权�
 
 MVP 全部为离线 Cobra 子命令，挂在新的顶级 `memory` 下；不注册 typed action，不触碰 daemon/连接器。
 支持 `--json` 的输出保持稳定字段与 UTF-8；错误加 `--json` 也输出 `{ok:false,code,error}`。
+**当前实现状态**：`schema`、`validate`、`search`、`match`、`show`、`reuse-plan` 已作为第 2 步离线 PoC
+实现（`internal/app/cmd_memory*.go`，另有 `--facts`、`--trusted-library`、`reuse-plan --stage`、
+`match --exit-code`、`show --unit` 等参数，见上文“第 2 步离线 PoC 实现”）；本表其余命令仍为 planned。
 
 | 命令（MVP） | 主要输入 | 输出 / 副作用 |
 |---|---|---|
