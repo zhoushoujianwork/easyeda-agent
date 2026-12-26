@@ -2,12 +2,13 @@ package app
 
 import (
 	"fmt"
+	"io"
 	"testing"
 )
 
 func TestPluginReads(t *testing.T) {
 	c, err := readCatalog()
-	if err != nil || len(c.Tools) != 7 {
+	if err != nil || len(c.Tools) != 8 {
 		t.Fatal(c, err)
 	}
 	calls := 0
@@ -54,5 +55,22 @@ func TestPluginReads(t *testing.T) {
 	rows = r["items"].([]pluginObject)
 	if rows[0]["pinStatus"] != "unknown" || rows[0]["footprintStatus"] != "reported" || rows[1]["status"] != "identity_mismatch" {
 		t.Fatal(rows)
+	}
+}
+
+func TestPluginCommandGuide(t *testing.T) {
+	root := newRootCmd(io.Discard, io.Discard)
+	r, err := commandGuide(root, `{"commands":["pcb","pcb dump","sch check","health","pcb made-up"]}`)
+	if err != nil || r["status"] != "partial" {
+		t.Fatal(r, err)
+	}
+	rows := r["items"].([]pluginObject)
+	if rows[1]["flags"].(map[string]string)["--out"] == "" || rows[2]["flags"].(map[string]string)["--json"] == "" || rows[3]["flags"].(map[string]string)["--json"] != "" || rows[4]["matched"] != false {
+		t.Fatal(rows)
+	}
+	for _, in := range []string{`{"commands":["daemon start"]}`, `{"commands":["pcb"],"x":[]}`, `{"commands":[]}`, `{"commands":["pcb","pcb","pcb","pcb","pcb","pcb","pcb","pcb","pcb"]}`} {
+		if _, err := commandGuide(root, in); err == nil {
+			t.Fatal(in)
+		}
 	}
 }

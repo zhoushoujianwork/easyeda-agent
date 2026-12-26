@@ -15,7 +15,7 @@ placement. Missing pin data stays unknown.
 
 For the current schematic, pass window and documentUuid to
 `easyeda_schematic_read` (components, nets or floatingPins) or
-`easyeda_schematic_check` (findings). For the next page pass nextOffset as
+`easyeda_schematic_check` (electrical findings only, also run `sch check --json` for layout). Use `easyeda_command_guide` with up to eight command paths in `commands` for offline flag and subcommand discovery. For the next page pass nextOffset as
 offset and nextSnapshot as snapshot. The digest covers returned circuit data,
 not the full sheet source. Checks do not save, switch tabs or run native DRC.
 A missing netlist cannot establish unconnected pins or a passing check. See [tool examples](../docs/agent-plugin-detail.md).

@@ -28,7 +28,14 @@ test('stdio MCP initializes, lists tools, and invokes offline discovery', async 
       assert.ok(listed.tools.some(t => t.name === 'easyeda_design_verify'));
       assert.ok(!listed.tools.some(t => t.name === 'easyeda_schematic_apply'));
     }
-    assert.equal(listed.tools.length, placement ? 22 : schematic ? 20 : supportsPlugin ? 18 : 15);
+    const guide = listed.tools.some(t => t.name === 'easyeda_command_guide');
+    if (guide) {
+      const reply = await client.callTool({ name: 'easyeda_command_guide', arguments: { window: 'offline', commands: ['pcb dump','sch check'] } });
+      assert.ok(!reply.isError);
+      assert.match(reply.content[0].text, /--out/);
+      assert.match(reply.content[0].text, /--strict/);
+    }
+    assert.equal(listed.tools.length, guide ? 23 : placement ? 22 : schematic ? 20 : supportsPlugin ? 18 : 15);
     if (schematic) {
       const check = listed.tools.find(t => t.name === 'easyeda_schematic_check');
       assert.deepEqual(check.inputSchema.required, ['documentUuid', 'window']);

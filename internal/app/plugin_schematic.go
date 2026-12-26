@@ -26,7 +26,7 @@ func schematicTools() []pluginTool {
 	}
 	return []pluginTool{
 		{"schematic_read", "只读当前原理图，默认返回器件及引脚。可选 nets、floatingPins。续读传 nextOffset 作为 offset，并传 snapshot 和相同 section。网络未知不能推断悬空。", schema(false), []string{"document.current", "schematic.read"}},
-		{"schematic_check", "检查当前原理图，返回摘要和分页 findings。续读用 nextOffset 和 nextSnapshot 分别作为 offset 和 snapshot。不代表已保存或原生 DRC 通过。", schema(true), []string{"document.current", "schematic.read", "schematic.check"}},
+		{"schematic_check", "检查当前原理图电气连接，返回摘要和分页 findings。续读用 nextOffset 和 nextSnapshot 分别作为 offset 和 snapshot。电气通过不代表图面收尾完成。无宿主 delivery 结果时另跑 sch check --json；仍需保存和原生 DRC。", schema(true), []string{"document.current", "schematic.read", "schematic.check"}},
 	}
 }
 
@@ -166,6 +166,7 @@ func readSchematic(q schematicQuery, read pluginRead) (pluginObject, error) {
 		if q.offset > 0 && q.snapshot != cursor {
 			return nil, fmt.Errorf("check results changed; restart from offset 0")
 		}
+		out["scope"] = "electrical"
 		out["summary"] = summary
 		rows = findings
 	}

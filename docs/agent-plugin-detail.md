@@ -26,7 +26,7 @@ Go CLI 增加离线目录查询和按工具 ID 执行的类型化入口。输入
 
 ## 当前页读取与检查
 
-`schematic_read` 和 `schematic_check` 只接受活动原理图页的 documentUuid。每次响应核对窗口、工程、页和文档类型。前者按 section 读取 components、nets、floatingPins，后者在两次电路读取之间执行 schematic.check。返回摘要及 findings，不替代原生 DRC 或保存回执。网表未知时不返回网络或悬空列表，不宣称检查通过。
+`schematic_read` 和 `schematic_check` 只接受活动原理图页的 documentUuid。每次响应核对窗口、工程、页和文档类型。前者按 section 读取 components、nets、floatingPins，后者在两次电路读取之间执行 schematic.check。scope=electrical 仅覆盖连接器电气检查，须另核对 sch check 的图面与紧凑布局。返回摘要及 findings，不替代原生 DRC 或保存回执。网表未知时不返回网络或悬空列表，不宣称检查通过。
 
 首屏默认 10 项，最多 25 项。续页沿用相同工具和分区，将 nextOffset、nextSnapshot 传给 offset、snapshot。结果变化则从头重读。检查首屏也可传前一次读取的 snapshot。该摘要覆盖工程、页、器件引脚、网络与悬空信息，检查续页额外核对检查结果。它无法证明页面全部几何或源文件不变，不可用作写入授权。
 
