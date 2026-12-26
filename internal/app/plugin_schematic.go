@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const schematicPageLimit = 25
@@ -25,8 +26,8 @@ func schematicTools() []pluginTool {
 		return pluginObject{"type": "object", "properties": properties, "required": []string{"documentUuid"}, "additionalProperties": false}
 	}
 	return []pluginTool{
-		{"schematic_read", "只读当前原理图，默认返回器件及引脚。可选 nets、floatingPins。续读传 nextOffset 作为 offset，并传 snapshot 和相同 section。网络未知不能推断悬空。", schema(false), []string{"document.current", "schematic.read"}},
-		{"schematic_check", "检查当前原理图电气连接，返回摘要和分页 findings。续读用 nextOffset 和 nextSnapshot 分别作为 offset 和 snapshot。电气通过不代表图面收尾完成。无宿主 delivery 结果时另跑 sch check --json；仍需保存和原生 DRC。", schema(true), []string{"document.current", "schematic.read", "schematic.check"}},
+		{"schematic_read", "只读当前原理图，默认每页最多 25 个器件及其引脚。只查连接时优先用 nets，不必遍历所有器件。可选 nets、floatingPins。续读传 nextOffset 作为 offset，并传 snapshot 和相同 section。网络未知不能推断悬空。", schema(false), []string{"document.current", "schematic.read"}},
+		{"schematic_check", "检查当前原理图电气连接，返回摘要和分页 findings。续读用 nextOffset 和 nextSnapshot 分别作为 offset 和 snapshot。电气通过不代表图面收尾完成。按实际 findings 局部修正，保留已正确的布局和网络。无宿主 delivery 结果时另跑 sch check --json；仍需保存和原生 DRC。", schema(true), []string{"document.current", "schematic.read", "schematic.check"}},
 	}
 }
 
@@ -36,9 +37,10 @@ type schematicQuery struct {
 }
 
 func parseSchematicQuery(tool pluginTool, input string) (schematicQuery, error) {
-	q := schematicQuery{section: "components", limit: 10}
+	q := schematicQuery{section: "components", limit: schematicPageLimit}
 	if tool.ID == "schematic_check" {
 		q.section = "findings"
+		q.limit = 10
 	}
 	var fields pluginObject
 	if len(input) > 4096 || json.Unmarshal([]byte(input), &fields) != nil {
@@ -99,6 +101,25 @@ func schematicSnapshot(project, document string, r pluginObject) (string, error)
 	return sha256Hex(data), nil
 }
 
+// The editor can assign uniqueId shortly after save/reload. Only refresh an
+// unbound first page, before returning any cursor. Never merge two snapshots.
+func pendingPageIDs(q schematicQuery, r pluginObject) bool {
+	if q.section != "components" || q.offset != 0 || q.snapshot != "" {
+		return false
+	}
+	rows, _ := r["components"].([]any)
+	if len(rows) <= q.limit {
+		return false
+	}
+	for _, raw := range rows {
+		row, _ := raw.(pluginObject)
+		if row["componentType"] == "part" && row["uniqueId"] == "" {
+			return true
+		}
+	}
+	return false
+}
+
 func readSchematic(q schematicQuery, read pluginRead) (pluginObject, error) {
 	page, err := read("document.current", pluginObject{})
 	if err != nil {
@@ -119,6 +140,13 @@ func readSchematic(q schematicQuery, read pluginRead) (pluginObject, error) {
 	r, snapshot, err := fetch()
 	if err != nil {
 		return nil, err
+	}
+	if pendingPageIDs(q, r) {
+		time.Sleep(250 * time.Millisecond)
+		r, snapshot, err = fetch()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if q.snapshot != "" && (q.section != "findings" || q.offset == 0) && snapshot != q.snapshot {
 		return nil, fmt.Errorf("schematic snapshot changed; restart from offset 0")

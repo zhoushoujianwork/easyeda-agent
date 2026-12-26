@@ -14,7 +14,12 @@ func connectivityPageContext(result *actionResult, projectID, pageID string) err
 	return nil
 }
 
-func collectSchConnectivityAllPages(cfg *appConfig, window string) (out connectivity.Document, err error) {
+func collectSchConnectivityAllPages(cfg *appConfig, window string) (connectivity.Document, error) {
+	return collectSchConnectivityPages(cfg, window, true, "")
+}
+
+// 共用逐页读取和恢复逻辑，单页审计也必须核实工程、页和引脚来源。
+func collectSchConnectivityPages(cfg *appConfig, window string, allPages bool, page string) (out connectivity.Document, err error) {
 	// Per-page reads explicitly choose their own document. A caller's --doc
 	// must not silently steer the subsequent pages back to the starting page.
 	readCfg := *cfg
@@ -28,7 +33,20 @@ func collectSchConnectivityAllPages(cfg *appConfig, window string) (out connecti
 		return out, err
 	}
 	if active == "" || current.Context == nil || current.Context.ProjectUUID == "" || current.Context.DocumentUUID != active {
-		return out, fmt.Errorf("cannot establish initial project/document identity for all-pages connectivity")
+		return out, fmt.Errorf("cannot establish initial project/document identity for schematic connectivity")
+	}
+	if !allPages {
+		if page == "" {
+			page = active
+		}
+		match, err := resolveDoc(docs, page)
+		if err != nil {
+			return out, err
+		}
+		if match.Type != "schematic" {
+			return out, fmt.Errorf("expected schematic page, got %s", match.Type)
+		}
+		docs = []openableDoc{match}
 	}
 	projectID := current.Context.ProjectUUID
 	changedPage := false

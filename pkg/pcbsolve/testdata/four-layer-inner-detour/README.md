@@ -7,4 +7,5 @@
   `pcbsolve.Check` 独立复验。
 - 失败修法：确认内层 signal 可作为同面回绕的中间层，过孔净距仍检查全部铜层（包括平面），
   且平面本身不能作为布线层。
+- 独立见证：`witness.json` 给出 TOP/IN1/TOP 三段与两个贯穿孔；`evalcheck` 按物理层叠顺序检查过孔穿过的全部铜层，而不只检查 `fromLayer`/`toLayer`。
 - 验证状态：`offline-verified`（单元案例；无 KiCad DRC 与现场证据）。

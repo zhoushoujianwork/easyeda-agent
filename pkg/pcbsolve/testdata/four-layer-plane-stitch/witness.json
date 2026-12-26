@@ -1,0 +1,12 @@
+[
+  {
+    "demandId": "gnd",
+    "routes": [
+      {"id": "gnd/entry", "net": "A", "layer": 1, "width": 4, "points": [[30, 80], [60, 80]]},
+      {"id": "gnd/exit", "net": "A", "layer": 2, "width": 4, "points": [[60, 80], [270, 80]]}
+    ],
+    "vias": [
+      {"id": "gnd/via-1", "net": "A", "at": [60, 80], "diameter": 16, "drill": 8, "fromLayer": 1, "toLayer": 2}
+    ]
+  }
+]
