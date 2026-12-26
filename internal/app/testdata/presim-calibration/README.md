@@ -120,6 +120,14 @@ config.
 All seven fixtures are signed (`reviewStatus: human-confirmed`, reviewer `85124`):
 four default `adjacent` baselines plus the three mode-specific baselines above.
 
+The checked-in `*.source.json` files are minimal calibration inputs trimmed to
+the fields consumed by `loadPresimBoardDump` (`copperLayers`, `stackup`,
+`semanticSha256`, `capturedAt`, component pads, and copper
+`lines`/`arcs`/`vias`/`pours`/`poured`); full original dumps are retained under
+`D:\easyeda-presim-verify\artifacts\source-full\` for provenance. Total source
+JSON is ~923KB instead of ~4.5MB; exact geometry used by the fixtures is
+unchanged.
+
 - `easyduck.presim.json` — open-source EasyDuck 2-layer board; 8
   high-confidence materialized-GND gap hints (runs 100.10–532.95mil after the
   5-offset width rule + connectivity-graph run merge; bottom GND fill has gaps
