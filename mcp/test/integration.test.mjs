@@ -21,7 +21,38 @@ test('stdio MCP initializes, lists tools, and invokes offline discovery', async 
   try {
     await client.connect(transport);
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 15);
+    const supportsPlugin = listed.tools.some(tool => tool.name === 'easyeda_project_context');
+    const schematic = listed.tools.some(tool => tool.name === 'easyeda_schematic_read');
+    const placement = listed.tools.some(t => t.name === 'easyeda_schematic_plan');
+    if (placement) {
+      assert.ok(listed.tools.some(t => t.name === 'easyeda_design_verify'));
+      assert.ok(!listed.tools.some(t => t.name === 'easyeda_schematic_apply'));
+    }
+    const guide = listed.tools.some(t => t.name === 'easyeda_command_guide');
+    if (guide) {
+      const reply = await client.callTool({ name: 'easyeda_command_guide', arguments: { window: 'offline', commands: ['pcb dump','sch check'] } });
+      assert.ok(!reply.isError);
+      assert.match(reply.content[0].text, /--out/);
+      assert.match(reply.content[0].text, /--strict/);
+    }
+    const silk = listed.tools.some(t => t.name === 'easyeda_pcb_silk_plan');
+    if (silk) {
+      assert.ok(listed.tools.some(t => t.name === 'easyeda_pcb_silk_verify'));
+      assert.ok(!listed.tools.some(t => t.name === 'easyeda_pcb_silk_apply'));
+    }
+    assert.equal(listed.tools.length, silk ? 26 : guide ? 23 : placement ? 22 : schematic ? 20 : supportsPlugin ? 18 : 15);
+    if (schematic) {
+      const check = listed.tools.find(t => t.name === 'easyeda_schematic_check');
+      assert.deepEqual(check.inputSchema.required, ['documentUuid', 'window']);
+      const refused = await client.callTool({ name: check.name, arguments: { window: 'fixture', documentUuid: 'page', offset: 1 } });
+      assert.equal(refused.isError, true);
+      assert.match(refused.content[0].text, /pagination requires snapshot/);
+    }
+    if (supportsPlugin) {
+      const invalid = await client.callTool({ name: 'easyeda_component_search', arguments: { window: 'fixture', items: [] } });
+      assert.equal(invalid.isError, true);
+      assert.ok(listed.tools.some(tool => tool.name === 'easyeda_component_resolve'));
+    }
     for (const name of ['easyeda_pcb_tidy', 'easyeda_pcb_layout_lint', 'easyeda_pcb_autoroute']) {
       assert.ok(listed.tools.some((tool) => tool.name === name), name);
     }

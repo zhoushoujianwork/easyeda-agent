@@ -117,6 +117,7 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newEditorCmd(cfg, stdout, stderr),
 		newBomCmd(cfg, stdout, stderr),
 		newLibCmd(cfg, stdout, stderr),
+		newPluginCmd(cfg, stdout),
 		newBlocksCmd(stdout, stderr),
 		newMemoryCmd(stdout, stderr),
 		newApiCmd(stdout, stderr),
