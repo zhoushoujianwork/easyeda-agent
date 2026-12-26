@@ -52,7 +52,7 @@ func readCatalog() (pluginCatalog, error) {
 	}}
 	c.Tools = append(c.Tools, schematicTools()...)
 	c.Tools = append(c.Tools, placementTools()...)
-	c.Tools = append(c.Tools, pluginTool{"command_guide", "一次查 1–8 个 CLI 命令的真实参数或子命令，代替逐条 --help。commands 例：pcb、pcb route、pcb silk-plan、sch open、doc reload。只传命令路径，不加 easyeda、参数或文件。支持 pcb/sch/doc/project/health/apply/lib/actions/call。不执行命令。", object(pluginObject{"commands": pluginObject{"type": "array", "minItems": 1, "maxItems": pluginBatch, "items": pluginObject{"type": "string", "minLength": 1, "maxLength": 100}}}, "commands"), []string{}})
+	c.Tools = append(c.Tools, pluginTool{"command_guide", "一次查 1–8 个 CLI 命令的真实参数或子命令，代替逐条 --help。新建板框前查 pcb outline-round、pcb outline-get、pcb origin，按返回的 guidance 核对机械顺序。只传命令路径，不加 easyeda、参数或文件。支持 pcb/sch/doc/project/health/apply/lib/actions/call。不执行命令。", object(pluginObject{"commands": pluginObject{"type": "array", "minItems": 1, "maxItems": pluginBatch, "items": pluginObject{"type": "string", "minLength": 1, "maxLength": 100}}}, "commands"), []string{}})
 	c.Tools = append(c.Tools, silkTools()...)
 	specs := map[string]protocol.ActionSpec{}
 	for _, s := range protocol.AllActions() {

@@ -74,3 +74,35 @@ func TestPluginCommandGuide(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginBoardSetupGuide(t *testing.T) {
+	root := newRootCmd(io.Discard, io.Discard)
+	for _, tc := range []struct {
+		commands string
+		want     bool
+	}{
+		{`["apply","pcb modify","pcb outline-set","pcb drc-rules"]`, true},
+		{`["pcb outline","pcb outline-round","pcb origin get"]`, true},
+		{`["pcb"]`, true}, {`["pcb import-changes"]`, true},
+		{`["pcb silk-set","pcb track","sch check","doc ls"]`, false},
+		{`["pcb typo","sch outline-set"]`, false},
+	} {
+		result, err := commandGuide(root, `{"commands":`+tc.commands+`}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := result["guidance"]; ok != tc.want || (ok && result["guidance"] != boardSetupGuide) {
+			t.Fatal(tc.commands, result["guidance"])
+		}
+	}
+	for _, stage := range []string{"schematic", "pcb-init", "pcb-layout", "pcb-routing", "check"} {
+		idx := skillStageIndex(&skillStageRead{Stage: stage, Chapters: []skillChapterRead{{Path: "SKILL.md"}}})
+		want := skillIndexUsage
+		if stage == "pcb-init" || stage == "pcb-layout" {
+			want = boardSetupGuide + "\n" + want
+		}
+		if idx.Usage != want {
+			t.Fatal(stage, idx.Usage)
+		}
+	}
+}
