@@ -63,7 +63,9 @@ typed 流程。**已实现离线子集**：`schema`、`validate`、`search`、`m
 `reuse-plan`（另有 `--facts`、`--trusted-library`、`reuse-plan --stage`、`match --exit-code` 等
 PoC 参数），`capture init/add`（摘要与 `--role-map`）、`seal`、`outcome record/audit`、`usage record`
 离线平台闭环，以及 match/reuse-plan/show/outcome 自动使用事件；公开 Skill 已接入离线参考，内置
-精选库当前为空。真实轨迹/现场实验与 P2 命令仍为 planned。目标命令范围：
+精选库当前为空。D 盘真实主机 project2 示例副本的数据链路已验证（`partial-live-verified`,
+`locally-replayable` 记录 `dm_729f3e81845b42ee`，不进精选库）；ESP32-S3 设计对照实验与 P2 命令
+仍为 planned。目标命令范围：
 
 ```text
 easyeda memory schema [target-facts|predicates|requirements|selection|connectivity|layout-plan|routing|readback-diff|units|reuse|decisions|pitfalls]

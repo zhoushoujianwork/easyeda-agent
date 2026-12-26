@@ -12,8 +12,11 @@
 `easyeda memory schema|validate|search|match|show|reuse-plan` 已实现并有合成 fixture；第 3 步离线
 闭环 `capture init/add`（关键摘要解析、`--role-map` 映射）、`seal`、`outcome record/audit`、
 `usage record` 与自动使用观测已实现；内置精选库仅预留空目录和只读加载/信任测试（暂无真实精选记录），
-公开 Skill 已接入离线 PoC 参考。真实 EDA 轨迹与 ESP32-S3 标准工作流对照实验待现场执行，见
-[现场 Pilot 运行手册](design-memory-pilot.md)；持久索引与导出导入仍属 P2。
+公开 Skill 已接入离线 PoC 参考。2026-12-26 已在 D 盘验证环境对真实 EasyEDA Pro 项目副本完成主机
+数据链路验证：真实读取/保存/重载/回读经 capture/seal 得到 `partial-live-verified` 且
+`locally-replayable` 的验证记录，validate/search/match/reuse-plan/ledger 闭环通过（详见
+[现场 Pilot 运行手册](design-memory-pilot.md)）；该验证夹具不进精选库，ESP32-S3 完整设计对照实验
+与真实精选记录入库仍待执行；持久索引与导出导入仍属 P2。
 
 ## 现状与缺口
 

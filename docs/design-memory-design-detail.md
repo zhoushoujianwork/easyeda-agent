@@ -1212,6 +1212,14 @@ internal/app/cmd_memory*.go     # 仅 Cobra 参数解析、JSON/文本展示与�
 
 现场与价值验收（未完成前保持 `planned`，离线通过不签现场或价值通过）：
 
+> 2026-12-26 D 盘验证环境实测（真实主机 project2 示例副本）：`pcb save`（`saved:true`）→
+> `doc reload`（`passed`）→ 前后 `pcb dump --include-copper` 语义哈希一致；`sch connectivity`
+> 33 器件/16 网络/79 连接经 `--role-map` 归一化；`pcb drc` 既有 1 条 Netlist Error 如实记录为失败；
+> `capture add` 8 个真实输出 → `seal` 得 `dm_729f3e81845b42ee`（`partial-live-verified`,
+> `locally-replayable`；selection/layout/routing 未重做故未全 live）→ `validate/search/match/
+> reuse-plan/show/outcome/audit/usage` 闭环通过。详见[现场 Pilot 运行手册](design-memory-pilot.md#d-盘验证环境实测2026-12-26partial-live-verified)。
+> 该记录是验证夹具，**不进精选库**；ESP32-S3 完整设计对照实验仍待执行。
+
 1. 按 ESP32-S3 最小点灯板原始需求完成一轮现场端到端，用 `capture init/add` + `notes/` + `seal`
    封存为第一条 `locally-replayable` 的 `live-verified` 记录并审阅脱敏；现有局部样例不追认为完整
    记录。

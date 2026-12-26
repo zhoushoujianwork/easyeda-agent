@@ -1384,6 +1384,74 @@ func TestMemoryBuiltinCuratedLibraryLoading(t *testing.T) {
 	}
 }
 
+func TestMemoryCaptureSummaryEnvelopeAndRealShapes(t *testing.T) {
+	home := t.TempDir()
+	capDir := filepath.Join(t.TempDir(), "cap")
+	if code, out, _ := runMemoryCLI(t, home, "capture", "init", "--out", capDir, "--json"); code != 0 {
+		t.Fatalf("init failed: %s", out)
+	}
+	add := func(kind, body string, extra ...string) (map[string]any, []byte) {
+		p := filepath.Join(t.TempDir(), kind+".json")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		args := append([]string{"capture", "add", "--capture", capDir, "--kind", kind, "--file", p, "--json"}, extra...)
+		code, out, errOut := runMemoryCLI(t, home, args...)
+		if code != 0 {
+			t.Fatalf("%s add failed code=%d out=%s err=%s", kind, code, out, errOut)
+		}
+		return mapAt(t, decodeTestMap(t, out), "source"), out
+	}
+	// Standard CLI envelope with result.saved.
+	src, _ := add("save", `{"ok":true,"result":{"saved":true}}`)
+	if src["result"] != "pass" || src["summary"].(map[string]any)["saved"] != true || src["summary"].(map[string]any)["envelopeOk"] != true {
+		t.Fatalf("envelope save true wrong: %v", src)
+	}
+	src, _ = add("save", `{"ok":true,"result":{"saved":false}}`)
+	if src["result"] != "incomplete" {
+		t.Fatalf("envelope save false should be incomplete: %v", src)
+	}
+	// Reload uses status passed rather than a completed boolean.
+	src, _ = add("reload", `{"schemaVersion":1,"status":"passed","saved":true}`)
+	if src["result"] != "pass" || src["summary"].(map[string]any)["completed"] != true || src["summary"].(map[string]any)["status"] != "passed" {
+		t.Fatalf("reload status passed wrong: %v", src)
+	}
+	src, _ = add("reload", `{"schemaVersion":1,"status":"failed"}`)
+	if src["result"] != "incomplete" || src["summary"].(map[string]any)["completed"] != false {
+		t.Fatalf("reload status failed should be incomplete: %v", src)
+	}
+	// lib search envelope exposes components[0] fields.
+	src, _ = add("lib-readback", `{"ok":true,"result":{"components":[{"name":"DC005-T20","libraryUuid":"lib-uuid","lcsc":"C111567","footprintName":"DC-IN-TH_DC005-T20","symbolName":"DC005-2.0MM","uuid":"dev-uuid"}],"count":1}}`)
+	ls := src["summary"].(map[string]any)
+	if src["result"] != "pass" || ls["part"] != "DC005-T20" || ls["deviceUuid"] != "dev-uuid" || ls["package"] != "DC-IN-TH_DC005-T20" || ls["componentCount"].(float64) != 1 {
+		t.Fatalf("lib-readback envelope summary wrong: %v", ls)
+	}
+	// DRC failure updates result and counts.
+	src, _ = add("drc", `{"passed":false,"total":1,"violations":[{"rule":"x"}]}`)
+	ds := src["summary"].(map[string]any)
+	if src["result"] != "fail" || ds["passed"] != false || ds["violationCount"].(float64) != 1 || ds["totalCount"].(float64) != 1 {
+		t.Fatalf("drc failure summary wrong: %v", src)
+	}
+	// connectivity IR connections array (real host shape) is mapped to pinNet.
+	roleMap := filepath.Join(t.TempDir(), "role-map.json")
+	if err := os.WriteFile(roleMap, []byte(`{"schemaVersion":1,"components":{"cmp-C1":"role_c1","C1":"role_c1"},"nets":{"net-gnd":"net_gnd","GND":"net_gnd"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conn := `{"schemaVersion":"1.4","components":[{"id":"cmp-C1","ref":"C1"}],"nets":[{"id":"net-gnd","name":"GND","scope":"global","role":"ground"}],"connections":[{"componentId":"cmp-C1","pinNumber":"1","netId":"net-gnd","kind":"netlist"}]}`
+	src, _ = add("connectivity-readback", conn, "--role-map", roleMap)
+	cs := src["summary"].(map[string]any)
+	if src["result"] != "pass" || cs["pinNetCount"].(float64) != 1 || cs["componentCount"].(float64) != 1 || fmt.Sprint(cs["componentRoles"]) != "[role_c1]" {
+		t.Fatalf("connectivity connections mapping summary wrong: %v", cs)
+	}
+	machineRaw, err := os.ReadFile(filepath.Join(capDir, filepath.FromSlash(src["summaryFile"].(string))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(machineRaw), `"normalized"`) || !strings.Contains(string(machineRaw), `"pinNet"`) || !strings.Contains(string(machineRaw), `"netId": "net_gnd"`) {
+		t.Fatalf("normalized connectivity missing mapped connections: %s", machineRaw)
+	}
+}
+
 func TestMemoryLibraryFlagOfflinePoC(t *testing.T) {
 	// Library records without local evidence are invalid; copying evidence into
 	// an isolated memory home makes the same --library records locally replayable.

@@ -126,40 +126,77 @@ func memoryBuildCaptureSummary(kind, sourceID string, raw []byte, rm *memoryRole
 	}
 	summary["topLevelType"] = "object"
 	memorySummaryTopFields(obj, summary)
+	// Standard CLI response envelopes put the operation payload under result.
+	// Save/diff/DRC/readback kinds inspect that payload; an explicit ok:false
+	// envelope fails closed.
+	effective := obj
+	envelopeOK := true
+	if resObj, ok := obj["result"].(map[string]any); ok {
+		if okb, has := obj["ok"].(bool); has {
+			summary["envelopeOk"] = okb
+			envelopeOK = okb
+			effective = resObj
+		}
+	}
 
 	switch kind {
 	case "save":
-		b, ok := memorySummaryBool(obj, "saved", summary, "saved")
-		if !ok || !b {
+		b, ok := memorySummaryBool(effective, "saved", summary, "saved")
+		if !ok || !b || !envelopeOK {
 			resultOverride = "incomplete"
 		}
 	case "reload":
-		b, ok := memorySummaryBool(obj, "completed", summary, "completed")
-		if !ok || !b {
+		completedSet := false
+		if b, ok := memorySummaryBool(effective, "completed", summary, "completed"); ok {
+			completedSet = true
+			if !b || !envelopeOK {
+				resultOverride = "incomplete"
+			}
+		}
+		if status, ok := effective["status"].(string); ok {
+			summary["status"] = status
+			switch strings.ToLower(status) {
+			case "passed", "pass", "ok", "success", "succeeded":
+				if !completedSet {
+					summary["completed"] = true
+					summary["completedValid"] = true
+					completedSet = true
+				}
+				if !envelopeOK {
+					resultOverride = "incomplete"
+				}
+			case "fail", "failed", "error", "incomplete", "blocked":
+				summary["completed"] = false
+				summary["completedValid"] = true
+				completedSet = true
+				resultOverride = "incomplete"
+			}
+		}
+		if !completedSet || summary["completed"] != true {
 			resultOverride = "incomplete"
 		}
 	case "diff":
-		if b, ok := memorySummaryBool(obj, "matched", summary, "matched"); ok {
-			if !b {
+		if b, ok := memorySummaryBool(effective, "matched", summary, "matched"); ok {
+			if !b || !envelopeOK {
 				resultOverride = "fail"
 			}
-		} else if v, present := obj["matched"]; present {
+		} else if v, present := effective["matched"]; present {
 			summary["matchedInvalid"] = fmt.Sprintf("%T", v)
 			resultOverride = "fail"
 		}
-		if cov, ok := obj["coverage"].(map[string]any); ok {
+		if cov, ok := effective["coverage"].(map[string]any); ok {
 			keys := memorySortedKeys(cov)
 			summary["coverageKeys"] = keys
 		}
-		if mm, ok := obj["mismatches"].([]any); ok {
+		if mm, ok := effective["mismatches"].([]any); ok {
 			summary["mismatchCount"] = len(mm)
 		}
 	case "drc", "connectivity-check":
-		if b, ok := memorySummaryBool(obj, "passed", summary, "passed"); ok {
-			if !b {
+		if b, ok := memorySummaryBool(effective, "passed", summary, "passed"); ok {
+			if !b || !envelopeOK {
 				resultOverride = "fail"
 			}
-		} else if status, ok := obj["status"].(string); ok {
+		} else if status, ok := effective["status"].(string); ok {
 			summary["status"] = status
 			switch strings.ToLower(status) {
 			case "fail", "failed", "error":
@@ -168,19 +205,22 @@ func memoryBuildCaptureSummary(kind, sourceID string, raw []byte, rm *memoryRole
 				resultOverride = "incomplete"
 			}
 		}
-		if f, ok := memorySummaryCount(obj["findings"]); ok {
+		if f, ok := memorySummaryCount(effective["findings"]); ok {
 			summary["findingCount"] = f
 		}
-		if f, ok := memorySummaryCount(obj["violations"]); ok {
+		if f, ok := memorySummaryCount(effective["violations"]); ok {
 			summary["violationCount"] = f
 		}
+		if f, ok := memorySummaryCount(effective["total"]); ok {
+			summary["totalCount"] = f
+		}
 	case "layout-check", "visual-check":
-		if b, ok := memorySummaryBool(obj, "passed", summary, "passed"); ok {
-			if !b {
+		if b, ok := memorySummaryBool(effective, "passed", summary, "passed"); ok {
+			if !b || !envelopeOK {
 				resultOverride = "fail"
 			}
 		}
-		if status, ok := obj["status"].(string); ok {
+		if status, ok := effective["status"].(string); ok {
 			summary["status"] = status
 			switch strings.ToLower(status) {
 			case "fail", "failed", "error":
@@ -193,33 +233,54 @@ func memoryBuildCaptureSummary(kind, sourceID string, raw []byte, rm *memoryRole
 				}
 			}
 		}
-		if f, ok := memorySummaryCount(obj["findings"]); ok {
+		if f, ok := memorySummaryCount(effective["findings"]); ok {
 			summary["findingCount"] = f
 		}
 	case "route-readback", "write-reconcile", "selection-check":
-		if b, ok := memorySummaryBool(obj, "matched", summary, "matched"); ok {
-			if !b {
+		if b, ok := memorySummaryBool(effective, "matched", summary, "matched"); ok {
+			if !b || !envelopeOK {
 				resultOverride = "fail"
 			}
 		}
-		if b, ok := memorySummaryBool(obj, "passed", summary, "passed"); ok {
-			if !b {
+		if b, ok := memorySummaryBool(effective, "passed", summary, "passed"); ok {
+			if !b || !envelopeOK {
 				resultOverride = "fail"
 			}
 		}
-		if nets, ok := obj["perNet"].([]any); ok {
+		if nets, ok := effective["perNet"].([]any); ok {
 			summary["netCount"] = len(nets)
 		}
 	case "lib-readback":
-		for _, k := range []string{"part", "libraryUuid", "deviceUuid", "lcsc", "package", "symbol", "footprint"} {
-			if s, ok := obj[k].(string); ok && s != "" {
-				summary[k] = s
+		libObj := effective
+		if comps, ok := effective["components"].([]any); ok {
+			summary["componentCount"] = len(comps)
+			if len(comps) > 0 {
+				if first, ok := comps[0].(map[string]any); ok {
+					libObj = first
+				}
 			}
 		}
-		if pins, ok := obj["pins"].([]any); ok {
+		for _, pair := range [][2]string{
+			{"part", "name"}, {"libraryUuid", "libraryUuid"}, {"deviceUuid", "deviceUuid"},
+			{"lcsc", "lcsc"}, {"package", "footprintName"}, {"symbol", "symbolName"}, {"footprint", "footprintName"},
+		} {
+			if s, ok := libObj[pair[1]].(string); ok && s != "" {
+				summary[pair[0]] = s
+				continue
+			}
+			if s, ok := libObj[pair[0]].(string); ok && s != "" {
+				summary[pair[0]] = s
+			}
+		}
+		if _, ok := summary["deviceUuid"]; !ok {
+			if s, ok := libObj["uuid"].(string); ok && s != "" {
+				summary["deviceUuid"] = s
+			}
+		}
+		if pins, ok := libObj["pins"].([]any); ok {
 			summary["pinCount"] = len(pins)
 		}
-		if n, ok := memorySummaryCount(obj["pinCount"]); ok {
+		if n, ok := memorySummaryCount(libObj["pinCount"]); ok {
 			summary["pinCount"] = n
 		}
 	case "connectivity-readback":
@@ -240,10 +301,10 @@ func memoryBuildCaptureSummary(kind, sourceID string, raw []byte, rm *memoryRole
 		// Keep sourceID visible for machine summary traceability only.
 		summary["sourceId"] = sourceID
 	case "plan":
-		if n, ok := memorySummaryCount(obj["components"]); ok {
+		if n, ok := memorySummaryCount(effective["components"]); ok {
 			summary["componentCount"] = n
 		}
-		if b, ok := memorySummaryBool(obj, "pass", summary, "pass"); ok && !b {
+		if b, ok := memorySummaryBool(effective, "pass", summary, "pass"); ok && (!b || !envelopeOK) {
 			resultOverride = "fail"
 		}
 	}
@@ -349,9 +410,13 @@ func memoryMapConnectivity(_ string, obj map[string]any, rm *memoryRoleMap, role
 		"nets":          mappedNets,
 	}
 	pinNetCount := 0
-	if arr, ok := obj["pinNet"].([]any); ok {
-		out := make([]any, 0, len(arr))
-		for i, e := range arr {
+	rawPinNet, hasPinNet := obj["pinNet"].([]any)
+	if !hasPinNet {
+		rawPinNet, hasPinNet = obj["connections"].([]any)
+	}
+	if hasPinNet {
+		out := make([]any, 0, len(rawPinNet))
+		for i, e := range rawPinNet {
 			em, ok := e.(map[string]any)
 			if !ok {
 				return nil, nil, fmt.Errorf("pinNet[%d] must be an object", i)
@@ -370,6 +435,11 @@ func memoryMapConnectivity(_ string, obj map[string]any, rm *memoryRoleMap, role
 			for _, k := range []string{"pinNumber", "connectionKind"} {
 				if s, ok := em[k].(string); ok {
 					me[k] = s
+				}
+			}
+			if _, has := me["connectionKind"]; !has {
+				if s, ok := em["kind"].(string); ok {
+					me["connectionKind"] = s
 				}
 			}
 			out = append(out, me)

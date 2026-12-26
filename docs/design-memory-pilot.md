@@ -1,8 +1,41 @@
-# 设计记忆现场 Pilot 运行手册（未执行）
+# 设计记忆现场 Pilot 运行手册
 
-本手册用于在已授权、已打开内置浏览器 Web EDA 的环境里执行 ESP32-S3 最小点灯板“标准工作流 vs
-标准工作流 + 设计记忆”对照实验。**当前状态：待现场执行**；本仓库的合成 fixture 不是现场证据，
-不得据此宣称 `live-verified` 设计记忆或价值通过。
+本手册用于在已授权、已连接的真实 EasyEDA 环境里执行设计记忆现场验证与 ESP32-S3 最小点灯板
+“标准工作流 vs 标准工作流 + 设计记忆”对照实验。合成 fixture 不是现场证据；当前只完成了
+D 盘验证环境上的真实主机数据链路验证（见下节），**ESP32-S3 完整设计对照实验与真实精选记录入库
+仍待执行**，不得据此宣称价值通过或完整 `live-verified` 设计记忆。
+
+## D 盘验证环境实测（2026-12-26，partial-live-verified）
+
+环境：`D:\easyeda-presim-verify` 隔离状态；EasyEDA Pro `4.1.97`（`lceda-pro` headless session）、
+connector `1.27.0`、`project2.eprj2`（官方示例副本，不当作设计签核），记忆库隔离在
+`D:\easyeda-presim-verify\artifacts\memory-live\memory-home`。
+
+真实主机步骤与结果：
+
+- 打开 `project2.eprj2` 的 PCB 文档；`pcb save` 返回 `ok:true, result.saved:true`；
+  `doc reload --json` 返回 `status:passed`；保存前后 `pcb dump --include-copper` 的
+  `semanticSha256` 一致（33 器件、98 段铜线、1 个铺铜；`capture` JSON 与原始 dump 已留存于
+  `artifacts/memory-live/raw/`）。
+- `pcb drc --json` 返回 `passed:false, total:1`（既有 `Netlist Error`，未修改示例工程）；
+  `pcb check --json` 返回 `passed:false`（既有 DFM 缺口）。它们作为失败证据如实写入记录，没有
+  伪装为通过。
+- `sch connectivity --page 1a9f...` 读取真实原理图：33 器件、16 网络、79 条连接；用封闭角色映射
+  `role-map.json` 归一化为角色/槽位并生成 `machine/*.json` 摘要。
+- 对 8 个真实输出执行 `memory capture init/add`（`save`/`reload` 信封与 `status:passed`、
+  `lib-readback` 的 `result.components[0]`、`drc` 失败计数、`connections`→`pinNet` 映射均已实测），
+  `memory seal` 得到记录 `dm_729f3e81845b42ee`：
+  - `recordStatus: partial-live-verified`（`requirements=source-only`、`selection=offline-verified`、
+    `connectivity=live-verified`、`layout-plan/routing=offline-verified`、`readback-diff=live-verified`）；
+  - `evidenceBasis: locally-replayable`；`memory validate` 退出 0 且 `valid:true`。
+- `memory search --text project2` 返回该记录；`memory match --requirements target-req.json` 返回
+  `verdict:"compatible"`, `scope:["connectivity"]`；`memory reuse-plan` 写出同 verdict 计划；
+  `outcome record`、`outcome audit`（追加更正）、`usage record` 与自动 `match`/`candidate-adopted`/
+  `outcome-recorded`/`guidance-used`/`candidate-shown` 事件均写入隔离台账；`memory show --unit` 可读。
+
+边界：此记录是**验证夹具**（官方示例副本既有工程，非 ESP32-S3 新设计，布局/布线未重做，
+`pcb drc` 既有失败），因此停留在 `partial-live-verified`，**不进入内置精选库**；它证明真实主机
+输出可以经解析、角色映射、封存、校验、检索与复用计划链路闭环，不代表完整设计或价值对照通过。
 
 ## 前置条件
 

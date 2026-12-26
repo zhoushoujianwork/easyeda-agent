@@ -19,7 +19,7 @@
 | 让 Agent 设计或修复电路 | [SKILL.md](../.agents/skills/easyeda-agent/SKILL.md) | 该入口的任务路由与参考 |
 | 交付清晰原理图和 PCB 正反面 | [设计图交付](../.agents/skills/easyeda-agent/references/design-drawings.md) | 实际回读图、官方图、离线图册与验证范围 |
 | 找到可改参数的相近案例 | [样例索引](../.agents/skills/easyeda-agent/references/examples/index.md) | 具体样例的来源、参数及回读 |
-| 沉淀并复用完整成功设计轨迹（设计记忆） | [设计记忆设计](design-memory-design.md) | [字段、检索、命令与测试](design-memory-design-detail.md)、[现场 Pilot 运行手册](design-memory-pilot.md)；离线闭环与 Skill PoC 已实现，精选库为空，现场轨迹/对照实验 pending |
+| 沉淀并复用完整成功设计轨迹（设计记忆） | [设计记忆设计](design-memory-design.md) | [字段、检索、命令与测试](design-memory-design-detail.md)、[现场 Pilot 运行手册](design-memory-pilot.md)；离线闭环、Skill PoC 与 D 环境真实主机链路（partial-live-verified）已验，ESP32 对照/精选库 pending |
 | 确认能做什么、不能做什么 | [FEATURES.md](FEATURES.md) | [cli/README.md](cli/README.md) |
 | 理解概念与职责 | [concepts.md](concepts.md)、[architecture.md](architecture.md) | [schematic-connectivity-model.md](schematic-connectivity-model.md) |
 | 比较 PCB Layout/Router 算法、最优性与二层验证方案 | [调研与验证计划](pcb-layout-solver-research.md) | 开源源码、MCP/Skill 对照与分层测试；计划不代表已验收 |
