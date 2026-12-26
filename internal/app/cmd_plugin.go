@@ -51,6 +51,7 @@ func readCatalog() (pluginCatalog, error) {
 		{"component_resolve", "批量核实候选，传搜索返回的 uuid、libraryUuid 和唯一 key。缺失的封装或引脚不能视为已验证。", batch(resolve), []string{"library.device.get"}},
 	}}
 	c.Tools = append(c.Tools, schematicTools()...)
+	c.Tools = append(c.Tools, placementTools()...)
 	specs := map[string]protocol.ActionSpec{}
 	for _, s := range protocol.AllActions() {
 		specs[s.Name] = s
@@ -97,7 +98,7 @@ func newPluginCmd(cfg *appConfig, out io.Writer) *cobra.Command {
 			}
 			var bindingErr error
 			var project, document string
-			schematic := tool.ID == "schematic_read" || tool.ID == "schematic_check"
+			schematic := tool.ID == "schematic_read" || tool.ID == "schematic_check" || tool.ID == "schematic_plan" || tool.ID == "design_verify"
 			result, err := runReadTool(tool, input, func(action string, p pluginObject) (pluginObject, error) {
 				if bindingErr != nil {
 					return nil, bindingErr
@@ -204,6 +205,9 @@ func pluginItems(tool pluginTool, input string) ([]pluginObject, error) {
 type pluginRead func(string, pluginObject) (pluginObject, error)
 
 func runReadTool(tool pluginTool, input string, read pluginRead) (pluginObject, error) {
+	if tool.ID == "schematic_plan" || tool.ID == "design_verify" {
+		return placementRead(tool, input, read)
+	}
 	if tool.ID == "schematic_read" || tool.ID == "schematic_check" {
 		q, err := parseSchematicQuery(tool, input)
 		if err != nil {

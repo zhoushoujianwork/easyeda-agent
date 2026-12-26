@@ -23,7 +23,12 @@ test('stdio MCP initializes, lists tools, and invokes offline discovery', async 
     const listed = await client.listTools();
     const supportsPlugin = listed.tools.some(tool => tool.name === 'easyeda_project_context');
     const schematic = listed.tools.some(tool => tool.name === 'easyeda_schematic_read');
-    assert.equal(listed.tools.length, schematic ? 20 : supportsPlugin ? 18 : 15);
+    const placement = listed.tools.some(t => t.name === 'easyeda_schematic_plan');
+    if (placement) {
+      assert.ok(listed.tools.some(t => t.name === 'easyeda_design_verify'));
+      assert.ok(!listed.tools.some(t => t.name === 'easyeda_schematic_apply'));
+    }
+    assert.equal(listed.tools.length, placement ? 22 : schematic ? 20 : supportsPlugin ? 18 : 15);
     if (schematic) {
       const check = listed.tools.find(t => t.name === 'easyeda_schematic_check');
       assert.deepEqual(check.inputSchema.required, ['documentUuid', 'window']);

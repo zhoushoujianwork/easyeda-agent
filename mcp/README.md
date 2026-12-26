@@ -7,7 +7,7 @@ and three PCB layout/routing composites (`easyeda_pcb_layout_lint`, `easyeda_pcb
 `easyeda_pcb_autoroute`). The
 arbitrary-JavaScript debug domain is deliberately not exposed.
 
-With a CLI supporting `easyeda plugin catalog`, up to five additional read tools
+With a CLI supporting `easyeda plugin catalog`, up to seven additional read tools
 are available. Pass an explicit window to `easyeda_project_context`,
 `easyeda_component_search` and `easyeda_component_resolve`. Use up to eight
 keyed items per batch, retry only failed items, and verify identity before
@@ -25,6 +25,12 @@ npm ci --ignore-scripts
 EASYEDA_BIN=/absolute/path/to/easyeda npm test
 EASYEDA_BIN=/absolute/path/to/easyeda npm start
 ```
+
+Use `easyeda_schematic_plan` for a read-only placement preflight and
+`easyeda_design_verify` to compare placements with the active sheet.
+Both accept window, documentUuid and placements (1–8 entries with uuid,
+libraryUuid, designator, x and y). The plan is data only. Hosts must authorize
+and version-check any subsequent write separately.
 
 Codex registration:
 

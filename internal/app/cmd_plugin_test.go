@@ -7,7 +7,7 @@ import (
 
 func TestPluginReads(t *testing.T) {
 	c, err := readCatalog()
-	if err != nil || len(c.Tools) != 5 {
+	if err != nil || len(c.Tools) != 7 {
 		t.Fatal(c, err)
 	}
 	calls := 0
