@@ -7,11 +7,18 @@ and three PCB layout/routing composites (`easyeda_pcb_layout_lint`, `easyeda_pcb
 `easyeda_pcb_autoroute`). The
 arbitrary-JavaScript debug domain is deliberately not exposed.
 
-With a CLI supporting `easyeda plugin catalog`, three additional read tools
+With a CLI supporting `easyeda plugin catalog`, up to five additional read tools
 are available. Pass an explicit window to `easyeda_project_context`,
 `easyeda_component_search` and `easyeda_component_resolve`. Use up to eight
 keyed items per batch, retry only failed items, and verify identity before
-placement. Missing pin data stays unknown. See [tool examples](../docs/agent-plugin-detail.md).
+placement. Missing pin data stays unknown.
+
+For the current schematic, pass window and documentUuid to
+`easyeda_schematic_read` (components, nets or floatingPins) or
+`easyeda_schematic_check` (findings). For the next page pass nextOffset as
+offset and nextSnapshot as snapshot. The digest covers returned circuit data,
+not the full sheet source. Checks do not save, switch tabs or run native DRC.
+A missing netlist cannot establish unconnected pins or a passing check. See [tool examples](../docs/agent-plugin-detail.md).
 
 ```bash
 npm ci --ignore-scripts

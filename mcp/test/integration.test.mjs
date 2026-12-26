@@ -22,7 +22,15 @@ test('stdio MCP initializes, lists tools, and invokes offline discovery', async 
     await client.connect(transport);
     const listed = await client.listTools();
     const supportsPlugin = listed.tools.some(tool => tool.name === 'easyeda_project_context');
-    assert.equal(listed.tools.length, supportsPlugin ? 18 : 15);
+    const schematic = listed.tools.some(tool => tool.name === 'easyeda_schematic_read');
+    assert.equal(listed.tools.length, schematic ? 20 : supportsPlugin ? 18 : 15);
+    if (schematic) {
+      const check = listed.tools.find(t => t.name === 'easyeda_schematic_check');
+      assert.deepEqual(check.inputSchema.required, ['documentUuid', 'window']);
+      const refused = await client.callTool({ name: check.name, arguments: { window: 'fixture', documentUuid: 'page', offset: 1 } });
+      assert.equal(refused.isError, true);
+      assert.match(refused.content[0].text, /pagination requires snapshot/);
+    }
     if (supportsPlugin) {
       const invalid = await client.callTool({ name: 'easyeda_component_search', arguments: { window: 'fixture', items: [] } });
       assert.equal(invalid.isError, true);

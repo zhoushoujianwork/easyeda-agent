@@ -50,6 +50,7 @@ func readCatalog() (pluginCatalog, error) {
 		{"component_search", "一次批量查找器件，每项用唯一 key 和 query，例如 mcu 与 ATmega328P-AU。默认每项 3 个候选，仅重试失败项。", batch(search), []string{"schematic.library.search"}},
 		{"component_resolve", "批量核实候选，传搜索返回的 uuid、libraryUuid 和唯一 key。缺失的封装或引脚不能视为已验证。", batch(resolve), []string{"library.device.get"}},
 	}}
+	c.Tools = append(c.Tools, schematicTools()...)
 	specs := map[string]protocol.ActionSpec{}
 	for _, s := range protocol.AllActions() {
 		specs[s.Name] = s
@@ -95,6 +96,8 @@ func newPluginCmd(cfg *appConfig, out io.Writer) *cobra.Command {
 				continue
 			}
 			var bindingErr error
+			var project, document string
+			schematic := tool.ID == "schematic_read" || tool.ID == "schematic_check"
 			result, err := runReadTool(tool, input, func(action string, p pluginObject) (pluginObject, error) {
 				if bindingErr != nil {
 					return nil, bindingErr
@@ -114,6 +117,15 @@ func newPluginCmd(cfg *appConfig, out io.Writer) *cobra.Command {
 				if action == "project.current" && cfg.project != "" && !strings.EqualFold(resultString(r, "uuid"), cfg.project) {
 					bindingErr = fmt.Errorf("project changed")
 					return nil, bindingErr
+				}
+				if schematic {
+					if action == "document.current" {
+						project = resultString(r, "parentProjectUuid")
+						document = resultString(r, "uuid")
+					}
+					if r.WindowID != window || r.Context == nil || r.Context.DocumentType != "schematic" || r.Context.ProjectUUID != project || r.Context.DocumentUUID != document {
+						return nil, fmt.Errorf("schematic response context missing or changed; refresh project_context")
+					}
 				}
 				return r.Result, nil
 			})
@@ -192,6 +204,13 @@ func pluginItems(tool pluginTool, input string) ([]pluginObject, error) {
 type pluginRead func(string, pluginObject) (pluginObject, error)
 
 func runReadTool(tool pluginTool, input string, read pluginRead) (pluginObject, error) {
+	if tool.ID == "schematic_read" || tool.ID == "schematic_check" {
+		q, err := parseSchematicQuery(tool, input)
+		if err != nil {
+			return nil, err
+		}
+		return readSchematic(q, read)
+	}
 	items, err := pluginItems(tool, input)
 	if err != nil {
 		return nil, err
