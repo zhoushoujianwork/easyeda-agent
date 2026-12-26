@@ -1,6 +1,6 @@
 # 工程插件设计
 
-设计中，尚未发布。现有 [Skill 和 CLI 安装](quick-start.md)与 [stdio MCP](../mcp/README.md) 继续可用。术语见[核心概念](concepts.md)，接口和测试见[实现细节](agent-plugin-detail.md)。
+首批只读工具已接入 CLI 与 stdio MCP，尚未发布或完成现场验收。运行 `easyeda plugin catalog` 查看当前工具定义与摘要。现有 [Skill 和 CLI 安装](quick-start.md)与 [stdio MCP](../mcp/README.md) 继续可用。术语见[核心概念](concepts.md)，接口和测试见[实现细节](agent-plugin-detail.md)。
 
 ## 用户如何使用
 

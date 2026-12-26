@@ -90,7 +90,25 @@ function domainTool(domain) {
   };
 }
 
+// Older CLIs have no plugin catalog. Never expose arbitrary catalog entries.
+const discovery = await runEasyeda(['plugin', 'catalog'], 10_000);
+const catalog = discovery.ok ? discovery.result : null;
+const readTools = new Map();
+if (catalog?.schemaVersion === 1 && /^[a-f0-9]{64}$/.test(catalog.digest) && Array.isArray(catalog.tools)) {
+  for (const tool of catalog.tools) {
+    if (!['project_context', 'component_search', 'component_resolve'].includes(tool.id)) continue;
+    if (!tool.actions?.length || !tool.actions.every(name => catalog.access?.[name]?.effect === 'read')) continue;
+    readTools.set('easyeda_' + tool.id, tool);
+  }
+}
+
 const tools = [
+  ...Array.from(readTools, ([name, tool]) => ({
+    name, description: tool.description,
+    inputSchema: { ...tool.inputSchema,
+      properties: { ...tool.inputSchema.properties, window: commonRouteProperties.window },
+      required: [...(tool.inputSchema.required ?? []), 'window'] },
+  })),
   {
     name: 'easyeda_project_transfer',
     title: 'Open or export a native EasyEDA project',
@@ -242,6 +260,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const { name, arguments: input = {} } = request.params;
   try {
+    if (readTools.has(name)) {
+      const { window, ...args } = input;
+      if (typeof window !== 'string' || !window.trim()) throw new Error('window is required');
+      return toMcpResult(await runEasyeda(['plugin', 'run', readTools.get(name).id,
+        '--catalog=' + catalog.digest, '--window=' + window, '--input=' + JSON.stringify(args)]));
+    }
     if (name === 'easyeda_project_transfer') {
       return toMcpResult(await runEasyeda(buildProjectTransferArgs(input), 90_000));
     }
