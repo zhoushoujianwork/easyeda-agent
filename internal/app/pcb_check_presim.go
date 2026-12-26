@@ -2396,15 +2396,66 @@ func presimPathUncoveredIntervalsWithOptions(path presimCoveragePath, referenceL
 	var uncovered []presimInterval
 	var localBuf []presimLocalEdge
 	var candBuf []int32
+	var segA, segB pcbXY
+	var segU, segAPt [2]float64
+	var segLen float64
+	var regularCov, coplanarCov [][]presimInterval
+	// coverAt reuses per-offset scratch lists and the shared local/candidate
+	// buffers across segments to avoid per-segment slice allocations.
+	coverAt := func(out [][]presimInterval, boxes []presimAreaBox, offs []float64, pad float64) [][]presimInterval {
+		if cap(out) < len(offs) {
+			out = make([][]presimInterval, len(offs))
+		} else {
+			out = out[:len(offs)]
+		}
+		for oi := range out {
+			out[oi] = out[oi][:0]
+		}
+		if len(offs) == 0 || len(boxes) == 0 {
+			return out
+		}
+		pad += netPathGeomEps
+		minX, maxX := math.Min(segA.X, segB.X)-pad, math.Max(segA.X, segB.X)+pad
+		minY, maxY := math.Min(segA.Y, segB.Y)-pad, math.Max(segA.Y, segB.Y)+pad
+		for _, box := range boxes {
+			if maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY {
+				continue
+			}
+			if box.grid != nil {
+				candBuf = box.grid.queryEdges(box.edges, minX, minY, maxX, maxY, candBuf)
+				localBuf = localBuf[:0]
+				for _, idx := range candBuf {
+					localBuf = presimAppendTransformedEdge(localBuf, box.edges[idx], segAPt, segU)
+				}
+				deltaS := math.Min(1e-4, segLen/8)
+				for oi, off := range offs {
+					qx := segA.X - segU[1]*off + segU[0]*deltaS
+					qy := segA.Y + segU[0]*off + segU[1]*deltaS
+					w0 := box.grid.windingAt(box.edges, qx, qy)
+					if cov := presimPolygonLineCoverageWithStart(localBuf, off, segLen, deltaS, w0); len(cov) > 0 {
+						out[oi] = append(out[oi], cov...)
+					}
+				}
+				continue
+			}
+			localBuf = presimTransformEdges(box.edges, segAPt, segU, localBuf[:0])
+			for oi, off := range offs {
+				if cov := presimPolygonLineCoverageLocal(localBuf, off, segLen); len(cov) > 0 {
+					out[oi] = append(out[oi], cov...)
+				}
+			}
+		}
+		return out
+	}
 	cum := 0.0
 	for i := 0; i+1 < len(path.points); i++ {
-		a, b := path.points[i], path.points[i+1]
-		segLen := math.Hypot(b.X-a.X, b.Y-a.Y)
+		segA, segB = path.points[i], path.points[i+1]
+		segLen = math.Hypot(segB.X-segA.X, segB.Y-segA.Y)
 		if segLen <= netPathGeomEps {
 			continue
 		}
-		u := [2]float64{(b.X - a.X) / segLen, (b.Y - a.Y) / segLen}
-		aPt := [2]float64{a.X, a.Y}
+		segU = [2]float64{(segB.X - segA.X) / segLen, (segB.Y - segA.Y) / segLen}
+		segAPt = [2]float64{segA.X, segA.Y}
 		var offsets [5]float64
 		offsetCount := 1
 		half := path.width / 2
@@ -2412,45 +2463,8 @@ func presimPathUncoveredIntervalsWithOptions(path presimCoveragePath, referenceL
 			offsets[0], offsets[1], offsets[2], offsets[3], offsets[4] = -half, -half/2, 0, half/2, half
 			offsetCount = 5
 		}
-		coverAt := func(boxes []presimAreaBox, offs []float64, pad float64) [][]presimInterval {
-			out := make([][]presimInterval, len(offs))
-			if len(offs) == 0 || len(boxes) == 0 {
-				return out
-			}
-			pad += netPathGeomEps
-			minX, maxX := math.Min(a.X, b.X)-pad, math.Max(a.X, b.X)+pad
-			minY, maxY := math.Min(a.Y, b.Y)-pad, math.Max(a.Y, b.Y)+pad
-			for _, box := range boxes {
-				if maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY {
-					continue
-				}
-				if box.grid != nil {
-					candBuf = box.grid.queryEdges(box.edges, minX, minY, maxX, maxY, candBuf)
-					localBuf = localBuf[:0]
-					for _, idx := range candBuf {
-						localBuf = presimAppendTransformedEdge(localBuf, box.edges[idx], aPt, u)
-					}
-					deltaS := math.Min(1e-4, segLen/8)
-					for oi, off := range offs {
-						qx := a.X - u[1]*off + u[0]*deltaS
-						qy := a.Y + u[0]*off + u[1]*deltaS
-						w0 := box.grid.windingAt(box.edges, qx, qy)
-						if cov := presimPolygonLineCoverageWithStart(localBuf, off, segLen, deltaS, w0); len(cov) > 0 {
-							out[oi] = append(out[oi], cov...)
-						}
-					}
-					continue
-				}
-				localBuf = presimTransformEdges(box.edges, aPt, u, localBuf[:0])
-				for oi, off := range offs {
-					if cov := presimPolygonLineCoverageLocal(localBuf, off, segLen); len(cov) > 0 {
-						out[oi] = append(out[oi], cov...)
-					}
-				}
-			}
-			return out
-		}
-		regular := coverAt(refBoxes, offsets[:offsetCount], half)
+		regular := coverAt(regularCov, refBoxes, offsets[:offsetCount], half)
+		regularCov = regular
 		centerIdx := 0
 		if offsetCount > 1 {
 			centerIdx = 2
@@ -2463,7 +2477,8 @@ func presimPathUncoveredIntervalsWithOptions(path presimCoveragePath, referenceL
 			}
 			base := math.Max(half, 0)
 			probes := []float64{-(base + gap/2), -(base + gap), base + gap/2, base + gap}
-			cov := coverAt(sameLayerBoxes, probes, base+gap)
+			cov := coverAt(coplanarCov, sameLayerBoxes, probes, base+gap)
+			coplanarCov = cov
 			var coplanar []presimInterval
 			for _, list := range cov {
 				coplanar = append(coplanar, list...)
