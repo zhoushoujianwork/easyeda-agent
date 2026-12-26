@@ -5812,6 +5812,37 @@ test('pcb.via.list precise readback restores 24.02/12.01 and marks display fallb
 	finally { delete (globalThis as any).eda; }
 });
 
+test('pcb.line.list precise read keeps raw arc sweep when reset mutates angle to radians', async () => {
+	let arcAngle = 90;
+	let width = 5;
+	const rawArc: any = {
+		getState_PrimitiveId: () => 'a1', getState_Net: () => 'ARC_NET', getState_Layer: () => 1,
+		getState_StartX: () => 0, getState_StartY: () => 0, getState_EndX: () => 100, getState_EndY: () => 100,
+		getState_LineWidth: () => width, getState_PrimitiveLock: () => false,
+		getState_ArcAngle: () => arcAngle,
+	};
+	// Host quirk: reset() mutates the same primitive object; arcAngle becomes
+	// the start polar angle in radians (π/2 for a 90° sweep) while width is exact.
+	rawArc.toAsync = () => rawArc;
+	rawArc.reset = async () => {
+		arcAngle = Math.PI / 2;
+		width = 5.01;
+		return rawArc;
+	};
+	(globalThis as any).eda = {
+		pcb_PrimitiveLine: { getAll: async () => [] },
+		pcb_PrimitiveArc: { getAll: async () => [rawArc] },
+	};
+	try {
+		const res: any = await runAction('pcb.line.list', { precise: true });
+		assert.equal(res.result.arcs[0].arcAngle, 90);
+		assert.equal(res.result.arcs[0].lineWidth, 5.01);
+		assert.equal(res.result.precision, 'exact');
+		assert.equal(res.result.precise, true);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 test('pcb.report keeps unrecognised diff pairs, rounds skew and explains a missing length (#310)', async () => {
 	const lengths: Record<string, number | undefined> = { DP: 247.4, DN: 347.4, CP: 10 };
 	(globalThis as any).eda = {
