@@ -334,31 +334,6 @@ func TestZaMoveWireTreesNamesUnnamedTrees(t *testing.T) {
 	}
 }
 
-func TestSchCompactWaiveRefusal(t *testing.T) {
-	out, _ := zaPlanMode(t, zaUnmarkedBranchInput(t), zaDecoupleCrossZone)
-	if why := schCompactWaiveRefusal(out, nil); !strings.Contains(why, "不接受豁免") || !strings.Contains(why, "--by-user") || !strings.Contains(why, "--apply --plan") {
-		t.Fatalf("能落地的方案应拒绝豁免并指出落地命令:%q", why)
-	}
-	for name, o := range map[string]*zoneArrangeOut{
-		"blocked": {Verdict: "blocked"},
-		"拒绝落地":    {Verdict: "pass", ApplyRefusal: "断言①红"},
-		"有直连退回端口": {Verdict: "pass", WireFallbacks: []zaWireFallback{{Pins: []string{"R1:1", "U1:2"}, Reason: "画不通"}}},
-	} {
-		if why := schCompactWaiveRefusal(o, nil); why != "" {
-			t.Errorf("%s:应接受豁免,却拒绝:%s", name, why)
-		}
-	}
-	if why := schCompactWaiveRefusal(nil, &zoneArrangePhaseAError{Zone: "U1", Err: errors.New("摆不开")}); why != "" {
-		t.Errorf("区内排不出来是豁免理由:%s", why)
-	}
-	if why := schCompactWaiveRefusal(nil, &schCompactPlanError{Err: errors.New("自动分组失败")}); why != "" {
-		t.Fatalf("页面读到了但规划不出来,算不能落地:%s", why)
-	}
-	if why := schCompactWaiveRefusal(nil, errors.New("daemon 没响应")); !strings.Contains(why, "daemon 没响应") {
-		t.Errorf("读不到页面不能当成落不了地:%q", why)
-	}
-}
-
 // 13 件的单片机区(ceshi P1):三脚的复位、晶振网络和绕到另一侧的 BOOT0 也都保留。
 // 这份读数没有引脚朝向,按引脚所在的本体边补。
 func TestZoneArrangeKeepsMultiPinWireTrees(t *testing.T) {

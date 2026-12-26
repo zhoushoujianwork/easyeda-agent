@@ -24,7 +24,7 @@ metadata:
 3. 保留原始快照，核实真实库身份、完整引脚、网络、NC、几何与规则；未知不能当作空或 NC。
 4. 在源副本中明确连接、核心外围归属、单位与约束，生成候选并检查和预览。
    求解器、样例或模型生成的数据均须满足[数据契约](references/schematic-data.md#数据驱动架构基准)；不强制某个求解器。
-5. 宿主提供 project_context、component_search、component_resolve（名称可带宿主前缀）时直接按工具参数读取工程、一次批量查候选、按 uuid 与 libraryUuid 核实。只重试失败项，缺失引脚保持未知。原理图用 schematic_read 按需读器件和网络，用 schematic_check 检查，传活动页 documentUuid。续页用 nextOffset 和 nextSnapshot，网表未知时不能推断悬空或通过。PCB 丝印优先用 pcb_silk_read 读可见位号，再用 pcb_silk_plan 按 1–20 项批量预检。调整需原 ID、原层和原文，新增不传 ID。宿主获准提交后核对逐项回读，再查焊盘和外框间距，失败先重读，不重放。已有精确库身份、位号和坐标时可用 schematic_plan 预检当前页放置，获准执行后用 design_verify 核实。计划本身不授权写入。已覆盖的读取不用查帮助。有 command_guide 时把本步需要的命令路径一次传入 commands（最多 8 条），先读 flags 和 subcommands，不逐条查帮助。schematic_check 的 electrical 只覆盖电气，交付还须核实宿主 delivery 或执行 sch check --json 处理排版和紧凑布局。未覆盖的接口用当前 `--help` / `easyeda actions` 核对接口，从新鲜快照生成计划，支持 dry-run 时先检查。
+5. 宿主提供 project_context、component_search、component_resolve（名称可带宿主前缀）时直接按工具参数读取工程、一次批量查候选、按 uuid 与 libraryUuid 核实。只重试失败项，缺失引脚保持未知。原理图用 schematic_read 按需读器件和网络，用 schematic_check 检查，传活动页 documentUuid。续页用 nextOffset 和 nextSnapshot，网表未知时不能推断悬空或通过。PCB 丝印优先用 pcb_silk_read 读可见位号，再用 pcb_silk_plan 按 1–20 项批量预检。调整需原 ID、原层和原文，新增不传 ID。宿主获准提交后核对逐项回读，再查焊盘和外框间距，失败先重读，不重放。已有精确库身份、位号和坐标时可用 schematic_plan 预检当前页放置，获准执行后用 design_verify 核实。计划本身不授权写入。已覆盖的读取不用查帮助。有 command_guide 时把本步需要的命令路径一次传入 commands（最多 8 条），先读 flags 和 subcommands，不逐条查帮助。schematic_check 的 electrical 只覆盖电气，交付还须核实宿主 delivery 或执行 sch check --json 按 findings 处理图面问题。未覆盖的接口用当前 `--help` / `easyeda actions` 核对接口，从新鲜快照生成计划，支持 dry-run 时先检查。
    仅经 Cobra 子命令、typed action 或 `easyeda apply` 写入；同一窗口的调用串行执行。
    手写 playbook 的字段、`$.` 断言/捕获路径与判定式写法见 `easyeda sch apply --help`，先 `--dry-run` 校验。
 6. 操作后检查宿主弹窗/进度阻塞，按[恢复流程](references/environment-setup.md#宿主弹窗与进度阻塞)处理；CLI 成功不等于界面无阻塞。
@@ -68,13 +68,13 @@ metadata:
 ## 阶段入口与收尾
 
 每个阶段先做“进入动作”，结束前做“收尾动作”；缺了就回到本阶段补，不带着欠账进下一阶段。
-宿主不分阶段（如 EdaDesk 按范围设计）时，收尾动作按“这部分画完了”触发，同样要做：原理图写完就做紧凑布局，再交给 PCB 或交付。
+按用户范围完成设计。原理图以当前电气和图面检查结果为准，不需要整页重排或豁免。
 详细命令与判据见[阶段入口与收尾](references/design-flow.md#阶段入口与收尾)。
 
 | 阶段 | 进入先做 | 收尾必做 |
 |---|---|---|
 | 开工（工程配置） | `health` 核对工程与文档；读规则与叠层 | 规则/叠层按需求设好并回读；网络颜色也属工程配置，PCB 有网络后第一时间做 |
-| 原理图 | 原始快照、真实引脚与网络 | 画完或改完器件/连线、`sch check` 无阻塞后，做一遍紧凑布局：`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅方案 → 同参数加 `--apply --plan zone-plan.json` 落地（自带保存）→ 重载回读 → 再画分区框、填图签。同区无标记直连优先重画，跨区的改网络端口。若带标记的区内实体直连会被拆散，`applyRefusal` 会列出涉及的引脚，禁止落地。只规划不算做过；缺框/缺图签不阻塞这一步。没落地时 `sch check` 首行写“✗ 未通过”、报 `compact-layout-pending` 并以非 0 退出（不带 `--strict` 也一样），原理图不算完成；方案落不了地（非 pass、`applyRefusal` 或 `wireFallbacks` 非空）时用 `sch compact-waive --plan zone-plan.json --reason`（带规划时的 `--groups`）书面豁免，按审阅过的方案判；能落地会被拒绝，`--by-user` 只在用户明确要求保留现布局时加。有豁免就必须在给用户的总结里写出来并说明理由。`sch read` 自带的检查不能代替 `sch check` |
+| 原理图 | 活动页快照、真实引脚、网络和图面几何 | 用 schematic_check 的 delivery 和 findings 定位问题，缺完整结果时运行 `sch check --json`。优先局部修正标记重叠、离网引脚、分区框和图签。仅在用户明确要求重排时才规划布局变化 | 改后保存重载，核对引脚网络、图面和原生 DRC。检查未通过时说明剩余问题，禁止凭执行过某个动作判定完成 |
 | PCB 布局 | 导入后先电源网着色（`pcb config net-color --role power`，信号保持默认色），再按顺序：板框+圆角 → 螺丝孔 → 原点 → 器件布局 | `pcb layout-lint` 无重叠/出框/短路（有 `pcb tidy` 时先整理），两轮自检，展示复核包 |
 | PCB 布线 | 新 dump 作基线；重新确认无器件重叠 | 按优先级：fanout → 电源干线+GND 铺铜 → 差分 → 普通信号；GND 只走电源芯片回流与晶振包地；DRC 落盘无连接错误 |
 | 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检 |
