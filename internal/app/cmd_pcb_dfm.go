@@ -140,6 +140,9 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 		}
 	}
 
+	coverage := snap.geometryCoverage(false)
+	in.PadsKnown = coverage.ComponentsInventoryKnown && coverage.PadsInventoryKnown && len(coverage.UnverifiedPads) == 0
+
 	// Components and pads
 	for _, c := range snap.Components {
 		fpName := boardCompFootprintName(c.Footprint)
@@ -148,6 +151,11 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 		for _, p := range c.Pads {
 			if !p.isThroughHole() && (p.Layer == 1 || p.Layer == 2) {
 				hasSMD = true
+			}
+			shape, state, _ := pcbMeasuredPad(p, c.Designator)
+			if state != "available" || shape.ShapeW <= 0 || shape.ShapeH <= 0 {
+				in.PadsKnown = false
+				continue
 			}
 			hole := pcbPadHoleGeometry(p)
 			drillMM := 0.0
@@ -164,10 +172,10 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 				Layer:       p.Layer,
 				X:           p.X * mmPerMil,
 				Y:           p.Y * mmPerMil,
-				W:           p.W * mmPerMil,
-				H:           p.H * mmPerMil,
+				W:           shape.ShapeW * mmPerMil,
+				H:           shape.ShapeH * mmPerMil,
 				RotationDeg: p.Rotation,
-				ShapeKind:   padShapeKind(p.Shape),
+				ShapeKind:   shape.Shape,
 				ThroughHole: p.isThroughHole(),
 				DrillMM:     drillMM,
 				DrillKnown:  drillKnown,
@@ -187,12 +195,13 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 
 	// Copper tracks/arcs and vias
 	if snap.Copper != nil {
-		if snap.Copper.Availability["routing"] == "available" {
+		if snap.Copper.Availability["routing"] == "available" && snap.Copper.Lines != nil &&
+			snap.Copper.ArcsAvailable != nil && *snap.Copper.ArcsAvailable && snap.Copper.Arcs != nil {
 			in.LinesKnown = true
 			tracks, arcs, err := parseNetPathLines(map[string]any{
 				"lines":         snap.Copper.Lines,
 				"arcs":          snap.Copper.Arcs,
-				"arcsAvailable": snap.Copper.ArcsAvailable == nil || *snap.Copper.ArcsAvailable,
+				"arcsAvailable": true,
 			})
 			if err != nil {
 				return jlcdfm.BoardInput{}, fmt.Errorf("parse copper routing: %w", err)
@@ -218,16 +227,8 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 				}
 				curve, _, ferr := flattenNetPathArc(ar)
 				if ferr != nil || len(curve) < 2 {
-					in.Tracks = append(in.Tracks, jlcdfm.Track{
-						ID:      ar.ID,
-						Net:     strings.TrimSpace(ar.Net),
-						Layer:   ar.Layer,
-						X1:      ar.X1 * mmPerMil,
-						Y1:      ar.Y1 * mmPerMil,
-						X2:      ar.X2 * mmPerMil,
-						Y2:      ar.Y2 * mmPerMil,
-						WidthMM: ar.Width * mmPerMil,
-					})
+					// 弦线无法证明弧线净距。
+					in.LinesKnown = false
 					continue
 				}
 				for i := 0; i+1 < len(curve); i++ {
@@ -244,7 +245,7 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 				}
 			}
 		}
-		if snap.Copper.Availability["vias"] == "available" {
+		if snap.Copper.Availability["vias"] == "available" && snap.Copper.Vias != nil {
 			in.ViasKnown = true
 			vias, err := parseNetPathVias(map[string]any{"vias": snap.Copper.Vias})
 			if err != nil {
@@ -252,6 +253,7 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 			}
 			for _, v := range vias {
 				if !allFinite(v.X, v.Y, v.Hole, v.Dia) {
+					in.ViasKnown = false
 					continue
 				}
 				in.Vias = append(in.Vias, jlcdfm.Via{
@@ -271,7 +273,7 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 	if snap.Availability != nil {
 		silkAvail = snap.Availability["silk"]
 	}
-	if len(snap.Silk) > 0 || silkAvail == "available" {
+	if silkAvail == "available" || (silkAvail == "" && len(snap.Silk) > 0) {
 		in.SilkKnown = true
 		for _, s := range snap.Silk {
 			visible := s.Visible == nil || *s.Visible
@@ -307,17 +309,6 @@ func boardCompFootprintName(raw any) string {
 		}
 	}
 	return ""
-}
-
-func padShapeKind(raw any) string {
-	arr, ok := raw.([]any)
-	if !ok || len(arr) == 0 {
-		return "UNKNOWN"
-	}
-	if s, ok := arr[0].(string); ok {
-		return strings.ToUpper(strings.TrimSpace(s))
-	}
-	return "UNKNOWN"
 }
 
 func renderJlcDfmReport(rep jlcdfm.Report, w io.Writer) {

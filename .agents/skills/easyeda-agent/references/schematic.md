@@ -197,6 +197,7 @@ Web 宿主导出网表后可能仍运行 `RealTimeSync`，此时官方删除 API
   `sch gate` 可用于兼容旧脚本的聚合显示，但不作为写入许可。`fail` 表示发现问题，
   `blocked` 表示检查未完成；两者都要列出对象、证据和待修项。
 - 多页或复杂电源树原理图在转 PCB 前，额外运行 `easyeda sch net-audit [--from connectivity.json] [--all-pages] [--strict] [--json]`（公开 Go 包 `pkg/schnetaudit`，只读）：
+  离线输入须为可校验的 Connectivity IR 1.4，空工程、缺少引脚或连接引用失效时停止。在线默认逐页读取，也可用 `--page` 指定单页。核对每页身份，恢复原文档失败时不出具结论。
   自动跨页合并同名网络与短接符号（Short-Symbol / NetTie，不计入有效器件数），经 2 引脚电感/磁珠（精确位号前缀 `L`/`FB`）与毫欧/零欧采样电阻（默认 `< 1 Ω`）链式追踪电源网络传播，检出悬空电源拼错（`unreferenced-power-net`，如仅单端点的 `MCU_3V3123`）、跨页单脚信号网（`single-pin-net`）、单器件网络（`single-component-net`）和未标 NC 的孤立引脚（`dangling-pin`）。
   当前状态：`offline-verified`（离线 IR 单测与 CLI 回归已通过，在线多页实测待现场复验）。
 - 上述检查不能证明设计意图。另将实际 connectivity 的组件 ID、pin→net 与 NC 对照目标图。

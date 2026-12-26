@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 
@@ -50,6 +51,9 @@ func newSchNetAuditCmd(cfg *appConfig, window *string, stdout, stderr io.Writer)
 			"  easyeda sch net-audit --from connectivity.json --power-net-rule 'VBAT_*' --strict",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if minComponents < 1 || maxShuntOhm <= 0 || math.IsNaN(maxShuntOhm) || math.IsInf(maxShuntOhm, 0) {
+				return fmt.Errorf("sch net-audit: --min-components and --max-shunt-ohm must be positive and finite")
+			}
 			var connDoc connectivity.Document
 			if strings.TrimSpace(fromPath) != "" {
 				blob, err := os.ReadFile(fromPath)
@@ -61,19 +65,23 @@ func newSchNetAuditCmd(cfg *appConfig, window *string, stdout, stderr io.Writer)
 				}
 			} else {
 				var err error
-				if allPages && page == "" {
-					connDoc, err = collectSchConnectivityAllPages(cfg, *window)
-					if err != nil {
-						return err
-					}
-				} else {
-					connDoc, err = fetchSinglePageConnectivity(cfg, window, page)
-					if err != nil {
-						return err
-					}
+				connDoc, err = collectSchConnectivityPages(cfg, *window, allPages && page == "", page)
+				if err != nil {
+					return err
 				}
 			}
 
+			if err := connDoc.Validate(); err != nil {
+				return fmt.Errorf("sch net-audit: invalid Connectivity IR 1.4: %w", err)
+			}
+			if len(connDoc.Components) == 0 {
+				return fmt.Errorf("sch net-audit: no components to audit")
+			}
+			for _, c := range connDoc.Components {
+				if len(c.Pins) == 0 {
+					return fmt.Errorf("sch net-audit: missing pin inventory for %s", c.Ref)
+				}
+			}
 			auditDoc := connectivityToAuditDoc(connDoc)
 			opt := schnetaudit.DefaultOptions()
 			opt.MinComponents = minComponents
@@ -121,40 +129,6 @@ func newSchNetAuditCmd(cfg *appConfig, window *string, stdout, stderr io.Writer)
 	c.Flags().BoolVar(&strict, "strict", false, "treat warnings (single-pin / single-component / dangling-pin) as failures")
 	c.Flags().BoolVar(&asJSON, "json", false, "output structured JSON report")
 	return c
-}
-
-func fetchSinglePageConnectivity(cfg *appConfig, window *string, page string) (connectivity.Document, error) {
-	if page != "" {
-		scope, err := switchToPage(cfg, *window, page)
-		if err != nil {
-			return connectivity.Document{}, err
-		}
-		defer func() { _ = scope.restore(cfg) }()
-		*window = scope.window
-	}
-	raw, err := requestAction(cfg, "schematic.read", *window, map[string]any{"includeCheck": false})
-	if err != nil {
-		return connectivity.Document{}, err
-	}
-	pinRaw, err := requestAction(cfg, "schematic.components.list", *window, map[string]any{
-		"includePins": true, "includeBBox": true, "includeDeviceIdentity": true,
-	})
-	if err != nil {
-		return connectivity.Document{}, err
-	}
-	readResult := raw.Result
-	if parts, ok := pinRaw.Result["components"]; ok {
-		readResult["components"] = parts
-	}
-	doc, err := connectivity.FromRead(readResult)
-	if err != nil {
-		return connectivity.Document{}, err
-	}
-	if raw.Context != nil {
-		doc.ProjectID = raw.Context.ProjectUUID
-		doc.DocumentID = raw.Context.DocumentUUID
-	}
-	return doc, nil
 }
 
 func connectivityToAuditDoc(in connectivity.Document) schnetaudit.Document {

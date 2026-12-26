@@ -12,6 +12,7 @@ func cleanFR4Board() BoardInput {
 		BoardLengthMM: 60,
 		OutlineKnown:  true,
 		OutlineSource: "polygon",
+		PadsKnown:     true,
 		LinesKnown:    true,
 		ViasKnown:     true,
 		SilkKnown:     true,

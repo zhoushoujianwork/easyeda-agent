@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -99,5 +101,64 @@ func TestSchNetAuditCmd_OfflineFromConnectivityIR(t *testing.T) {
 	}
 	if rep2.Verdict != "fail" || rep2.Summary.UnreferencedPowerNets != 1 {
 		t.Fatalf("expected unreferenced-power-net failure, got %+v", rep2)
+	}
+}
+
+func TestSchNetAuditRejectsMissingEvidence(t *testing.T) {
+	for _, input := range []string{
+		`{}`,
+		`{"schemaVersion":"1.4","components":[],"nets":[],"connections":[]}`,
+		`{"schemaVersion":"1.4","components":[{"id":"u","ref":"U1","pins":[]}]}`,
+		`{"schemaVersion":"1.4","components":[{"id":"u","ref":"U1","pins":[{"number":"1"}]}],"nets":[],"connections":[{"componentId":"u","pinNumber":"1","netId":"absent"}]}`,
+	} {
+		path := filepath.Join(t.TempDir(), "invalid.json")
+		if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		win := ""
+		cmd := newSchNetAuditCmd(&appConfig{}, &win, &out, &stderr)
+		cmd.SetArgs([]string{"--from", path, "--json"})
+		if err := cmd.Execute(); err == nil || out.Len() != 0 {
+			t.Errorf("invalid IR emitted an audit for %s: err=%v", input, err)
+		}
+	}
+}
+
+func TestSchNetAuditSelectedPage(t *testing.T) {
+	for _, badPage := range []bool{false, true} {
+		active := "a"
+		cfg, _, closeServer := newAutolayoutTestDaemon(t, func(_ int, c autolayoutTestCall) string {
+			doc := active
+			result := map[string]any{}
+			switch c.Action {
+			case "document.current":
+				result["uuid"] = active
+			case "document.open":
+				active = c.Payload["uuid"].(string)
+				doc = active
+			case "schematic.pages.list":
+				result["pages"] = []any{map[string]any{"uuid": "a", "name": "First"}, map[string]any{"uuid": "b", "name": "Second"}}
+			case "pcb.documents.list":
+				result["pcbs"] = []any{}
+			case "schematic.read", "schematic.components.list":
+				if badPage && c.Payload["includePins"] == true {
+					doc = "a"
+				}
+				result["count"] = 1
+				result["components"] = []any{map[string]any{"componentType": "part", "designator": "U1", "pins": []any{map[string]any{"number": "1", "net": "", "noConnected": true}}}}
+			}
+			b, _ := json.Marshal(result)
+			return fmt.Sprintf(`{"ok":true,"context":{"projectUuid":"p","documentUuid":%q,"documentType":"schematic"},"result":%s}`, doc, b)
+		})
+		win := "w1"
+		var out bytes.Buffer
+		cmd := newSchNetAuditCmd(cfg, &win, &out, io.Discard)
+		cmd.SetArgs([]string{"--page", "Second", "--json"})
+		err := cmd.Execute()
+		closeServer()
+		if active != "a" || (err != nil) != badPage || (out.Len() == 0) != badPage {
+			t.Fatalf("mixed page=%t, active=%s, err=%v, output=%s", badPage, active, err, out.String())
+		}
 	}
 }

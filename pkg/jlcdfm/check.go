@@ -36,6 +36,7 @@ type BoardInput struct {
 	BoardLengthMM  float64           `json:"boardLengthMm"`
 	OutlineKnown   bool              `json:"outlineKnown"`
 	OutlineSource  string            `json:"outlineSource,omitempty"`
+	PadsKnown      bool              `json:"padsKnown"` // complete component and pad inventory with measurable geometry
 	LinesKnown     bool              `json:"linesKnown"`
 	ViasKnown      bool              `json:"viasKnown"`
 	SilkKnown      bool              `json:"silkKnown"`
@@ -253,7 +254,16 @@ func Check(board BoardInput, opt Options) (Report, error) {
 		"plated/unplated slot width, blind/buried via stackup rules, and footprint-internal non-pad copper are not fully observable from pcb dump alone — confirm with native DRC and JLCPCB order preview",
 	)
 
-	for _, it := range rep.Items {
+	for i := range rep.Items {
+		it := &rep.Items[i]
+		// 保留已证实的违规，但缺测数据不能证明相关检查通过。
+		if !board.PadsKnown && it.Status != "fail" {
+			switch it.ID {
+			case "pcb.pth_pad_ring", "pcb.pad_to_trace_spacing", "pcb.same_net_pad_spacing",
+				"smt.sides", "smt.min_package", "smt.ic_pin_pitch", "smt.bga_pitch":
+				it.Status, it.Actual, it.Reason = "unknown", "未知", "component or pad inventory/geometry incomplete"
+			}
+		}
 		rep.Summary.Total++
 		switch it.Status {
 		case "pass":
@@ -632,7 +642,7 @@ func checkPthPads(mat MaterialStandard, board BoardInput) CheckItem {
 	if item.ViolationCount > 0 {
 		item.Status = "fail"
 	} else if unknownDrills > 0 {
-		item.Status = "warn"
+		item.Status = "unknown"
 		item.Reason = fmt.Sprintf("%d through-hole pad(s) had unknown drill geometry", unknownDrills)
 	} else {
 		item.Status = "pass"
@@ -888,12 +898,14 @@ func checkSilkscreen(mat MaterialStandard, board BoardInput) CheckItem {
 		return item
 	}
 	visible := 0
+	missingDimensions := false
 	minH, minS := math.Inf(1), math.Inf(1)
 	for _, s := range board.Silk {
 		if !s.Visible {
 			continue
 		}
 		visible++
+		missingDimensions = missingDimensions || s.HeightMM <= 0 || s.StrokeMM <= 0
 		if s.HeightMM > 0 && s.HeightMM < minH {
 			minH = s.HeightMM
 		}
@@ -935,9 +947,9 @@ func checkSilkscreen(mat MaterialStandard, board BoardInput) CheckItem {
 	if !math.IsInf(minS, 1) {
 		parts = append(parts, fmt.Sprintf("最小线宽 %.2f mm", minS))
 	}
-	if len(parts) == 0 {
+	if missingDimensions {
 		item.Status = "unknown"
-		item.Actual = fmt.Sprintf("%d 条丝印缺少尺寸", visible)
+		item.Actual = fmt.Sprintf("%d 条可见丝印中有尺寸缺失", visible)
 		item.Reason = "visible silkscreen primitives lack height/stroke data"
 		return item
 	}

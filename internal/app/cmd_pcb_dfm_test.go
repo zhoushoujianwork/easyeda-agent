@@ -29,8 +29,8 @@ func TestPcbDfmCmd_OfflineFromSnapshot(t *testing.T) {
 			{
 				ID: "c1", Designator: "R1", Footprint: "R0603", Layer: 1,
 				Pads: []boardPad{
-					{ID: "p1", Number: "1", Net: "VCC", Layer: 1, X: 200, Y: 200, W: 30, H: 30, Shape: []any{"RECT", 30, 30}},
-					{ID: "p2", Number: "2", Net: "GND", Layer: 1, X: 260, Y: 200, W: 30, H: 30, Shape: []any{"RECT", 30, 30}},
+					{ID: "p1", Number: "1", Net: "VCC", Layer: 1, X: 200, Y: 200, W: 30, H: 30, Shape: []any{"RECT", 30, 30, 0}},
+					{ID: "p2", Number: "2", Net: "GND", Layer: 1, X: 260, Y: 200, W: 30, H: 30, Shape: []any{"RECT", 30, 30, 0}},
 				},
 			},
 		},
@@ -94,5 +94,39 @@ func TestPcbDfmCmd_OfflineFromSnapshot(t *testing.T) {
 	}
 	if rep2.Verdict != "fail" || rep2.Summary.Fail == 0 {
 		t.Fatalf("expected fail verdict, got %+v", rep2)
+	}
+}
+
+func TestPcbDfmIncompleteSnapshots(t *testing.T) {
+	for name, mutate := range map[string]func(*boardSnapshot){
+		"incomplete rectangle": func(s *boardSnapshot) {
+			s.Components = []boardComp{{ID: "c", Designator: "U1", Pads: []boardPad{{Layer: 1, W: 30, H: 30, Shape: []any{"RECT", 30.0, 30.0}}}}}
+		},
+		"components":            func(s *boardSnapshot) { s.Components = nil },
+		"failed component read": func(s *boardSnapshot) { s.ComponentsAvailability = "unavailable" },
+		"pads":                  func(s *boardSnapshot) { s.Components = []boardComp{{ID: "c", Designator: "U1"}} },
+		"missing lines":         func(s *boardSnapshot) { s.Copper.Lines = nil },
+		"missing vias":          func(s *boardSnapshot) { s.Copper.Vias = nil },
+		"arc support unknown":   func(s *boardSnapshot) { s.Copper.ArcsAvailable = nil },
+		"failed silk read": func(s *boardSnapshot) {
+			s.Availability["silk"] = "unknown"
+			s.Silk = []pcbSilkText{{Text: "A", FontSize: 50}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			yes := true
+			s := boardSnapshot{CopperLayers: 2, Outline: &boardOutline{Source: "polygon", BBox: layoutBBox{MaxX: 1500, MaxY: 1200}}, Components: []boardComp{},
+				Availability: map[string]string{"silk": "available"},
+				Copper:       &boardCopperSnapshot{Availability: map[string]string{"routing": "available", "vias": "available"}, Lines: []any{}, Arcs: []any{}, ArcsAvailable: &yes, Vias: []any{}}}
+			mutate(&s)
+			in, err := boardSnapshotToJlcDfmInput(&s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep, err := jlcdfm.Check(in, jlcdfm.Options{Material: "FR4", SMT: "economy"})
+			if err != nil || rep.OK || rep.Verdict != "incomplete" || rep.Summary.Unknown == 0 {
+				t.Fatalf("expected incomplete, got %s (%v)", rep.Verdict, err)
+			}
+		})
 	}
 }
