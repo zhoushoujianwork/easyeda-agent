@@ -1,0 +1,83 @@
+{
+  "title": "EasyDuck 2-layer open board",
+  "source": "../../../../pkg/pcbsolve/testdata/public-board-easyduck/source.json",
+  "provenance": "open-source EasyDuck board dump vendored for pcb solver tests; 2-layer, 291 tracks, 130 vias, GND pour boundaries + materialized fills",
+  "reviewStatus": "human-confirmed",
+  "clearThresholdMil": 600,
+  "negativeControlRemoveFills": true,
+  "findings": [
+    {
+      "type": "return-path-risk",
+      "net": "$2N2",
+      "layer": 1,
+      "maxUncoveredRunMil": 458.21,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 1 (run 458.21mil, gapStart 564.6,34.7); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$6N12",
+      "layer": 1,
+      "maxUncoveredRunMil": 179.35,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 1 (run 179.35mil, gapStart 384.0,1107.3); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$6N3",
+      "layer": 1,
+      "maxUncoveredRunMil": 133.74,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 1 (run 133.74mil, gapStart 384.0,1079.7); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "DATA",
+      "layer": 2,
+      "maxUncoveredRunMil": 532.95,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 2 (run 532.95mil, gapStart 819.9,1255.8); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "PWM14_M0",
+      "layer": 2,
+      "maxUncoveredRunMil": 358.08,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 2 (run 358.08mil, gapStart 444.9,922.4); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "TX_ENABLE",
+      "layer": 1,
+      "maxUncoveredRunMil": 100.1,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 1 (run 100.1mil, gapStart 435.6,518.5); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "UART3_RX_M1",
+      "layer": 2,
+      "maxUncoveredRunMil": 492.52,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 2 (run 492.52mil, gapStart 364.9,948.0); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "UART3_TX_M1",
+      "layer": 2,
+      "maxUncoveredRunMil": 181.64,
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 2 (run 181.64mil, gapStart 339.9,1289.3); true return-path gap; updated after 5-offset width + graph merge. human review by 85124: approved as true-positive (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    }
+  ],
+  "reviewer": "85124"
+}

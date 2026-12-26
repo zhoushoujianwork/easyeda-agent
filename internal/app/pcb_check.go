@@ -248,17 +248,22 @@ type pcbXY struct {
 
 // pcbCheckFinding is one DFM issue.
 type pcbCheckFinding struct {
-	Type       string    `json:"type"`
-	Level      string    `json:"level"` // ERROR | WARN | INFO
-	Net        string    `json:"net,omitempty"`
-	Nets       []string  `json:"nets,omitempty"`
-	Layer      int       `json:"layer,omitempty"`
-	Designator string    `json:"designator,omitempty"`
-	Primitives []string  `json:"primitives,omitempty"`
-	AngleDeg   float64   `json:"angleDeg,omitempty"`
-	Widths     []float64 `json:"widths,omitempty"`
-	Message    string    `json:"message"`
-	At         *pcbXY    `json:"at,omitempty"`
+	Type       string         `json:"type"`
+	Level      string         `json:"level"` // ERROR | WARN | INFO
+	Category   string         `json:"category,omitempty"`
+	Net        string         `json:"net,omitempty"`
+	Nets       []string       `json:"nets,omitempty"`
+	Layer      int            `json:"layer,omitempty"`
+	Designator string         `json:"designator,omitempty"`
+	Primitives []string       `json:"primitives,omitempty"`
+	AngleDeg   float64        `json:"angleDeg,omitempty"`
+	Widths     []float64      `json:"widths,omitempty"`
+	Message    string         `json:"message"`
+	Source     string         `json:"source,omitempty"`     // declared | geometry | name-heuristic
+	Confidence string         `json:"confidence,omitempty"` // high | medium | low
+	Suggestion string         `json:"suggestion,omitempty"`
+	Evidence   map[string]any `json:"evidence,omitempty"`
+	At         *pcbXY         `json:"at,omitempty"`
 }
 
 type pcbCheckSummary struct {
@@ -367,6 +372,7 @@ type pcbCheckReport struct {
 	ViaCount    int                 `json:"viaCount"`
 	PadCount    int                 `json:"padCount"`
 	Findings    []pcbCheckFinding   `json:"findings"`
+	PreSim      *pcbPreSimReport    `json:"preSim,omitempty"`
 	Limitations []string            `json:"limitations,omitempty"`
 	Incomplete  bool                `json:"incomplete"`
 	Coverage    pcbGeometryCoverage `json:"coverage"`
@@ -1670,15 +1676,21 @@ func findPowerNotPoured(pads []pcbPadP, pouredNets map[string]bool, blindPlanes 
 		}
 		if blindPlanes > 0 && isGndNetName(n) {
 			out = append(out, pcbCheckFinding{
-				Type: "power-not-poured", Level: "INFO", Net: n,
-				Message: fmt.Sprintf("power net %s (%d pads) has no VISIBLE pour — but the board carries %d inner PLANE layer(s) with unknown net: PLANE-layer pours are invisible to pcb.pour.list after a doc reload (#110), so this is most likely that pour; treat `pcb drc` Connection=0 as the arbiter — do NOT re-run `pcb power-planes` just to clear this finding (#117)", n, padCount[n], blindPlanes),
+				Type: "power-not-poured", Level: "INFO", Category: "power-noise", Net: n,
+				Source: "geometry", Confidence: "medium",
+				Message:    fmt.Sprintf("power net %s (%d pads) has no VISIBLE pour — but the board carries %d inner PLANE layer(s) with unknown net: PLANE-layer pours are invisible to pcb.pour.list after a doc reload (#110), so this is most likely that pour; treat `pcb drc` Connection=0 as the arbiter — do NOT re-run `pcb power-planes` just to clear this finding (#117)", n, padCount[n], blindPlanes),
+				Suggestion: fmt.Sprintf("先运行 `pcb drc` 确认 Connection=0；若确有开路/未铺铜，再对 %s 使用 `pcb power-planes` 或 `pcb pour-fit --net %s`", n, n),
+				Evidence:   map[string]any{"padCount": padCount[n], "blindPlanes": blindPlanes},
 			})
 			continue
 		}
 		fix := fmt.Sprintf("`pcb pour-fit --net %s` (2-layer) or `pcb power-planes` (4-layer)", n)
 		out = append(out, pcbCheckFinding{
-			Type: "power-not-poured", Level: "WARN", Net: n,
-			Message: fmt.Sprintf("power net %s (%d pads) has no copper pour/plane — power should be poured, not carried by thin tracks: %s", n, padCount[n], fix) + docRule("5.2", "铺铜策略"),
+			Type: "power-not-poured", Level: "WARN", Category: "power-noise", Net: n,
+			Source: "geometry", Confidence: "high",
+			Message:    fmt.Sprintf("power net %s (%d pads) has no copper pour/plane — power should be poured, not carried by thin tracks: %s", n, padCount[n], fix) + docRule("5.2", "铺铜策略"),
+			Suggestion: fmt.Sprintf("为电源网 %s 铺铜或指定内电层（2 层: `pcb pour-fit --net %s`；4 层: `pcb power-planes`），减少细走线供电；修改后重跑 pcb check 与 pcb drc", n, n),
+			Evidence:   map[string]any{"padCount": padCount[n], "pourVisible": false},
 		})
 	}
 	return out
@@ -1783,11 +1795,19 @@ func findWidthUnderSpec(tracks []pcbTrack, pads []pcbPadP, vias []pcbViaP, width
 	for _, n := range order {
 		o := byNet[n]
 		f := pcbCheckFinding{
-			Type: "width-under-spec", Level: "WARN", Net: n,
+			Type: "width-under-spec", Level: "WARN", Category: "power-noise", Net: n,
 			Widths: []float64{round2(o.thinnest), round2(o.spec)},
 			At:     &pcbXY{o.at.X, o.at.Y},
+			Source: "geometry", Confidence: "high",
 			Message: fmt.Sprintf("power net %s: %d track(s) below the %s spec width %.3g mil (thinnest %.3g mil) — widen for current capacity (route-short sizes by role; pour it instead, or --width-power to override)",
 				n, o.count, netRole(n), o.spec, o.thinnest) + docRule("1.2", "推荐线宽"),
+			Suggestion: fmt.Sprintf("把 %s 细于 %.1fmil 的 %d 段走线加宽到 %.1fmil 或改为铺铜供电（需按实际电流复核）；修改后重跑 pcb check 与 pcb drc", n, o.spec, o.count, o.spec),
+			Evidence: map[string]any{
+				"thinnestWidthMil": o.thinnest,
+				"specWidthMil":     o.spec,
+				"offendingTracks":  o.count,
+				"role":             netRole(n),
+			},
 		}
 		if o.prim != "" {
 			f.Primitives = []string{o.prim}
@@ -2008,7 +2028,11 @@ func uniqStr(in []string) []string {
 // runPcbCheck pulls placed copper (tracks + vias + pads), runs the DFM audit,
 // renders it, and (with strict) returns a non-zero exit when there are findings.
 func runPcbCheck(cfg *appConfig, window string, couplingW float64, checkSpec *spec.Spec, strict, asJSON bool, stdout, stderr io.Writer) error {
-	rep, err := gatherPcbCheckReport(cfg, window, couplingW, checkSpec, stderr)
+	return runPcbCheckWithOptions(cfg, window, couplingW, checkSpec, strict, asJSON, pcbCheckOptions{}, stdout, stderr)
+}
+
+func runPcbCheckWithOptions(cfg *appConfig, window string, couplingW float64, checkSpec *spec.Spec, strict, asJSON bool, opts pcbCheckOptions, stdout, stderr io.Writer) error {
+	rep, err := gatherPcbCheckReportWithOptions(cfg, window, couplingW, checkSpec, stderr, opts)
 	if err != nil {
 		return err
 	}
@@ -2039,6 +2063,12 @@ func runPcbCheck(cfg *appConfig, window string, couplingW float64, checkSpec *sp
 // post_route_checked gate (布完必查), while `pcb check` keeps owning rendering
 // and --strict semantics.
 func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, checkSpec *spec.Spec, stderr io.Writer) (*pcbCheckReport, error) {
+	// Internal consumers (workflow post-route gate, refine, tests) want only
+	// the DFM audit; pre-sim advisories are opt-in at the CLI `pcb check` layer.
+	return gatherPcbCheckReportWithOptions(cfg, window, couplingW, checkSpec, stderr, pcbCheckOptions{DisablePreSim: true})
+}
+
+func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW float64, checkSpec *spec.Spec, stderr io.Writer, opts pcbCheckOptions) (*pcbCheckReport, error) {
 	rules, ruleErr := fetchPcbRules(cfg, window)
 	if ruleErr != nil {
 		return nil, ruleErr
@@ -2070,13 +2100,17 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 		fmt.Fprintf(stderr, "warning: silkscreen-flipped check skipped (%v) — update the connector to enable it\n", err)
 		silk = nil
 	}
-	// Declared differential pairs (#176) tell the 3W rule which tight coupling is
-	// intentional. Best-effort, like arcs and silk: an older connector without
-	// pcb.constraint.list just loses pair-awareness — the previous behaviour.
-	diffPairs, derr := fetchPcbDiffPairs(cfg, window)
+	// Declared differential pairs + equal-length groups (#176) tell the 3W rule
+	// which tight coupling is intentional and let pre-sim decide whether
+	// pcb.report is needed. Best-effort: an older connector without
+	// pcb.constraint.list loses pair/group awareness only.
+	declared, derr := fetchPcbDeclaredConstraints(cfg, window)
+	diffPairs := declared.DiffPairs
+	declaredGroups := declared.EqualGroups
+	constraintsKnown := derr == nil
 	if derr != nil {
-		fmt.Fprintf(stderr, "warning: differential-pair constraints unavailable (%v) — the 3W rule cannot tell an intentional pair from crosstalk\n", derr)
-		diffPairs = nil
+		fmt.Fprintf(stderr, "warning: differential-pair/equal-length constraints unavailable (%v) — the 3W rule cannot tell an intentional pair from crosstalk\n", derr)
+		diffPairs, declaredGroups = nil, nil
 	}
 
 	rep := analyzePcbCheckFull(pads, tracks, vias, arcs, silk, couplingW, diffPairs)
@@ -2222,17 +2256,29 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 	// + width-under-spec are LIVE-only rules (they need the pour lists / the
 	// stackup / the live width ladder, which the pure copper core doesn't take).
 	// Degrade gracefully if a fetch fails.
+	var prePours []pcbPourP
+	var prePlanes []pcbPlaneLayer
+	var preStackup pcbStackupInfo
+	poursKnown := false
 	if pours, perr := fetchPcbPours(cfg, window); perr != nil {
 		fmt.Fprintf(stderr, "warning: pour/plane + power-distribution checks skipped (%v)\n", perr)
 	} else {
+		prePours = pours
+		poursKnown = true
 		// Planes (bound to their nets) feed both via-crosses-plane and the
 		// poured-net set that power-not-poured / width-under-spec share.
-		planes, lerr := fetchPcbPlaneLayers(cfg, window)
+		stackup, lerr := fetchPcbStackupInfo(cfg, window)
+		var planes []pcbPlaneLayer
 		if lerr != nil {
 			fmt.Fprintf(stderr, "warning: plane data unavailable (%v)\n", lerr)
-			planes = nil
+			stackup = pcbStackupInfo{Limitations: []string{"stackup read failed: " + lerr.Error()}}
+		} else {
+			planes = stackup.Planes
 		}
 		planes = bindPlaneNets(planes, pours)
+		stackup.Planes = planes
+		prePlanes = planes
+		preStackup = stackup
 		pouredNets := pouredNetSet(pours, planes)
 
 		for _, f := range findNetlessPours(pours) {
@@ -2276,6 +2322,39 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 	tallyPcbCheckLevels(&rep)
 	rep.Passed = rep.Summary.Total == 0 && !rep.Incomplete
 	rep.Limitations = uniqueStrings(rep.Limitations)
+	if !opts.DisablePreSim {
+		preCfg := opts.PreSimConfig
+		if opts.PreSimAll {
+			preCfg.IncludeNameHeuristics = true
+		}
+		preCfg = preCfg.withDefaults()
+		derivedDecls, declNotes := presimBlockDeclarations(checkSpec, presimBoardNetSet(pads, tracks, vias))
+		preCfg.NetDeclarations = mergePresimDeclarations(derivedDecls, preCfg.NetDeclarations)
+		in := pcbPreSimInput{
+			Pads: pads, Tracks: tracks, Arcs: arcs, Vias: vias, Rules: rules,
+			DeclaredPairs:            diffPairs,
+			DeclaredEqualGroups:      declaredGroups,
+			DeclaredConstraintsKnown: constraintsKnown,
+			Stackup:                  preStackup,
+			Pours:                    prePours,
+			Planes:                   prePlanes,
+			PoursKnown:               poursKnown,
+			InputLimitations:         declNotes,
+			Config:                   preCfg,
+		}
+		// pcb.report is only required when declared constraints/declarations
+		// need length/skew/spread measurement or name heuristics need lengths.
+		needReport := preCfg.IncludeNameHeuristics || !constraintsKnown || len(diffPairs) > 0 || len(declaredGroups) > 0 || presimDeclarationsNeedReport(preCfg)
+		// Materialized GND fill polygons are fetched only when a GND pour
+		// boundary exists and the reference-coverage rule is enabled.
+		if presimRuleEnabled(preCfg, "return-path-risk") && presimNeedsMaterializedGND(&in) {
+			areas, ok, lims := fetchPcbPouredGNDFills(cfg, window)
+			in.GNDFills, in.PouredFillsKnown, in.InputLimitations = areas, ok, lims
+		} else if presimRuleEnabled(preCfg, "return-path-risk") && poursKnown && in.Stackup.OrderKnown && presimHasKnownGNDPlane(in.Planes) {
+			in.PouredFillsKnown = true // full plane reference, no fill boundaries needed
+		}
+		rep.PreSim = gatherPcbPreSimReport(cfg, window, in, preCfg, needReport)
+	}
 	return &rep, nil
 }
 
@@ -2664,24 +2743,53 @@ func renderPcbCheckReport(rep pcbCheckReport, w io.Writer) {
 	if s.Total == 0 {
 		if rep.Incomplete {
 			fmt.Fprintln(w, "  incomplete: no findings in observed data; required inventory/geometry is unverified")
-			return
+		} else {
+			fmt.Fprintln(w, "  ✓ no DFM issues found")
 		}
-		fmt.Fprintln(w, "  ✓ no DFM issues found")
-		return
+	} else {
+		fmt.Fprintf(w, "  ERROR=%d WARN=%d INFO=%d  |  dangling=%d acute=%d nonOrtho=%d overPad=%d clearance=%d silkFlipped=%d overlapVia=%d singleLayerVia=%d widthMismatch=%d dupSegment=%d coupling=%d antennaKeepout=%d netlessPour=%d viaCrossesPlane=%d floatingIsland=%d powerNotPoured=%d netlessViaInPad=%d widthUnderSpec=%d silkOverPad=%d silkOffBoard=%d decapTooFar=%d viaInPad=%d copperNearEdge=%d fiducialMissing=%d zoneViolation=%d zoneClaimsStale=%d internalOnEdge=%d plugClearance=%d matingBlocked=%d openingInward=%d shortSegment=%d longDiagonal=%d tJunction=%d betweenPads=%d returnViaFar=%d\n",
+			s.Errors, s.Warnings, s.Infos,
+			s.DanglingEnds, s.AcuteAngles, s.NonOrthogonal, s.TrackOverPad, s.Clearance, s.SilkscreenFlipped, s.OverlappingVias, s.SingleLayerVias, s.WidthMismatches, s.DuplicateSegments, s.ParallelCoupling, s.AntennaKeepout, s.NetlessPours, s.ViaCrossesPlane, s.FloatingIslands, s.PowerNotPoured, s.NetlessViaInPad, s.WidthUnderSpec, s.SilkOverPad, s.SilkOffBoard, s.DecapTooFar, s.ViaInPad, s.CopperNearEdge, s.FiducialMissing, s.ZoneViolation, s.ZoneClaimsStale, s.InternalOnEdge, s.ConnectorPlugClearance, s.ConnectorMatingBlocked, s.ConnectorOpeningInward, s.ShortSegments, s.LongDiagonals, s.TJunctions, s.TrackBetweenPads, s.ReturnViaFar)
+		for _, f := range rep.Findings {
+			renderPcbCheckFinding(w, "  ", f)
+		}
 	}
-	fmt.Fprintf(w, "  ERROR=%d WARN=%d INFO=%d  |  dangling=%d acute=%d nonOrtho=%d overPad=%d clearance=%d silkFlipped=%d overlapVia=%d singleLayerVia=%d widthMismatch=%d dupSegment=%d coupling=%d antennaKeepout=%d netlessPour=%d viaCrossesPlane=%d floatingIsland=%d powerNotPoured=%d netlessViaInPad=%d widthUnderSpec=%d silkOverPad=%d silkOffBoard=%d decapTooFar=%d viaInPad=%d copperNearEdge=%d fiducialMissing=%d zoneViolation=%d zoneClaimsStale=%d internalOnEdge=%d plugClearance=%d matingBlocked=%d openingInward=%d shortSegment=%d longDiagonal=%d tJunction=%d betweenPads=%d returnViaFar=%d\n",
-		s.Errors, s.Warnings, s.Infos,
-		s.DanglingEnds, s.AcuteAngles, s.NonOrthogonal, s.TrackOverPad, s.Clearance, s.SilkscreenFlipped, s.OverlappingVias, s.SingleLayerVias, s.WidthMismatches, s.DuplicateSegments, s.ParallelCoupling, s.AntennaKeepout, s.NetlessPours, s.ViaCrossesPlane, s.FloatingIslands, s.PowerNotPoured, s.NetlessViaInPad, s.WidthUnderSpec, s.SilkOverPad, s.SilkOffBoard, s.DecapTooFar, s.ViaInPad, s.CopperNearEdge, s.FiducialMissing, s.ZoneViolation, s.ZoneClaimsStale, s.InternalOnEdge, s.ConnectorPlugClearance, s.ConnectorMatingBlocked, s.ConnectorOpeningInward, s.ShortSegments, s.LongDiagonals, s.TJunctions, s.TrackBetweenPads, s.ReturnViaFar)
-	for _, f := range rep.Findings {
-		loc := ""
-		if f.At != nil {
-			loc = fmt.Sprintf(" @ (%.0f, %.0f)", f.At.X, f.At.Y)
+	if rep.PreSim != nil {
+		renderPcbPreSimReport(rep.PreSim, w)
+	}
+}
+
+func renderPcbCheckFinding(w io.Writer, indent string, f pcbCheckFinding) {
+	loc := ""
+	if f.At != nil {
+		loc = fmt.Sprintf(" @ (%.0f, %.0f)", f.At.X, f.At.Y)
+	}
+	net := f.Net
+	if net == "" && len(f.Nets) > 0 {
+		net = fmt.Sprintf("%v", f.Nets)
+	}
+	fmt.Fprintf(w, "%s%-5s %-17s %s%s  [%s]\n", indent, f.Level, f.Type, f.Message, loc, net)
+	if f.Suggestion != "" {
+		fmt.Fprintf(w, "%s        suggestion: %s\n", indent, f.Suggestion)
+	}
+	if len(f.Evidence) > 0 {
+		keys := make([]string, 0, len(f.Evidence))
+		for k := range f.Evidence {
+			keys = append(keys, k)
 		}
-		net := f.Net
-		if net == "" && len(f.Nets) > 0 {
-			net = fmt.Sprintf("%v", f.Nets)
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, fmt.Sprintf("%s=%v", k, f.Evidence[k]))
 		}
-		fmt.Fprintf(w, "  %-5s %-17s %s%s  [%s]\n", f.Level, f.Type, f.Message, loc, net)
+		meta := ""
+		if f.Source != "" {
+			meta += " source=" + f.Source
+		}
+		if f.Confidence != "" {
+			meta += " confidence=" + f.Confidence
+		}
+		fmt.Fprintf(w, "%s        evidence:%s %s\n", indent, meta, strings.Join(parts, " "))
 	}
 }
 
@@ -2692,28 +2800,15 @@ func renderPcbCheckReport(rep pcbCheckReport, w io.Writer) {
 // pair are *supposed* to run tightly coupled — that is what makes them a pair.
 type pcbDiffPair struct{ Positive, Negative string }
 
-// fetchPcbDiffPairs reads the board's declared length constraints. Best-effort,
-// like arcs and silk: an older connector without pcb.constraint.list just means
-// the coupling rule loses pair-awareness, which is the behaviour it had before.
+// fetchPcbDiffPairs reads only the declared differential pairs (kept for
+// callers that need just those). gatherPcbCheckReport uses
+// fetchPcbDeclaredConstraints to read pairs + equal-length groups in one call.
 func fetchPcbDiffPairs(cfg *appConfig, window string) ([]pcbDiffPair, error) {
-	res, err := requestAction(cfg, "pcb.constraint.list", window, nil)
+	c, err := fetchPcbDeclaredConstraints(cfg, window)
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := mnav(res.Result, "differentialPairs").([]any)
-	var out []pcbDiffPair
-	for _, it := range raw {
-		m, ok := it.(map[string]any)
-		if !ok {
-			continue
-		}
-		p, _ := m["positiveNet"].(string)
-		n, _ := m["negativeNet"].(string)
-		if p != "" && n != "" {
-			out = append(out, pcbDiffPair{Positive: p, Negative: n})
-		}
-	}
-	return out, nil
+	return c.DiffPairs, nil
 }
 
 // isDeclaredDiffPair reports whether these two nets are the two members of one

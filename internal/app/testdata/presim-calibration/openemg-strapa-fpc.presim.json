@@ -1,0 +1,286 @@
+{
+  "title": "OpenEMG Strap FPC A 2-layer arc board (native)",
+  "source": "openemg-strapa-fpc.source.json",
+  "provenance": "makoshan/OpenEMG @ ac3a4a088102b794021170175038ea88257a282c (code MIT, hardware CERN-OHL-S-2.0), OpenEMG_v0.01_DualBoard.epro2 Strap FPC A 2-layer board (545 tracks, 42 copper arcs, 186 vias, AGND pours both layers); imported into D:/easyeda-presim-verify, saved + doc reload + pcb dump --include-copper; arcAngle source values verified against a fresh live re-dump after hot-reloading the fixed connector (raw sweep angles preserved across host 4.1.97 reset()); routedLengthMil and old-rule/live findings matched",
+  "reviewStatus": "human-confirmed",
+  "clearThresholdMil": 1200,
+  "negativeControlRemoveFills": true,
+  "declaredPairs": [
+    {
+      "positiveNet": "CH2_P",
+      "negativeNet": "CH2_N"
+    },
+    {
+      "positiveNet": "CH4_P",
+      "negativeNet": "CH4_N"
+    },
+    {
+      "positiveNet": "CH5_P",
+      "negativeNet": "CH5_N"
+    },
+    {
+      "positiveNet": "CH6_P",
+      "negativeNet": "CH6_N"
+    },
+    {
+      "positiveNet": "CH7_P",
+      "negativeNet": "CH7_N"
+    },
+    {
+      "positiveNet": "CH8_P",
+      "negativeNet": "CH8_N"
+    }
+  ],
+  "findings": [
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH2_N",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 2071.83mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH2_P",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 2071.01mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH4_N",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 2460.19mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH4_P",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 2453.49mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH5_N",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 3000.74mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH5_P",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 3000.93mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH6_N",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 3393.22mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH6_P",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 3394.37mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH7_N",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 3696.65mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH7_P",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 3701.57mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH8_N",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 4055.35mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "critical-net-length",
+      "classification": "declared-diff-pair",
+      "net": "CH8_P",
+      "confidence": "medium",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A declared differential-pair member length 4057.4mil exceeds default 2000mil budget. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "BIAS",
+      "layer": 1,
+      "maxUncoveredRunMil": 268.83,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 268.83mil on layer 1 at 3835.2,-1685.8; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH1_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 268.83,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 268.83mil on layer 1 at 3571.5,-2181.7; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH1_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 268.49,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 268.49mil on layer 1 at 3559.8,-2193.7; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH2_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 268.83,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 268.83mil on layer 1 at 3832.5,-2122.7; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH2_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 477.11,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 477.11mil on layer 1 at 2443.9,-1685.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH3_N",
+      "layer": 2,
+      "maxUncoveredRunMil": 1011.94,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 1011.94mil on layer 2 at 3522.5,-2332.9; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH3_P",
+      "layer": 2,
+      "maxUncoveredRunMil": 996.85,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 996.85mil on layer 2 at 3534.8,-2329.8; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH4_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 483.26,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 483.26mil on layer 1 at 3528.4,-2361.9; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH4_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 1030.46,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 1030.46mil on layer 1 at 3515.5,-2350.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH5_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 435.86,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 435.86mil on layer 1 at 1709.8,-1794.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH5_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 426.32,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 426.32mil on layer 1 at 1708.3,-1805.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH6_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 435.71,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 435.71mil on layer 1 at 1705.9,-1769.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH6_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 435.86,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 435.86mil on layer 1 at 1716.7,-1780.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH7_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 435.86,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 435.86mil on layer 1 at 1714.2,-1744.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH7_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 435.86,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 435.86mil on layer 1 at 1715.4,-1755.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH8_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 435.86,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 435.86mil on layer 1 at 1712.5,-1709.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "CH8_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 435.86,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG Strap FPC A 2-layer arc/via board: materialized AGND fill gap run 435.86mil on layer 1 at 1717.0,-1720.0; low-frequency analog electrode channel accepted tradeoff. human review by 85124: approved as accepted-feature (low-frequency analog board tradeoff)."
+    }
+  ],
+  "reviewer": "85124"
+}

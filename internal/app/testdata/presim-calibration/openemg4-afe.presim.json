@@ -1,0 +1,344 @@
+{
+  "title": "OpenEMG 4-layer AFE board (native)",
+  "source": "openemg4-afe.source.json",
+  "provenance": "makoshan/OpenEMG @ ac3a4a088102b794021170175038ea88257a282c (code MIT, hardware CERN-OHL-S-2.0), OpenEMG_v0.01_DualBoard.epro2 4-layer AFE board; imported via official project import into D:/easyeda-presim-verify, pcb save + doc reload + fresh pcb dump --include-copper; 4-layer stackup [1,15,16,2], 2239 tracks, 234 vias, 14 pours (AGND/GND materialized fills on all 4 copper layers)",
+  "reviewStatus": "human-confirmed",
+  "clearThresholdMil": 1100,
+  "negativeControlRemoveFills": true,
+  "findings": [
+    {
+      "type": "return-path-risk",
+      "net": "BIAS_DRV12",
+      "layer": 2,
+      "maxUncoveredRunMil": 193.26,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 193.26mil on layer 2 at 1189.7,-273.4; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH10_N",
+      "layer": 2,
+      "maxUncoveredRunMil": 781.16,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 781.16mil on layer 2 at 397.6,-286.6; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH10_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 216.45,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 216.45mil on layer 16 at 701.7,-391.7; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH11_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 240.94,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 240.94mil on layer 16 at 811.0,-289.5; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH11_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 499.76,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 499.76mil on layer 16 at 646.8,-135.0; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH12_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 187.04,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 187.04mil on layer 16 at 875.9,-338.6; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH12_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 253.05,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 253.05mil on layer 16 at 854.3,-324.9; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH13_N",
+      "layer": 2,
+      "maxUncoveredRunMil": 515.27,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 515.27mil on layer 2 at 1301.2,-425.2; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH13_P",
+      "layer": 2,
+      "maxUncoveredRunMil": 414.54,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 414.54mil on layer 2 at 685.9,-483.1; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH14_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 265.65,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 265.65mil on layer 16 at 1388.2,-114.6; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH14_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 658.83,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 658.83mil on layer 15 at 1326.8,-310.9; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH15_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 159.85,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 159.85mil on layer 16 at 1066.1,-398.8; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH15_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 643.66,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 643.66mil on layer 16 at 1039.4,-344.3; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH16_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 448.89,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 448.89mil on layer 16 at 1329.7,-184.1; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH16_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 411.58,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 411.58mil on layer 16 at 1119.3,-292.1; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH1_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 150.91,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 150.91mil on layer 15 at 1244.1,-341.0; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH1_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 480.32,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 480.32mil on layer 1 at 1307.1,-192.9; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH2_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 279.46,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 279.46mil on layer 15 at 1233.1,-448.0; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH2_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 204.24,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 204.24mil on layer 15 at 1203.6,-448.0; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH3_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 250.67,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 250.67mil on layer 16 at 1263.8,-408.6; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH3_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 237.39,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 237.39mil on layer 16 at 1242.9,-408.6; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH4_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 396.81,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 396.81mil on layer 15 at 1423.2,-299.1; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH4_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 557.69,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 557.69mil on layer 15 at 1405.5,-317.0; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH5_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 721.72,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 721.72mil on layer 15 at 464.6,-279.4; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH5_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 1073.28,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 1073.28mil on layer 15 at 408.3,-463.4; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH6_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 214.61,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 214.61mil on layer 16 at 615.5,-450.2; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH6_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 176.4,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 176.4mil on layer 15 at 796.1,-461.8; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH7_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 177.87,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 177.87mil on layer 15 at 601.5,-449.9; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH8_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 197.7,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 197.7mil on layer 15 at 573.2,-342.9; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH8_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 148.17,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 148.17mil on layer 15 at 539.8,-342.9; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH9_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 190.46,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 190.46mil on layer 16 at 693.4,-361.7; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH9_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 185.73,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 185.73mil on layer 16 at 659.5,-332.4; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "IN1N2",
+      "layer": 2,
+      "maxUncoveredRunMil": 118.08,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 118.08mil on layer 2 at 694.8,-128.9; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "IN1P2",
+      "layer": 2,
+      "maxUncoveredRunMil": 122.5,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 122.5mil on layer 2 at 676.6,-122.6; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "IN2N2",
+      "layer": 2,
+      "maxUncoveredRunMil": 101.35,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 101.35mil on layer 2 at 757.2,-76.3; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "IN2P2",
+      "layer": 2,
+      "maxUncoveredRunMil": 134.11,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 134.11mil on layer 2 at 723.8,-167.1; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "WCT2",
+      "layer": 2,
+      "maxUncoveredRunMil": 167.08,
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel: merged uncovered run 167.08mil on layer 2 at 1150.3,-273.4; low-frequency analog over intentional AGND/GND partition/layer15 fragmentation; accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "high"
+    }
+  ],
+  "reviewer": "85124"
+}

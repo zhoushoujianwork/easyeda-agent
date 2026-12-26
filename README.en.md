@@ -101,7 +101,7 @@ macOS Apple Silicon and Windows x64 — [download](https://eda.daboluo.cc/#deskt
 | **Schematic cleanup** | Read the full connectivity graph, check floating pins, shorts, cross-sheet nets and designators, re-layout by module |
 | **Part standardization** | Replace non-standard parts by LCSC C number while keeping designators, positions and PCB identity |
 | **PCB placement and routing** | Module-aware placement, `pcb tidy` overlap clean-up, rule-aware routing with layer-change vias, 4-layer power planes, antenna keepouts |
-| **Routing quality checks** | `pcb check` finds tiny segments, long diagonals, T-junctions, traces through parts and distant return vias that DRC ignores |
+| **Routing quality checks** | `pcb check` finds tiny segments, long diagonals, T-junctions, traces through parts and distant return vias that DRC ignores; by default it also emits a separate advisory pre-simulation high/medium-confidence report (declared constraints/`netDeclarations` + materialized GND fill coverage geometry, with evidence and suggested fixes), and `--pre-sim-all` adds low-confidence name heuristics |
 | **Silkscreen and delivery** | Label avoidance, board notes and logos; BOM, netlist, fabrication files, screenshots and audit logs |
 | **Proven circuit blocks** | Reuse CH340, ESP32 auto-download, USB hub and buck blocks with placement, wiring and reconciliation |
 
