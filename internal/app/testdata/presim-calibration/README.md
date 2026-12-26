@@ -15,6 +15,10 @@ checks both the geometric baseline and the human-review sidecar.
   "clearThresholdMil": 600,
   "negativeControlRemoveFills": true,
   "declaredPairs": [{"positiveNet": "CH2_P", "negativeNet": "CH2_N"}],
+  "referenceModel": "adjacent | adjacent-coplanar | nearest-plane",
+  "coplanarMaxGapMil": 20,
+  "referenceNets": ["GND"],
+  "netReferenceDomains": {"SIG_ANALOG": ["AGND"]},
   "findings": [
     {
       "type": "return-path-risk",
@@ -49,6 +53,13 @@ checks both the geometric baseline and the human-review sidecar.
   Optional `classification` matches `evidence.classification`.
 - `declaredPairs` entries must name two distinct non-empty nets and are injected
   as declared differential pairs for offline critical-net checks.
+- Optional `referenceModel`, `coplanarMaxGapMil`, `referenceNets` and
+  `netReferenceDomains` override the fixture's `Config` (default remains
+  `adjacent`) and are validated with `validatePcbPreSimConfig` (unknown model,
+  non-positive coplanar gap, non-GND-like nets, empty domain keys/lists fail).
+  The baseline, `clearThresholdMil` check and negative-fill control all run
+  with that fixture config, so a mode-specific fixture proves its own mode
+  clears/reports under the same reference model.
 - `human-confirmed` is a signed claim: `reviewer` must be non-empty and every
   verdict must be non-`pending` (the note is already mandatory for every
   finding). A half-signed sidecar fails the test instead of passing as
@@ -66,6 +77,33 @@ checks both the geometric baseline and the human-review sidecar.
   observed finding confidence.
 - Offline/dump net-length fallback sums tracks + flattened arcs
   (`track+arc-sum`), matching live `pcb.report` arc lengths.
+- `BenchmarkPresimReferenceModes` (in
+  `pcb_check_presim_calibration_test.go`) loads every fixture source dump and
+  benchmarks `adjacent`, `adjacent-coplanar` and `nearest-plane` per board:
+  `go test ./internal/app -run '^$' -bench '^BenchmarkPresimReferenceModes' -benchtime=5x -benchmem`.
+
+## Mode-specific candidates (pending human review, not in this directory)
+
+The default stays `adjacent` so the four signed baselines above (87 findings)
+are unchanged. Reviewable `pending-human` candidates for opt-in reference
+models live outside the repo at
+`D:\easyeda-presim-verify\candidates\reference-modes\`:
+
+- `easyduck-adjacent-coplanar.presim.json` — 2 high `return-path-risk`
+  findings (`DATA` layer1 193.41mil, `TX_ENABLE` layer1 100.10mil; adjacent
+  baseline 8); AI recommendation `true-positive`; source
+  `easyduck.source.json`; `clearThresholdMil=600`; negative-fill control on.
+- `openemg4-afe-nearest-plane.presim.json` — 27 high `return-path-risk`
+  findings (adjacent baseline 37; 10 removed, 24 runs shortened, none added);
+  AI recommendation `accepted-feature`; source `openemg4-afe.source.json`;
+  `clearThresholdMil=1100`; negative-fill control on.
+
+Each directory contains `.ai-review.md` notes and a `README.md`; both candidates
+were copied temporarily into this fixture directory and passed
+`TestPresimCalibrationFixtures` under their `referenceModel`, logging
+`HUMAN REVIEW PENDING`. A human must adjudicate every verdict, add `reviewer`
+and set `reviewStatus: human-confirmed` before treating either as a signed
+baseline; AI review notes are not a signature.
 
 ## Current fixtures (human-confirmed, reviewer `85124`)
 

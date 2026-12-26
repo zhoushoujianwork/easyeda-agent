@@ -695,7 +695,7 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   长度或换层超预算（`name-heuristic`，低置信度；收窄 token，不含宽泛 DP/DM/TX/RX/SCL，仅启用名称启发式时）。
 - `return-path-risk`（`return-path`）：用真实 materialized GND 填充多边形（`pcb.poured.list`）做
   **精确区间求交**（直走线按线段、弧线按 connector 展平的弧折线；取中心线、±width/4、±width/2 共
-  5 条偏移线，segment 复用一次局部坐标变换；仅当中心线与 ≥3/5 偏移线均覆盖该区间才算覆盖，避免
+  5 条偏移线，segment 复用一次局部坐标变换与按偏移复用的 scratch 列表，避免每段重复分配；仅当中心线与 ≥3/5 偏移线均覆盖该区间才算覆盖，避免
   贴边微小越界误报同时不把窄条上的走线判为覆盖）；大填充（≥2048 边）构建 64×64 边网格索引，按
   查询框取候选边并以 winding 数确定起线内/外，避免对每段扫描全部边。未覆盖区间按 net+layer 建几何
   连通图：端点 0.05mil 容差吸附、端点落在线段内部形成 T 接分割、分支按最长简单路径合并（树取直径，
@@ -739,11 +739,13 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   - 原生 OpenEMG Strap FPC A 2 层弧线板 29 条 `accepted-feature`（17 条 high `return-path-risk` +
     12 条 medium 声明差分对 `critical-net-length`；42 条铜弧、186 过孔、545 走线，`declaredPairs`
     含 6 对差分线；`clearThresholdMil=1200`；负对照启用）。
-  另含基准 benchmark、解析/回退/声明/精确几何单测。sidecar 严格校验：`human-confirmed` 必须 reviewer
+  另在 `D:\easyeda-presim-verify\candidates\reference-modes\` 保留两条 `pending-human` 模式候选（不进入自动签字基线，默认仍为 `adjacent`）：EasyDuck `adjacent-coplanar` 2 条（`DATA` 193.41、`TX_ENABLE` 100.10，建议 `true-positive`）、OpenEMG4 AFE `nearest-plane` 27 条（建议 `accepted-feature`），均已临时拷入夹具目录通过 `TestPresimCalibrationFixtures` 的基线/clearThreshold/负对照校验，等待人工逐条复核签字；AI 不得代替人工修改 `human-confirmed`。
+  `BenchmarkPresimReferenceModes` 覆盖仓库四块夹具的真实 dump × 三参考模式；另含解析/回退/声明/精确几何单测。sidecar 严格校验：`human-confirmed` 必须 reviewer
   非空、每条 verdict 非 `pending`、note 非空且 confidence 为 high/medium/low；finding 可带 `type`
   （默认 `return-path-risk`，支持其余三个规则）、`classification` 以及非回流类型的可选匹配字段，
-  `return-path-risk` 要求 layer/run 且按 net 唯一；fixture 可带 `declaredPairs` 注入声明差分对，支持
-  每 net 多类型 finding；离线/回退长度汇总含展平弧长（`track+arc-sum`）。`pcb.line.list` precise 读
+  `return-path-risk` 要求 layer/run 且按 net 唯一；fixture 可带 `declaredPairs` 注入声明差分对，也可带
+  `referenceModel`/`coplanarMaxGapMil`/`referenceNets`/`netReferenceDomains` 注入并校验参考配置，支持
+  每 net 多类型 finding；clearThreshold 与负对照沿用 fixture 参考配置；离线/回退长度汇总含展平弧长（`track+arc-sum`）。`pcb.line.list` precise 读
   在 host 4.1.97 `reset()` 把弧角变为弧度化起始角时保留重置前捕获的原始 sweep 角；已在 D 盘现场热重载
   修复 connector 后重新 `pcb dump --include-copper`，42 条弧角（带符号 45/90/180°）与夹具源一致、
   实时 `pcb check` 29 条与 StrapA 夹具一致。
@@ -764,7 +766,7 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   证据在 `D:\easyeda-presim-verify\artifacts\`。空间网格索引把实测构建时间降到 AgentPad ~54ms、
   OpenEMG 4 层 ~17ms、Strap FPC ~12ms（此前分别约 3.0s/1.03s/152ms）。
 - **暂不判断**：过孔密度簇；过孔/换层缝合（`pcb.via.list` 无层跨度，`return-via-far` 仅覆盖过孔到地孔
-  距离）；负片内电层空洞与同层共面 GND 参考（API 未暴露负片 void，同层铺铜不作参考层）；功率器件周围
+  距离）；负片内电层空洞（API 未暴露负片 void）；默认 `adjacent` 不计同层共面 GND 参考（仅在 `adjacent-coplanar`/`nearest-plane` opt-in 模式计入，默认保持以维持 87 条已签字基线）；功率器件周围
   铜面积/散热过孔是否足够（缺可信电流/热模型，推迟）。
 
 配置：`--pre-sim-config <json>` 可覆盖阈值、`disabledRules`（上述四个规则名）、`includeNameHeuristics`

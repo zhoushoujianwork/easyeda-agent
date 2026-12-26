@@ -46,15 +46,19 @@ type presimCalPair struct {
 }
 
 type presimCalFixture struct {
-	Title                      string             `json:"title"`
-	Source                     string             `json:"source"`
-	Provenance                 string             `json:"provenance"`
-	ReviewStatus               string             `json:"reviewStatus"`
-	Reviewer                   string             `json:"reviewer,omitempty"`
-	ClearThresholdMil          float64            `json:"clearThresholdMil,omitempty"`
-	NegativeControlRemoveFills bool               `json:"negativeControlRemoveFills,omitempty"`
-	DeclaredPairs              []presimCalPair    `json:"declaredPairs,omitempty"`
-	Findings                   []presimCalFinding `json:"findings"`
+	Title                      string              `json:"title"`
+	Source                     string              `json:"source"`
+	Provenance                 string              `json:"provenance"`
+	ReviewStatus               string              `json:"reviewStatus"`
+	Reviewer                   string              `json:"reviewer,omitempty"`
+	ClearThresholdMil          float64             `json:"clearThresholdMil,omitempty"`
+	NegativeControlRemoveFills bool                `json:"negativeControlRemoveFills,omitempty"`
+	DeclaredPairs              []presimCalPair     `json:"declaredPairs,omitempty"`
+	ReferenceModel             string              `json:"referenceModel,omitempty"`
+	CoplanarMaxGapMil          float64             `json:"coplanarMaxGapMil,omitempty"`
+	ReferenceNets              []string            `json:"referenceNets,omitempty"`
+	NetReferenceDomains        map[string][]string `json:"netReferenceDomains,omitempty"`
+	Findings                   []presimCalFinding  `json:"findings"`
 }
 
 var presimCalFindingTypes = map[string]bool{
@@ -206,7 +210,7 @@ func loadPresimRealBoardInput(t testing.TB) pcbPreSimInput {
 	return loadPresimBoardDump(t, presimRealBoardPath)
 }
 
-func loadPresimCalibrationFixtures(t *testing.T) ([]string, []presimCalFixture) {
+func loadPresimCalibrationFixtures(t testing.TB) ([]string, []presimCalFixture) {
 	t.Helper()
 	paths, err := filepath.Glob(filepath.Join(presimCalibrationDir, "*.presim.json"))
 	if err != nil {
@@ -266,6 +270,18 @@ func validatePresimCalFixture(path string, fx presimCalFixture) error {
 			return fmt.Errorf("%s declaredPairs entry invalid: %+v", path, p)
 		}
 	}
+	cfg := defaultPcbPreSimConfig()
+	if fx.ReferenceModel != "" {
+		cfg.ReferenceModel = fx.ReferenceModel
+	}
+	if fx.CoplanarMaxGapMil != 0 {
+		cfg.CoplanarMaxGapMil = fx.CoplanarMaxGapMil
+	}
+	cfg.ReferenceNets = fx.ReferenceNets
+	cfg.NetReferenceDomains = fx.NetReferenceDomains
+	if err := validatePcbPreSimConfig(cfg); err != nil {
+		return fmt.Errorf("%s reference config: %w", path, err)
+	}
 	seen := map[string]bool{}
 	for _, f := range fx.Findings {
 		typ := presimCalType(f)
@@ -309,23 +325,42 @@ func validatePresimCalFixture(path string, fx presimCalFixture) error {
 	return nil
 }
 
+func applyPresimCalFixtureConfig(in *pcbPreSimInput, fx presimCalFixture) {
+	if fx.ReferenceModel != "" {
+		in.Config.ReferenceModel = fx.ReferenceModel
+	}
+	if fx.CoplanarMaxGapMil != 0 {
+		in.Config.CoplanarMaxGapMil = fx.CoplanarMaxGapMil
+	}
+	if len(fx.ReferenceNets) > 0 {
+		in.Config.ReferenceNets = fx.ReferenceNets
+	}
+	if len(fx.NetReferenceDomains) > 0 {
+		in.Config.NetReferenceDomains = fx.NetReferenceDomains
+	}
+	if len(fx.DeclaredPairs) > 0 {
+		in.DeclaredConstraintsKnown = true
+		in.DeclaredPairs = nil
+		for _, p := range fx.DeclaredPairs {
+			in.DeclaredPairs = append(in.DeclaredPairs, pcbDiffPair{Positive: p.PositiveNet, Negative: p.NegativeNet})
+		}
+	}
+}
+
+func presimCalFixtureSourcePath(fixturePath string, fx presimCalFixture) string {
+	if filepath.IsAbs(fx.Source) {
+		return fx.Source
+	}
+	return filepath.Join(filepath.Dir(fixturePath), fx.Source)
+}
+
 func TestPresimCalibrationFixtures(t *testing.T) {
 	paths, fixtures := loadPresimCalibrationFixtures(t)
 	for i, fx := range fixtures {
 		fixturePath := paths[i]
 		t.Run(fx.Title, func(t *testing.T) {
-			sourcePath := fx.Source
-			if !filepath.IsAbs(sourcePath) {
-				sourcePath = filepath.Join(filepath.Dir(fixturePath), sourcePath)
-			}
-			in := loadPresimBoardDump(t, sourcePath)
-			if len(fx.DeclaredPairs) > 0 {
-				in.DeclaredConstraintsKnown = true
-				in.DeclaredPairs = nil
-				for _, p := range fx.DeclaredPairs {
-					in.DeclaredPairs = append(in.DeclaredPairs, pcbDiffPair{Positive: p.PositiveNet, Negative: p.NegativeNet})
-				}
-			}
+			in := loadPresimBoardDump(t, presimCalFixtureSourcePath(fixturePath, fx))
+			applyPresimCalFixtureConfig(&in, fx)
 			rep := buildPcbPreSimReport(in)
 			expected := append([]presimCalFinding(nil), fx.Findings...)
 			byKey := map[string][]int{}
@@ -392,7 +427,7 @@ func TestPresimCalibrationFixtures(t *testing.T) {
 			}
 			if fx.ClearThresholdMil > 0 {
 				cal := in
-				cfg := defaultPcbPreSimConfig()
+				cfg := in.Config
 				cfg.MinReferenceGapMil = fx.ClearThresholdMil
 				cal.Config = cfg
 				quiet := buildPcbPreSimReport(cal)
@@ -439,6 +474,32 @@ func TestPresimCalibrationFixtures(t *testing.T) {
 	}
 }
 
+// BenchmarkPresimReferenceModes measures the three reference models on every
+// calibration board with copper source dumps checked into the repository. It
+// covers both small 2-layer boards and the larger 4-layer AFE/arc boards
+// without depending on machine-local D-drive artifacts.
+func BenchmarkPresimReferenceModes(b *testing.B) {
+	paths, fixtures := loadPresimCalibrationFixtures(b)
+	for i, fx := range fixtures {
+		name := strings.TrimSuffix(filepath.Base(paths[i]), ".presim.json")
+		base := loadPresimBoardDump(b, presimCalFixtureSourcePath(paths[i], fx))
+		applyPresimCalFixtureConfig(&base, fx)
+		for _, mode := range []string{"adjacent", "adjacent-coplanar", "nearest-plane"} {
+			b.Run(name+"/"+mode, func(b *testing.B) {
+				config := base.Config
+				config.ReferenceModel = mode
+				in := base
+				in.Config = config
+				b.ReportAllocs()
+				b.ResetTimer()
+				for n := 0; n < b.N; n++ {
+					_ = buildPcbPreSimReport(in)
+				}
+			})
+		}
+	}
+}
+
 func TestPresimReviewSidecarValidation(t *testing.T) {
 	validFinding := func() presimCalFinding {
 		return presimCalFinding{Net: "SIG", Layer: 1, MaxUncoveredRunMil: 200, Confidence: "high", Verdict: "pending", Note: "review context"}
@@ -482,6 +543,10 @@ func TestPresimReviewSidecarValidation(t *testing.T) {
 			f.Findings = append(f.Findings, presimCalFinding{Type: "critical-net-length", Net: "SIG2", Layer: 1, Confidence: "medium", Verdict: "pending", Note: "n"})
 		}, "non-return-path"},
 		{"invalid declared pair", func(f *presimCalFixture) { f.DeclaredPairs = []presimCalPair{{PositiveNet: "A", NegativeNet: "A"}} }, "declaredPairs"},
+		{"invalid referenceModel", func(f *presimCalFixture) { f.ReferenceModel = "mystery" }, "referenceModel"},
+		{"negative coplanar gap", func(f *presimCalFixture) { f.CoplanarMaxGapMil = -1 }, "coplanarMaxGapMil"},
+		{"invalid referenceNets", func(f *presimCalFixture) { f.ReferenceNets = []string{"VCC"} }, "GND-like"},
+		{"invalid netReferenceDomains", func(f *presimCalFixture) { f.NetReferenceDomains = map[string][]string{"SIG": {}} }, "at least one"},
 	}
 	// Multiple finding types and multiple findings for the same net are allowed.
 	multi := validFixture()
