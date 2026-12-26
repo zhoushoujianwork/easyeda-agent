@@ -2,7 +2,7 @@
 
 返回[主设计](pcb-solver-community-design.md)。术语以[概念表](concepts.md#pcb-求解的可行性最优性与确定性)为准；算法研究和实验方法在[研究文档](pcb-layout-solver-research.md)，现场范围在[开发验证清单](pcb-layout-validation.md)。本页负责社区任务与贡献接口，未认领任务不代表已实现。
 
-2026-09-24 的[可行性复核](pcb-layout-solver-research.md#社区算法与多层协调的可行性复核)支持四包方案，要求先补评价基础，再扩大求解范围。以下启动条件与 A1～A4 为实施建议，不表示相关基础设施已经完成。
+2026-09-24 的[可行性复核](pcb-layout-solver-research.md#社区算法与多层协调的可行性复核)支持四包方案，要求先补评价基础，再扩大求解范围。以下启动条件与 A1～A4 为实施建议，不表示相关基础设施已经完成。2026-12-24 补记：A1 的独立 witness 已扩展到 2–4 层贯穿孔路径，A2 离线 lane 规划、A3 opt-in 拥塞初始候选排序和 A4 的 2–4 层联合求解/平面连接目标已落地；各自剩余边界见下方对应小节，未覆盖规则仍保持 `planned` 或 `unsupported`。
 
 ## 同步后的实现基线
 
@@ -12,8 +12,8 @@
 |---|---|---|
 | 数据模型与布局 | `pcbmodel`、`pcblayout.Generate/Neighbors/Project/Check`；完整组平移/旋转、固定轴与板框检查 | 固定装配面；存量专用算法未全部迁移 |
 | 单路径与多网 | `pcbrouting.Solve/Check/SolveJoint/CheckJoint`；MRV、候选与排网顺序回溯 | 每次具体候选工厂只探索有限路线；回溯不等于枚举所有路径 |
-| 联合闭环 | `pcbsolve.Solve/Check`；共享预算、冲突驱动完整组让位、最多三候选 | 二层、每网最多两个通孔；不是从零整板全局最优求解 |
-| 案例 | `automatic-channel`、`fixed-route-order`、`multi-group-clearance`、`two-layer-via` 等六个文件案例 | 合成案例不等于真实 MCU/LDO 模块或大型整板验收 |
+| 联合闭环 | `pcbsolve.Solve/Check`；共享预算、冲突驱动完整组让位、最多三候选 | 2–4 层、每网最多两个通孔；六层、平面回流、盲埋孔与从零整板全局最优仍不支持 |
+| 案例 | `automatic-channel`、`fixed-route-order`、`multi-group-clearance`、`two-layer-via`、`four-layer-*` 等 13 个文件案例 | 合成案例不等于真实 MCU/LDO 模块或大型整板验收 |
 | CLI 与宿主 | `pcb layout solve/check/render`；小型双网 layout-only 曾做现场持久化核对 | 内部铜 Apply、旧外部铜替换、执行前来源自动校验及完整端到端仍有缺口 |
 
 本次合并验证：`go test ./... -count=1` 为 3721 项 / 17 包通过；连接器 typecheck、517 项测试和 build 通过；`make mcp-test` 10 项、`make agent-check` 13 项、`make skill-check` 与差异检查通过。此次没有运行现场 EDA 验收。原理图 P1/P2 仍预算耗尽，P3 虽已落盘回读但严格检查仍失败，见[原理图专项报告](releases/evidence/v1.6.0/test-report.md)。
@@ -28,7 +28,7 @@
 
 当前局部修复允许保留未受影响对象的既有机械 finding，涉及移动对象的问题不能变差或沿用重叠豁免；因此候选 `pass` 也不代表整板 DRC 已清零。贡献者须保留这一基线比较语义，报告检查范围。
 
-### 多层建模扩展（planned）
+### 多层建模扩展（长期约定；2–4 层已部分落地，边界见 A4）
 
 `pcbsolve` 统一协调二层与多层，不把层数写死为架构边界。现有 `Stackup.Copper`、`Layer.Role/PlaneNet`、过孔 `From/To` 和需求 `Layers` 是扩展起点，不代表完整多层规则已经实现。
 
@@ -65,7 +65,7 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 
 验收：参照不能调用生产 `Solve`，并用可人工审查的独立路径集合或独立几何判定避免同源缺陷；只有完整穷举才能标模型内最优/无解。受限的预定义路径集合只证明该集合，超时保持未知。用参照核对生产候选的合法性和质量差距，已知可行但当前漏解的案例单列为挑战集，不能伪造生产通过断言。默认四包测试无需外部求解器；可选离线实验若用其他语言/求解器，依赖和复现入口另列。
 
-**已落地的统一评价入口（离线，`offline-verified`）**：`pcb layout eval --cases <目录> --out <报告.json>`（`make pcb-solver-eval`）逐例输出 solve 状态、生产 `pcbsolve.Check` 结论、不调用生产求解器的 witness 判定、质量向量与状态/耗时/内存；`pkg/pcbsolve/evalcheck` 仅覆盖单层零过孔的独立几何判定，多层/过孔/平面/差分等明确列为 `unsupported` 且不记为通过。这只是一个可比较入口，不代替下面的有限穷举参照，也不把离线通过写成现场验收。
+**已落地的统一评价入口（离线，`offline-verified`）**：`pcb layout eval --cases <目录> --out <报告.json>`（`make pcb-solver-eval`）逐例输出 solve 状态、生产 `pcbsolve.Check` 结论、不调用生产 `Solve`/`Check`/`CheckJoint` 的 witness 判定、质量向量与状态/耗时/内存。`pkg/pcbsolve/evalcheck` 现已覆盖声明 2–4 层上的单层零过孔与贯穿孔多层路径：独立核对需求身份、焊盘端点与网络、每段合法层/声明线宽/45°转向、过孔 `fromLayer`/`toLayer` 与物理跨度、`maxVias`、分段—过孔连续链、异网焊盘（外接圆保守判定）/既有铜/过孔/规则及非平面铜区净距、孔径与孔距规则和板边净距。`two-layer-via`、`four-layer-inner`、`four-layer-inner-detour`、`four-layer-plane-stitch` 均附 `witness.json` 并实际走独立判定；精确焊盘形状、平面/填充连通与 stitch/反焊盘/回流、平面 demand 与平面终止 witness、差分/等长、盲埋微孔工艺和全局最优性仍逐项列为 `unsupported`，`unsupported` 不记为通过。这只是一个可比较入口，不代替下面的有限穷举参照，也不把离线通过写成现场验收。
 
 **已落地的有限精确参照（`offline-verified`）**：[finite_oracle_test.go](../pkg/pcbsolve/finite_oracle_test.go) 声明有限的位姿与手写路径集合，自带点/线段/矩形/过孔跨度与净距判定，独立于 `pcbsolve.Solve`、`pcbsolve.Check` 与 `pcblayout`/`pcbrouting` 的生成与检查函数。当前覆盖 2～4 个移动组的直连、同层替代路径、二层换层/双过孔、独立无解判定和预算耗尽；完整枚举才输出 `optimal`/`infeasible`，超出叶节点预算一律 `unknown` 且不保留最优声明。测试同时用参照核对生产候选的刚性投影、路径/过孔合法性与目标向量，达标才断言相等，未达只用 `t.Errorf` 记录具体差距。挑战集固定记录“两层板窄间隙需同层替代路径、生产每个允许层只求一条路线因而无候选”的最小案例，只打印 `CHALLENGE`，不写成生产通过。边界仍为二层信号层、无区域/平面、无组内铜，四层与非法过孔跨度按 A4 另行 fail-closed。
 
@@ -79,6 +79,8 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 
 验收：反例由失败转为共同通过，现有六个文件案例和篡改/预算/固定组负例不退化；固定输入可复现，平移/旋转/乱序测试符合等价约束。保留同预算前后结果，列出增加的时间或内存，不凭一个成功例宣称全局最优。扩展过孔落点或大规模性能另拆 PR。
 
+**已落地范围（离线，`offline-verified`）**：[`pkg/pcbsolve`](../pkg/pcbsolve/README.md) 增加离线 lane 规划实验面（`EscapePorts`/`FanoutLanes`、`LaneMaxFlow`、`LaneAssign`、`LaneEmit`、`LaneDetailEmit`、`RouteLanePlan`、`AutoRouteLanePlan`、`DiagnoseFixedLayout`）：支持同层多候选替代路线、失败网/blocker 排序与拆线重布、有界分支/重试预算、确定性并行顺序选择和逐网精确复验；`LaneDetailEmit` 的 blocker 替代候选、拆线重布和多样式避让都在独立 `Check` 后接受。`testdata/lane/` 的 11 个合成案例覆盖 2/4 层、2–10 条 demand、通孔/SMD 焊盘、墙体容量、via 换层和拐角/过孔预留；其中 9 个完整案例（48 条 demand）通过独立 `Check`，2 个容量受限案例保留部分路线。多层板的默认 `routeCandidates` 在直达候选之外保留一条有界换层/过孔替代（`factoryCap/16`），2 层板保持“直达成功则延迟 via 方案”的历史行为。**剩余边界**：lane 规划目前仍是 opt-in/实验入口，尚未接入默认 `Solve` 候选工厂；默认 `Solve` 每层每个 demand 仍只生成有限路线，有限精确参照中的“两层窄间隙需同层替代路径”挑战仍保留；网格协商拥塞默认关闭且已有实验未在大预算下收敛；尚无真实板/完整整板规模、固定机器性能和前后共同布通率的系统对照，不宣称枚举或全局最优。
+
 ## A3：拥塞感知的初始布局候选
 
 **建议 Issue 标题**：`feat(pcb): seed group placement using routing demand estimates`
@@ -86,6 +88,8 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 对应 LG-16。当前已有“布局后共同试布，冲突反馈让位”；本项在精确共同试布前，用模块间连接方向和通道需求改善种子或候选顺序。保留完整组、固定轴、允许姿态和真实几何。估计只能引导搜索；未经证明的估计不能排除合法方案或替代 `Check`。
 
 验收：与冻结的现有候选策略使用相同 Router、相同预算和完整案例集；做启用/关闭估计的对照，报告共同布通率及真实路径指标。至少保留一个“估计很好但实际不可布”的负例。局部修复继续使用原最小移动目标；从零布局作为独立范围，先定义用户关心的目标，不悄悄替换当前排序。
+
+**已落地范围（离线，`offline-verified`）**：[`pkg/pcbsolve/placement_seed.go`](../pkg/pcbsolve/placement_seed.go) 增加 `Request.PlacementSeed`（空/`movement` 为冻结的默认最小移动排序，`congestion` 显式开启估计）。估计只读取完整组投影后的真实焊盘几何、需求方向和声明的 signal 层，按网格单元累加需求通道占用，分数为估计线长加 2×单元溢出量；它不读取既有铜墙/过孔障碍，因此低估计不构成可布性证明。`congestion` 只对 `pcblayout.Generate` 的**同一有限候选池**重排初始尝试顺序，不删除机械合法候选；后续路由冲突反馈仍按原最小移动目标扩展邻居，所有候选继续走同一 Router、同一共享预算和独立 `Check`。报告记录 `placementSeed` 与逐候选 `placementEstimates`（估计线长、拥塞、峰值占用、分数）。测试覆盖：交叉双网在原始 0° 方向不可在声明绕行内共同布通、旋转 180° 可布通的案例，关闭估计时移动序先试失败候选（2 次尝试/2682 状态），开启后先试旋转候选（1 次尝试/5 状态），最终候选线长 488.284 mil、4 转折并由 `Check` 复验；“短直线估计很好但被既有铜墙挡住”的负例仍会继续尝试较长估计的合法候选并通过精确检查；全部 13 个文件案例在开关估计两种模式下输入接受一致，基线通过 12/13、开启估计通过 12/13（例外为 `joint-channel-negative` 的声明性 incomplete），开启模式产生的每个候选均通过未改动的 `Check`。**剩余边界**：估计忽略既有障碍、过孔代价/落点、平面和回流，只用于排序同一候选池，不是从零布局质量目标或最优性下界；`congestion` 默认关闭，真实板规模与资源开销尚未冻结评测；默认局部修复的最小移动目标未替换。
 
 ## A4：多层布局布线协调
 
@@ -101,7 +105,9 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 
 四信号层案例仅验证分层搜索，不是推荐的生产层叠。增加 SIGNAL/GND/GND/SIGNAL 与 SIGNAL/GND/PWR/SIGNAL 对照时，分别声明参考层和回流条件；后者不能因为层名齐全就自动通过高速规则。先固定输入层叠，跨层叠/板层数与制造成本的优化另行立题。
 
-**已落地的模型负例（离线，`offline-verified`）**：[model_layers_test.go](../pkg/pcbmodel/model_layers_test.go) 固定四层与六层（含 GND/PWR 平面）层叠可作为模型描述；重复层 ID、未知或空层用途、平面层缺 `planeNet`、焊盘/走线/过孔使用未声明层、过孔不起止同层均按具体层号拒绝。[multilayer_negative_test.go](../pkg/pcbsolve/multilayer_negative_test.go) 要求 `pcbsolve.Solve`、`pcbsolve.Check` 和 `pcblayout.Generate` 对四层/六层板给出“声明层数 + 二层不支持”的明确诊断且不产生候选；四层板上的盲孔、埋孔、内层走线与内层铜区域必须 fail-closed，不能被忽略；二层板携带未声明内层铜同样拒绝。这些负例只证明当前拒绝行为，多层搜索、平面/回流约束与盲埋孔工艺仍是 `planned`。
+**已落地的模型负例（离线，`offline-verified`）**：[model_layers_test.go](../pkg/pcbmodel/model_layers_test.go) 固定四层与六层（含 GND/PWR 平面）层叠可作为模型描述；重复层 ID、未知或空层用途、平面层缺 `planeNet`、焊盘/走线/过孔使用未声明层、过孔不起止同层均按具体层号拒绝。这些负例只证明模型与诊断边界，不代表所有层数都可求解。
+
+**已落地范围（离线，`offline-verified`）**：[`pcbmodel.ValidateLayers(4)`](../pkg/pcbmodel/model.go) 与 `pcbsolve`/`pcblayout` 接受 2–4 个已声明铜层；四层叠层可混用 signal 与带 `planeNet` 的 plane 层，内层 signal 是实际可达的直达/换层布线空间，贯穿孔按显式物理层叠顺序穿过整个堆叠并检查全部铜层的焊盘、走线、过孔和非平面铜区净距。plane 层不能作为布线层，同网平面作为连接目标：`Candidate.PlaneStitches` 由独立检查从投影板重算，`RoutingRequest.PlaneDemands`（`maxVias=0/1`、同 `group` 同层同岛）和 `allowPlaneTermination`（每端 pad→贯穿孔落到同一同网平面岛）都有生成、独立复验与案例；异网间距仍不把平面当作实体障碍。多层 `Solve` 保留有界换层替代并在预算内使用拆线重布，`routing.negotiate` 为 opt-in。案例包括 `four-layer-inner`、`four-layer-inner-detour`、`four-layer-plane-stitch/demand/group/termination`、`multilayer_negative_test.go` 和内层 lane 案例；`two-layer-via` 等同时有独立 witness。**剩余边界**：公共求解仍拒绝超过 4 层（六层模型可描述但 `ValidateLayers(4)`/求解器明确报不支持）；盲孔、埋孔、微孔没有工艺/几何模型并按具体跨度 fail-closed；平面反焊盘、跨平面岛 stitch/连通、参考层缺口与回流条件未验证；平面/回流、差分、等长、阻抗和跨层叠板成本优化仍是后续任务，不因四层寻路通过而外推。
 
 ## 社区启动条件与维护分工
 
