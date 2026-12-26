@@ -825,6 +825,13 @@ func memoryLoadLibrary(lib memoryLibrary, evidenceDir string) []*memoryRecord {
 func memoryLoadAllValidRecords(libraryDirs, trustedDirs []string, evidenceDir string) []*memoryRecord {
 	var out []*memoryRecord
 	seen := map[string]*memoryRecord{}
+	for _, rec := range memoryLoadBuiltinRecords(evidenceDir) {
+		if _, ok := seen[rec.Manifest.ID]; ok {
+			continue
+		}
+		seen[rec.Manifest.ID] = rec
+		out = append(out, rec)
+	}
 	for _, lib := range memoryAllLibraries(libraryDirs, trustedDirs, true) {
 		for _, rec := range memoryLoadLibrary(lib, evidenceDir) {
 			if prev, ok := seen[rec.Manifest.ID]; ok {
@@ -854,6 +861,11 @@ func memoryResolveRecord(arg string, libraryDirs, trustedDirs []string, evidence
 	}
 	if !designmemory.ValidRecordID(arg) {
 		return nil, memoryValidationResult{}, fmt.Errorf("record %q is neither an existing directory nor a dm_<16 hex> id", arg)
+	}
+	for _, rec := range memoryLoadBuiltinRecords(evidenceDir) {
+		if rec.Manifest.ID == arg {
+			return rec, rec.Validation, nil
+		}
 	}
 	for _, lib := range memoryAllLibraries(libraryDirs, trustedDirs, true) {
 		records := memoryLoadLibrary(lib, evidenceDir)

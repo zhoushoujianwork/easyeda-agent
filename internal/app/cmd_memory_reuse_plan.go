@@ -277,6 +277,16 @@ the verdict.`,
 			if err := writeMemoryPlanFile(outPath, plan); err != nil {
 				return err
 			}
+			planSHA := memorySHA256Hex(jsonMarshalIndentNoEscape(plan))
+			for _, u := range plan.Units {
+				memoryRecordUsageAuto("candidate-adopted", map[string]any{
+					"memoryId":            plan.MemoryID,
+					"unitId":              u.UnitID,
+					"targetContextSha256": plan.TargetContextSha256,
+					"reusePlanSha256":     planSHA,
+					"verdict":             u.Overall,
+				})
+			}
 			if flags.json {
 				if err := memoryWriteJSON(stdout, plan); err != nil {
 					return err

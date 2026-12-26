@@ -262,6 +262,20 @@ With --exit-code the command exits 2 when noMatch is true.`,
 			if len(cards) > top {
 				cards = cards[:top]
 			}
+			candidateRefs := make([]string, 0, len(cards))
+			for _, c := range cards {
+				candidateRefs = append(candidateRefs, c.MemoryID+"#"+c.UnitID)
+			}
+			matchUsage := map[string]any{
+				"querySha256": q.SHA256,
+				"noMatch":     noMatch,
+				"candidates":  candidateRefs,
+				"top":         top,
+			}
+			if connectivitySHA != "" {
+				matchUsage["targetConnectivitySha256"] = connectivitySHA
+			}
+			memoryRecordUsageAuto("match", matchUsage)
 			reqStageStrings := make([]string, 0, len(requested))
 			for _, s := range requested {
 				reqStageStrings = append(reqStageStrings, string(s))

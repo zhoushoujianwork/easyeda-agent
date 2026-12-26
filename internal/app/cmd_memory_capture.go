@@ -28,13 +28,16 @@ type memoryCaptureArtifact struct {
 }
 
 type memoryCaptureSource struct {
-	ID           string                `json:"id"`
-	Kind         string                `json:"kind"`
-	Result       string                `json:"result"`
-	CapturedAt   string                `json:"capturedAt"`
-	ToolVersions map[string]string     `json:"toolVersions,omitempty"`
-	Artifact     memoryCaptureArtifact `json:"artifact"`
-	RawFile      string                `json:"rawFile"`
+	ID            string                `json:"id"`
+	Kind          string                `json:"kind"`
+	Result        string                `json:"result"`
+	CapturedAt    string                `json:"capturedAt"`
+	ToolVersions  map[string]string     `json:"toolVersions,omitempty"`
+	Artifact      memoryCaptureArtifact `json:"artifact"`
+	RawFile       string                `json:"rawFile"`
+	SummaryFile   string                `json:"summaryFile,omitempty"`
+	Summary       map[string]any        `json:"summary,omitempty"`
+	RoleMapSha256 string                `json:"roleMapSha256,omitempty"`
 }
 
 type memoryCaptureDoc struct {
@@ -195,14 +198,21 @@ and otherwise reserved for later capture adapters.`,
 			if err != nil {
 				return err
 			}
+			var rm *memoryRoleMap
+			roleMapSHA := ""
 			if roleMap != "" {
 				raw, err := os.ReadFile(roleMap)
 				if err != nil {
 					return fmt.Errorf("read role map: %w", err)
 				}
-				if _, err := memoryDecodeAny(raw); err != nil {
-					return fmt.Errorf("role map JSON: %w", err)
+				rm, err = memoryParseRoleMap(raw)
+				if err != nil {
+					return err
 				}
+				roleMapSHA = memorySHA256Hex(raw)
+			}
+			if kind == "connectivity-readback" && rm == nil {
+				return memoryFormatError("connectivity-readback requires --role-map")
 			}
 			used := map[string]bool{}
 			for _, s := range doc.Sources {
@@ -227,6 +237,13 @@ and otherwise reserved for later capture adapters.`,
 				return fmt.Errorf("read input file: %w", err)
 			}
 			sha := memorySHA256Hex(raw)
+			summary, normalized, resultOverride, err := memoryBuildCaptureSummary(kind, proofID, raw, rm, roleMapSHA)
+			if err != nil {
+				return err
+			}
+			if resultOverride != "" && result == "pass" {
+				result = resultOverride
+			}
 			safeBase := strings.Map(func(r rune) rune {
 				if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' {
 					return r
@@ -259,11 +276,36 @@ and otherwise reserved for later capture adapters.`,
 			if json.Valid(raw) {
 				media = "application/json"
 			}
+			safeProof := strings.ReplaceAll(proofID, ":", "_")
+			machineRel := filepath.ToSlash(filepath.Join("machine", safeProof+".json"))
+			machineFull, err := memorySafeRecordPath(captureDir, filepath.FromSlash(machineRel))
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(machineFull), 0o755); err != nil {
+				return err
+			}
+			machineDoc := map[string]any{
+				"schemaVersion": 1,
+				"sourceId":      proofID,
+				"kind":          kind,
+				"result":        result,
+				"summary":       summary,
+			}
+			if normalized != nil {
+				machineDoc["normalized"] = normalized
+			}
+			if err := os.WriteFile(machineFull, jsonMarshalIndentNoEscape(machineDoc), 0o644); err != nil {
+				return err
+			}
 			src := memoryCaptureSource{
 				ID: proofID, Kind: kind, Result: result,
-				CapturedAt: time.Now().UTC().Format(time.RFC3339),
-				Artifact:   memoryCaptureArtifact{SHA256: sha, Bytes: int64(len(raw)), MediaType: media},
-				RawFile:    rawRel,
+				CapturedAt:    time.Now().UTC().Format(time.RFC3339),
+				Artifact:      memoryCaptureArtifact{SHA256: sha, Bytes: int64(len(raw)), MediaType: media},
+				RawFile:       rawRel,
+				SummaryFile:   machineRel,
+				Summary:       summary,
+				RoleMapSha256: roleMapSHA,
 			}
 			if len(tv) > 0 {
 				src.ToolVersions = tv
@@ -422,6 +464,24 @@ atomic rename; seal never contacts daemon/connector/EDA.`,
 				if int64(len(raw)) != s.Artifact.Bytes {
 					return fmt.Errorf("capture source %s: byte size mismatch", s.ID)
 				}
+				if s.SummaryFile != "" {
+					sumFull, err := memorySafeRecordPath(captureDir, filepath.FromSlash(s.SummaryFile))
+					if err != nil {
+						return fmt.Errorf("capture source %s: summary file: %w", s.ID, err)
+					}
+					sumRaw, err := os.ReadFile(sumFull)
+					if err != nil {
+						return fmt.Errorf("capture source %s: summary file unreadable: %w", s.ID, err)
+					}
+					sumParsed, err := memoryDecodeAny(sumRaw)
+					if err != nil {
+						return fmt.Errorf("capture source %s: summary file invalid JSON: %w", s.ID, err)
+					}
+					sumObj, ok := sumParsed.(map[string]any)
+					if !ok || sumObj["sourceId"] != s.ID || sumObj["kind"] != s.Kind {
+						return fmt.Errorf("capture source %s: summary file identity mismatch", s.ID)
+					}
+				}
 				dest := filepath.Join(evidenceDir, s.Artifact.SHA256)
 				if existing, err := os.ReadFile(dest); err == nil {
 					if memorySHA256Hex(existing) != s.Artifact.SHA256 {
@@ -445,6 +505,9 @@ atomic rename; seal never contacts daemon/connector/EDA.`,
 				}
 				if len(s.ToolVersions) > 0 {
 					proof["toolVersions"] = s.ToolVersions
+				}
+				if len(s.Summary) > 0 {
+					proof["summary"] = s.Summary
 				}
 				proofs = append(proofs, proof)
 			}

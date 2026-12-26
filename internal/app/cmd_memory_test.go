@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/zhoushoujianwork/easyeda-agent/internal/designmemory"
 )
 
 const (
@@ -26,7 +29,11 @@ func memFixtureQueries() string {
 func runMemoryCLI(t *testing.T, envRoot string, args ...string) (int, []byte, string) {
 	t.Helper()
 	if envRoot == "" {
-		envRoot = memFixtureHome()
+		// Isolate each invocation: commands may append usage events, and tests
+		// must never pollute the checked-in fixture home.
+		envRoot = t.TempDir()
+		copyDirForTest(t, filepath.Join(memFixtureHome(), "evidence"), filepath.Join(envRoot, "evidence"))
+		copyDirForTest(t, filepath.Join(memFixtureHome(), "records"), filepath.Join(envRoot, "records"))
 	}
 	t.Setenv("EASYEDA_MEMORY_DIR", envRoot)
 	var out, errOut bytes.Buffer
@@ -738,29 +745,97 @@ func TestMemoryCaptureSealClosedLoop(t *testing.T) {
 	for _, name := range memoryCaptureNotesOrder {
 		copyFileForTest(t, filepath.Join(fixtureRec, name+".json"), filepath.Join(capDir, "notes", name+".json"))
 	}
-	// Register every fixture proof original as a captured source.
+	// Register realistic tool outputs for every fixture proof id. This also
+	// exercises summary extraction and role-map normalization for connectivity.
 	evRaw, err := os.ReadFile(filepath.Join(fixtureRec, "evidence.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var evDoc struct {
 		Proofs []struct {
-			ID       string `json:"id"`
-			Kind     string `json:"kind"`
-			Artifact struct {
-				SHA256 string `json:"sha256"`
-			} `json:"artifact"`
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
 		} `json:"proofs"`
 	}
 	if err := json.Unmarshal(evRaw, &evDoc); err != nil {
 		t.Fatal(err)
 	}
+	connRaw, err := os.ReadFile(filepath.Join(fixtureRec, "connectivity.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roleMapPath := filepath.Join(t.TempDir(), "role-map.json")
+	if err := os.WriteFile(roleMapPath, []byte(`{
+	  "schemaVersion": 1,
+	  "components": {"ldo": "ldo", "cin": "cin", "cout": "cout"},
+	  "nets": {"pwr:3v3": "pwr:3v3", "pwr:gnd": "pwr:gnd", "sig:vin": "sig:vin"}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rawByKind := map[string][]byte{
+		"save":                  []byte(`{"saved":true}`),
+		"reload":                []byte(`{"completed":true}`),
+		"readback":              []byte(`{"identity":"fixture","sha256":"2222222222222222222222222222222222222222222222222222222222222222"}`),
+		"diff":                  []byte(`{"matched":true,"coverage":{"identity":true,"pinNet":true},"mismatches":[]}`),
+		"drc":                   []byte(`{"passed":true,"findings":0}`),
+		"connectivity-check":    []byte(`{"passed":true}`),
+		"layout-check":          []byte(`{"status":"pass","findings":[]}`),
+		"route-readback":        []byte(`{"matched":true,"perNet":[{"slot":"pwr:3v3","connected":true}]}`),
+		"write-reconcile":       []byte(`{"matched":true}`),
+		"visual-check":          []byte(`{"status":"pass"}`),
+		"plan":                  []byte(`{"components":3}`),
+		"brief":                 []byte(`{"brief":"synthetic"}`),
+		"lib-readback":          []byte(`{"part":"AMS1117-3.3","libraryUuid":"fixture-lib","deviceUuid":"fixture-dev","lcsc":"C6186","package":"SOT-223","pins":[{"number":"1"},{"number":"2"},{"number":"3"}]}`),
+		"connectivity-readback": connRaw,
+	}
+	rawDir := t.TempDir()
 	for _, p := range evDoc.Proofs {
-		code, out, _ = runMemoryCLI(t, home, "capture", "add", "--capture", capDir,
-			"--kind", p.Kind, "--file", filepath.Join(memFixtureHome(), "evidence", p.Artifact.SHA256),
-			"--id", p.ID, "--result", "pass", "--tool-version", "easyedaCli=fixture-poc", "--json")
+		raw := rawByKind[p.Kind]
+		if len(raw) == 0 {
+			raw = []byte(`{"status":"pass"}`)
+		}
+		rawPath := filepath.Join(rawDir, strings.ReplaceAll(p.ID, ":", "_")+".json")
+		if err := os.WriteFile(rawPath, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		addArgs := []string{"capture", "add", "--capture", capDir, "--kind", p.Kind, "--file", rawPath,
+			"--id", p.ID, "--result", "pass", "--tool-version", "easyedaCli=fixture-poc", "--json"}
+		if p.Kind == "connectivity-readback" {
+			addArgs = append(addArgs, "--role-map", roleMapPath)
+		}
+		code, out, _ = runMemoryCLI(t, home, addArgs...)
 		if code != 0 {
 			t.Fatalf("capture add %s code=%d out=%s", p.ID, code, out)
+		}
+		src := mapAt(t, decodeTestMap(t, out), "source")
+		if src["summaryFile"] == "" || src["roleMapSha256"] == "" && p.Kind == "connectivity-readback" {
+			t.Fatalf("capture add %s missing summary/role-map metadata: %v", p.ID, src)
+		}
+		sum := mapAt(t, src, "summary")
+		switch p.Kind {
+		case "save":
+			if sum["saved"] != true {
+				t.Fatalf("save summary wrong: %v", sum)
+			}
+		case "diff":
+			if sum["matched"] != true {
+				t.Fatalf("diff summary wrong: %v", sum)
+			}
+		case "drc":
+			if sum["passed"] != true {
+				t.Fatalf("drc summary wrong: %v", sum)
+			}
+		case "connectivity-readback":
+			if sum["mapped"] != true || sum["componentCount"].(float64) != 3 || sum["netCount"].(float64) != 3 {
+				t.Fatalf("connectivity mapping summary wrong: %v", sum)
+			}
+			machineRaw, err := os.ReadFile(filepath.Join(capDir, "machine", strings.ReplaceAll(p.ID, ":", "_")+".json"))
+			if err != nil {
+				t.Fatalf("connectivity machine file missing: %v", err)
+			}
+			if !strings.Contains(string(machineRaw), `"normalized"`) || strings.Contains(string(machineRaw), "xUm") {
+				t.Fatalf("connectivity machine file missing normalized role view or leaked geometry: %s", machineRaw)
+			}
 		}
 	}
 	code, out, errOut = runMemoryCLI(t, home, "seal", "--from", capDir, "--json")
@@ -1022,11 +1097,290 @@ func TestMemoryOutcomeAuditAndUsageLedgers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(strings.Split(strings.TrimSpace(string(usageRaw)), "\n")) != 2 {
-		t.Fatalf("usage ledger lines wrong:\n%s", usageRaw)
+	usageLines := strings.Split(strings.TrimSpace(string(usageRaw)), "\n")
+	eventCounts := map[string]int{}
+	for _, line := range usageLines {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("usage ledger line invalid: %v: %s", err, line)
+		}
+		eventCounts[fmt.Sprint(ev["event"])]++
+	}
+	if len(usageLines) != 7 || eventCounts["candidate-adopted"] != 2 || eventCounts["outcome-recorded"] != 3 ||
+		eventCounts["ignored"] != 1 || eventCounts["guidance-used"] != 1 {
+		t.Fatalf("usage ledger events wrong: count=%d events=%v\n%s", len(usageLines), eventCounts, usageRaw)
 	}
 	if code, _, _ := runMemoryCLI(t, home, "usage", "record", "--event", "bogus", "--memory", memFixtureA, "--unit", "ldo-3v3"); code == 0 {
 		t.Fatal("invalid usage event accepted")
+	}
+}
+
+func TestMemoryCaptureSummaryExtractionAndRoleMap(t *testing.T) {
+	home := t.TempDir()
+	capDir := filepath.Join(t.TempDir(), "cap")
+	if code, out, _ := runMemoryCLI(t, home, "capture", "init", "--out", capDir, "--title", "summary test", "--json"); code != 0 {
+		t.Fatalf("init failed: %s", out)
+	}
+	writeRaw := func(name, body string) string {
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	add := func(kind, body string, extra ...string) (int, map[string]any, []byte, string) {
+		raw := writeRaw(kind+".json", body)
+		args := append([]string{"capture", "add", "--capture", capDir, "--kind", kind, "--file", raw, "--json"}, extra...)
+		code, out, errOut := runMemoryCLI(t, home, args...)
+		if code != 0 {
+			return code, nil, out, errOut
+		}
+		m := decodeTestMap(t, out)
+		return code, mapAt(t, m, "source"), out, errOut
+	}
+
+	// Fail-closed key gates and summaries.
+	code, src, _, _ := add("save", `{"saved":false}`)
+	if code != 0 || src["result"] != "incomplete" {
+		t.Fatalf("save saved:false should be incomplete: %v", src)
+	}
+	if src["summary"].(map[string]any)["saved"] != false {
+		t.Fatalf("save summary saved=false missing: %v", src["summary"])
+	}
+	code, src, _, _ = add("save", `{"saved":"yes"}`)
+	if code != 0 || src["result"] != "incomplete" || src["summary"].(map[string]any)["savedValid"] != false {
+		t.Fatalf("save non-bool should be incomplete/invalid: %v", src)
+	}
+	code, src, _, _ = add("save", `{"saved":true}`)
+	if code != 0 || src["result"] != "pass" || src["summary"].(map[string]any)["saved"] != true {
+		t.Fatalf("save true wrong: %v", src)
+	}
+	code, src, _, _ = add("reload", `{"completed":false}`, "--id", "ev:reload-bad")
+	if code != 0 || src["result"] != "incomplete" {
+		t.Fatalf("reload false should be incomplete: %v", src)
+	}
+	code, src, _, _ = add("diff", `{"matched":false,"mismatches":["a"],"coverage":{"identity":true}}`, "--id", "ev:diff-bad")
+	if code != 0 || src["result"] != "fail" || src["summary"].(map[string]any)["mismatchCount"].(float64) != 1 {
+		t.Fatalf("diff false should be fail with summary: %v", src)
+	}
+	code, src, _, _ = add("drc", `{"status":"failed","findings":3}`, "--id", "ev:drc-bad")
+	if code != 0 || src["result"] != "fail" || src["summary"].(map[string]any)["findingCount"].(float64) != 3 {
+		t.Fatalf("drc failed should be fail with count: %v", src)
+	}
+	code, src, _, _ = add("lib-readback", `{"part":"AMS1117-3.3","libraryUuid":"lib-1","deviceUuid":"dev-1","lcsc":"C6186","package":"SOT-223","pins":[{"number":"1"},{"number":"2"},{"number":"3"}]}`, "--id", "ev:lib-ok")
+	if code != 0 {
+		t.Fatalf("lib-readback add failed: %v", src)
+	}
+	sum := src["summary"].(map[string]any)
+	if sum["part"] != "AMS1117-3.3" || sum["package"] != "SOT-223" || sum["pinCount"].(float64) != 3 {
+		t.Fatalf("lib-readback summary wrong: %v", sum)
+	}
+	// Non-JSON output keeps the original and marks json=false.
+	rawText := writeRaw("brief.txt", "plain text brief")
+	code, out, _ := runMemoryCLI(t, home, "capture", "add", "--capture", capDir, "--kind", "brief", "--file", rawText, "--id", "ev:brief-text", "--json")
+	if code != 0 {
+		t.Fatalf("text brief add failed: %s", out)
+	}
+	textSrc := mapAt(t, decodeTestMap(t, out), "source")
+	if textSrc["summary"].(map[string]any)["json"] != false {
+		t.Fatalf("non-JSON summary should mark json=false: %v", textSrc["summary"])
+	}
+
+	// Connectivity mapping fails closed without a role map or with unmapped ids.
+	connRaw := filepath.Join(memFixtureHome(), "records", memFixtureA, "connectivity.json")
+	code, _, _, _ = add("connectivity-readback", readTestFileString(t, connRaw), "--id", "ev:conn-nomap")
+	if code == 0 {
+		t.Fatal("connectivity-readback without role-map should fail")
+	}
+	badMap := writeRaw("role-bad.json", `{"schemaVersion":1,"components":{"ldo":"ldo"},"nets":{"pwr:3v3":"pwr:3v3","pwr:gnd":"pwr:gnd","sig:vin":"sig:vin"}}`)
+	code, _, _, _ = add("connectivity-readback", readTestFileString(t, connRaw), "--id", "ev:conn-badmap", "--role-map", badMap)
+	if code == 0 {
+		t.Fatal("unmapped connectivity components should fail")
+	}
+	badMapJSON := writeRaw("role-bad.json", `{not json`)
+	if code, _, _, _ := add("drc", `{"passed":true}`, "--id", "ev:drc-rolemap", "--role-map", badMapJSON); code == 0 {
+		t.Fatal("invalid role-map JSON should fail")
+	}
+	goodMap := writeRaw("role-good.json", `{
+	  "schemaVersion": 1,
+	  "components": {"ldo": "ldo", "cin": "cin", "cout": "cout"},
+	  "nets": {"pwr:3v3": "pwr:3v3", "pwr:gnd": "pwr:gnd", "sig:vin": "sig:vin"}
+	}`)
+	code, src, _, _ = add("connectivity-readback", readTestFileString(t, connRaw), "--id", "ev:conn-ok", "--role-map", goodMap)
+	if code != 0 {
+		t.Fatalf("valid connectivity mapping failed: %v", src)
+	}
+	if src["result"] != "pass" || src["roleMapSha256"] == "" {
+		t.Fatalf("connectivity source missing pass/roleMapSha256: %v", src)
+	}
+	csum := src["summary"].(map[string]any)
+	if csum["mapped"] != true || csum["componentCount"].(float64) != 3 || csum["netCount"].(float64) != 3 || csum["pinNetCount"].(float64) != 7 {
+		t.Fatalf("connectivity summary wrong: %v", csum)
+	}
+	if fmt.Sprint(csum["componentRoles"]) != "[cin cout ldo]" {
+		t.Fatalf("mapped component roles wrong: %v", csum["componentRoles"])
+	}
+	// Captured connectivity machine file contains normalized role/slot view and
+	// no geometry fields.
+	machinePath := filepath.Join(capDir, filepath.FromSlash(src["summaryFile"].(string)))
+	machineRaw, err := os.ReadFile(machinePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(machineRaw), `"normalized"`) || strings.Contains(string(machineRaw), "primitiveId") {
+		t.Fatalf("machine summary missing normalized role view: %s", machineRaw)
+	}
+	// Failed mapping did not append sources.
+	capDoc, err := memoryReadCapture(capDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range capDoc.Sources {
+		if s.ID == "ev:conn-nomap" || s.ID == "ev:conn-badmap" || s.ID == "ev:drc-rolemap" {
+			t.Fatalf("failed capture add still appended source %s", s.ID)
+		}
+	}
+}
+
+func readTestFileString(t *testing.T, path string) string {
+	t.Helper()
+	return string(readTestFile(t, path))
+}
+
+func TestMemoryAutoUsageEvents(t *testing.T) {
+	home := t.TempDir()
+	copyDirForTest(t, filepath.Join(memFixtureHome(), "evidence"), filepath.Join(home, "evidence"))
+	copyDirForTest(t, filepath.Join(memFixtureHome(), "records"), filepath.Join(home, "records"))
+	reqGood := filepath.Join(memFixtureQueries(), "req_ldo_3v3.json")
+	reqBad := filepath.Join(memFixtureQueries(), "req_unrelated_5v.json")
+	if code, out, _ := runMemoryCLI(t, home, "match", "--requirements", reqGood, "--json"); code != 0 {
+		t.Fatalf("match good failed: %s", out)
+	}
+	if code, out, _ := runMemoryCLI(t, home, "match", "--requirements", reqBad, "--json"); code != 0 {
+		t.Fatalf("match bad failed: %s", out)
+	}
+	outPlan := filepath.Join(t.TempDir(), "plan.json")
+	if code, out, _ := runMemoryCLI(t, home, "reuse-plan", "--memory", memFixtureA, "--unit", "ldo-3v3",
+		"--requirements", reqGood, "--bindings", filepath.Join(memFixtureQueries(), "bindings_ldo.json"),
+		"--out", outPlan, "--json"); code != 0 {
+		t.Fatalf("reuse-plan failed: %s", out)
+	}
+	if code, out, _ := runMemoryCLI(t, home, "show", memFixtureA, "--unit", "ldo-3v3", "--json"); code != 0 {
+		t.Fatalf("show unit failed: %s", out)
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "ledger", "usage.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("auto usage lines=%d want 4:\n%s", len(lines), raw)
+	}
+	events := []map[string]any{}
+	for _, line := range lines {
+		var ev map[string]any
+		if err := json.Unmarshal([]byte(line), &ev); err != nil {
+			t.Fatalf("invalid usage line: %v: %s", err, line)
+		}
+		if ev["kind"] != "usage" || ev["schemaVersion"].(float64) != 1 || ev["id"] == "" || ev["at"] == "" {
+			t.Fatalf("usage envelope wrong: %v", ev)
+		}
+		events = append(events, ev)
+	}
+	if events[0]["event"] != "match" || events[0]["noMatch"] != false || len(string(events[0]["querySha256"].(string))) != 64 {
+		t.Fatalf("first match event wrong: %v", events[0])
+	}
+	if fmt.Sprint(events[0]["candidates"]) != "["+memFixtureA+"#ldo-3v3 "+memFixtureB+"#ldo-3v3-lownoise]" {
+		t.Fatalf("match candidates wrong: %v", events[0]["candidates"])
+	}
+	if events[1]["event"] != "match" || events[1]["noMatch"] != true {
+		t.Fatalf("negative match event wrong: %v", events[1])
+	}
+	if events[2]["event"] != "candidate-adopted" || events[2]["memoryId"] != memFixtureA || events[2]["unitId"] != "ldo-3v3" ||
+		events[2]["verdict"] != "compatible-with-adaptations" || len(events[2]["reusePlanSha256"].(string)) != 64 {
+		t.Fatalf("adopted event wrong: %v", events[2])
+	}
+	if events[3]["event"] != "candidate-shown" || events[3]["memoryId"] != memFixtureA || events[3]["unitId"] != "ldo-3v3" {
+		t.Fatalf("shown event wrong: %v", events[3])
+	}
+	// Auto events never copy raw requirement text, paths or private identities.
+	if strings.Contains(string(raw), "需要 3.3V") || strings.Contains(string(raw), "constraints") || strings.Contains(string(raw), home) {
+		t.Fatalf("usage ledger leaked requirement/path data:\n%s", raw)
+	}
+	// The checked-in fixture home must never receive ledger output.
+	if _, err := os.Stat(filepath.Join(memFixtureHome(), "ledger")); !os.IsNotExist(err) {
+		t.Fatalf("tests polluted checked-in fixture home ledger: %v", err)
+	}
+}
+
+func TestMemoryBuiltinCuratedLibraryLoading(t *testing.T) {
+	recSrc := filepath.Join(memFixtureHome(), "records", memFixtureA)
+	buildFS := func(withAttestation bool) fstest.MapFS {
+		mfs := fstest.MapFS{}
+		err := filepath.WalkDir(recSrc, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(recSrc, path)
+			if err != nil {
+				return err
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			mfs[memFixtureA+"/"+filepath.ToSlash(rel)] = &fstest.MapFile{Data: raw}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !withAttestation {
+			return mfs
+		}
+		att := map[string]any{
+			"schemaVersion": 1, "curator": "maintainer", "reviewRef": "fixture-review",
+			"reviewedAt": "2026-12-26T00:00:00Z", "sourceRecordId": memFixtureA,
+			"sourceVersion": "1.22.0-fixture", "reviewedSha256": memFixtureSemanticA,
+			"notes": "synthetic test attestation",
+		}
+		attRaw, _ := json.MarshalIndent(att, "", "  ")
+		attRaw = append(attRaw, '\n')
+		mfs[memFixtureA+"/attestation.json"] = &fstest.MapFile{Data: attRaw}
+		var manifest map[string]any
+		if err := json.Unmarshal(mfs[memFixtureA+"/manifest.json"].Data, &manifest); err != nil {
+			t.Fatal(err)
+		}
+		manifest["auxiliary"].(map[string]any)["attestation"] = map[string]any{
+			"file": "attestation.json", "sha256": memorySHA256Hex(attRaw),
+		}
+		patched, _ := json.MarshalIndent(manifest, "", "  ")
+		mfs[memFixtureA+"/manifest.json"] = &fstest.MapFile{Data: append(patched, '\n')}
+		return mfs
+	}
+
+	// Without local blobs, only builtin origin + valid attestation grants attested.
+	emptyEvidence := t.TempDir()
+	recs := memoryLoadBuiltinRecordsFromFS(buildFS(true), emptyEvidence)
+	if len(recs) != 1 {
+		t.Fatalf("builtin curated records loaded=%d want 1", len(recs))
+	}
+	rec := recs[0]
+	if rec.Manifest.ID != memFixtureA || rec.Origin != designmemory.OriginBuiltin ||
+		rec.EvidenceBasis != designmemory.EvidenceAttested || !rec.Validation.Valid ||
+		rec.Validation.Path != "embedded://"+memFixtureA {
+		t.Fatalf("builtin curated record wrong: origin=%s basis=%s valid=%v dir=%s",
+			rec.Origin, rec.EvidenceBasis, rec.Validation.Valid, rec.Dir)
+	}
+	// Without attestation an embedded record cannot satisfy evidence in a trusted
+	// origin with missing local blobs, so it is skipped by the loader.
+	if got := memoryLoadBuiltinRecordsFromFS(buildFS(false), emptyEvidence); len(got) != 0 {
+		t.Fatalf("unattested builtin record loaded: %d", len(got))
+	}
+	// The real embedded library currently contains only README/restricted
+	// entries and must not be polluted with synthetic fixtures.
+	if got := memoryLoadBuiltinRecords(emptyEvidence); len(got) != 0 {
+		t.Fatalf("embedded curated library unexpectedly contains records: %d", len(got))
 	}
 }
 

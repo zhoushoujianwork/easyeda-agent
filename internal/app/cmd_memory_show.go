@@ -52,6 +52,9 @@ attestation) or --unit for one unit from units.json.`,
 				}
 				for _, u := range unitsDoc.Units {
 					if u.ID == unitID {
+						memoryRecordUsageAuto("candidate-shown", map[string]any{
+							"memoryId": rec.Manifest.ID, "unitId": unitID,
+						})
 						if flags.json {
 							return memoryWriteJSON(stdout, map[string]any{
 								"schemaVersion": 1, "id": rec.Manifest.ID, "unit": u,

@@ -61,8 +61,9 @@ easyeda <domain> <action> [flags]
 typed action、不调用 daemon/连接器、不写工程；`reuse-plan` 只产出计划数据，写入仍走现有授权与
 typed 流程。**已实现离线子集**：`schema`、`validate`、`search`、`match`、`show`、
 `reuse-plan`（另有 `--facts`、`--trusted-library`、`reuse-plan --stage`、`match --exit-code` 等
-PoC 参数），以及 `capture init/add`、`seal`、`outcome record/audit`、`usage record` 离线平台闭环；
-真实轨迹/现场实验、自动使用观测埋点与 P2 命令仍为 planned。目标命令范围：
+PoC 参数），`capture init/add`（摘要与 `--role-map`）、`seal`、`outcome record/audit`、`usage record`
+离线平台闭环，以及 match/reuse-plan/show/outcome 自动使用事件；公开 Skill 已接入离线参考，内置
+精选库当前为空。真实轨迹/现场实验与 P2 命令仍为 planned。目标命令范围：
 
 ```text
 easyeda memory schema [target-facts|predicates|requirements|selection|connectivity|layout-plan|routing|readback-diff|units|reuse|decisions|pitfalls]

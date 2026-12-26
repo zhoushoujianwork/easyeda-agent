@@ -6,9 +6,11 @@
 状态：**v0.1 方案冻结（2026-12-26）**。P0 核心接口已落在纯离线 Go 包
 `internal/designmemory`（用 `go test ./internal/designmemory/` 验证）；第 2 步离线 PoC 的
 `easyeda memory schema|validate|search|match|show|reuse-plan` 已实现并有合成 fixture 与自动测试；
-第 3 步平台闭环的离线部分 `capture init/add`、`seal`、`outcome record/audit`、`usage record`
-已实现。真实轨迹现场复用、价值对照实验、自动使用观测埋点、持久索引、导出导入等仍未实施；
-文中标为 planned/P2 的命令不是当前可用命令。
+第 3 步平台闭环的离线部分 `capture init/add`（关键摘要解析、`--role-map` 映射）、`seal`、
+`outcome record/audit`、`usage record` 与自动使用事件已实现；内置精选库只读加载/信任边界已实现
+（`data/` 目前为空，只含说明），公开 Skill 已接入离线 PoC 参考。真实轨迹现场复用、价值对照实验
+待现场执行（见[现场 Pilot 运行手册](design-memory-pilot.md)）；持久索引、导出导入等仍属 P2，
+标为 planned/P2 的命令不是当前可用命令。
 
 ## P0 接口定稿（v0.1 冻结）
 
@@ -174,7 +176,7 @@ EDA 证据**）：
 | 命令 | 实现要点 |
 |---|---|
 | `easyeda memory capture init --out <dir> [--title]` | 拒绝非空目标目录；生成 `capture.json`、`raw/`、`machine/` 与 `notes/` 模板（六阶段 + units/decisions/pitfalls/reuse） |
-| `easyeda memory capture add --capture <dir> --kind <kind> --file <file> [--id] [--result] [--tool-version k=v]` | 校验 kind/result；复制原件到 `raw/`；按字节 SHA-256 生成 proof；更新 `capture.json.sources`；自动 ID `ev:<kind>-NNN` |
+| `easyeda memory capture add --capture <dir> --kind <kind> --file <file> [--id] [--result] [--tool-version k=v] [--role-map <file>]` | 校验 kind/result；复制原件到 `raw/`；按字节 SHA-256 生成 proof；更新 `capture.json.sources`；自动 ID `ev:<kind>-NNN`；解析关键字段生成 `machine/<id>.json` 摘要（`save`/`reload` 非 `saved:true`/`completed:true` 强制 `incomplete`，`diff`/`drc`/`layout-check`/`visual-check` 失败强制 `fail`，`lib-readback` 提取 part/库身份/引脚数等）；`connectivity-readback` 必须提供封闭 schema 的 `--role-map`，按器件/网络映射为角色/槽位视图并写回 `machine/<id>.json.normalized`，未映射 ID fail-closed；`--role-map` 用于其他 kind 时只校验可读 JSON 并记录哈希 |
 | `easyeda memory seal --from <capture-dir> [--out <record-dir>] [--allow-partial] [--json]` | 加载 notes 并校验顶层 schema；将证据原件复制进本地 `evidence/<sha256>`；按证据推导六阶段状态与 recordStatus（不从自报状态升级）；计算 content ID；临时目录写入后自校验 `validate` 再原子改名；默认写入本地库 `records/<id>`；同内容重复封存幂等，冲突目标拒绝；缺少阶段时无 `--allow-partial` 报错 |
 | `easyeda memory outcome record --reuse <reuse.json> --result success\|failed\|aborted --stage <stage> [--attribution] [--failure-class] [--note] [--evidence]` | 读复用计划生成 `suggestedAttribution`（如 incompatible→target-mismatch、compatible 后执行失败→record-defect 候选）；显式 attribution 记为 `confirmed/overridden`，省略时对明确建议 auto-confirmed，否则 unknown；追加 `ledger/outcomes.jsonl`；证据文件只记 `sha256:` 哈希 |
 | `easyeda memory outcome audit --outcome <id> --attribution <attr>` | 定位原 outcome 行并追加 `kind:"correction"` 更正行，不改写旧行；未知 outcome 报错 |
@@ -185,10 +187,22 @@ EDA 证据**）：
 封存不完整记录、outcome 自动/显式归因、audit 追加更正、usage 事件等测试。fixture 仍明确是 synthetic，
 不是现场验收。
 
-**当前未做（后续步骤）**：`capture add` 当前只保存原件/哈希/元数据，未实现工具输出字段解析、摘要
-自动派生与 `--role-map` 实际映射（仅校验可读 JSON）；`match`/`reuse-plan` 不自动写 usage 事件（需
-显式 `usage record`，避免离线 PoC 污染库目录）；无真实 EDA 轨迹、价值对照实验、Skill 接入与公开
-精选库。
+**自动使用观测**：`match` 自动追加 `match`（含 `querySha256`、`noMatch`、候选 `memoryId#unitId`），
+`reuse-plan` 为每个写出单元追加 `candidate-adopted`（含 `reusePlanSha256`、`verdict`），`show --unit`
+追加 `candidate-shown`，`outcome record` 追加 `outcome-recorded`；这些事件 best-effort 写入本地
+`ledger/usage.jsonl`，不保存需求原文/路径/工程身份，不参与排序，且自动测试默认复制 fixture 到临时
+home，避免污染仓库 testdata。
+
+**精选库与 Skill 接入（本轮部分完成）**：`internal/designmemory/builtin.go` 通过 `go:embed data`
+提供只读内置精选库加载；`internal/designmemory/data/` 目前只有说明文件（**空精选库**，合成 fixture
+永不进入）；内置来源只有带有效 `attestation.json` 且无本地 blob 的记录才可按 `attested` 加载，
+`memoryLoadBuiltinRecordsFromFS` 已用 `fstest.MapFS` 测试加载/拒绝逻辑。公开 Skill 新增
+`.agents/skills/easyeda-agent/references/design-memory.md` 并在 `SKILL.md` 工作循环与任务表路由，
+明确它是离线 PoC、`no-match`/`incompatible` 回归正常流程、`guidance` 不替代回读验收。
+
+**仍待现场执行**：真实 EDA 轨迹、ESP32-S3 标准工作流对照实验需已连接的 Web EDA/daemon 与真实工程，
+当前环境 `easyeda health` 无可用 daemon 窗口，未伪造现场结果；操作顺序见
+[设计记忆现场 Pilot 运行手册](design-memory-pilot.md)。
 
 ## 存储与目录
 

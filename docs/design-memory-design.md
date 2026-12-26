@@ -10,8 +10,10 @@
 由纯离线 Go 包 `internal/designmemory` 的类型、校验函数与单测定稿（受控 target facts、类型化谓词、
 按阶段 verdict、`attested` 信任边界、规范化内容 ID，见详细稿“P0 接口定稿”）；第 2 步离线 PoC 的
 `easyeda memory schema|validate|search|match|show|reuse-plan` 已实现并有合成 fixture；第 3 步离线
-闭环 `capture init/add`、`seal`、`outcome record/audit`、`usage record` 也已实现。真实 EDA 轨迹、
-价值对照实验、自动使用观测埋点、持久索引、导出导入等仍未实施，未实现内容不在当前可用清单内。
+闭环 `capture init/add`（关键摘要解析、`--role-map` 映射）、`seal`、`outcome record/audit`、
+`usage record` 与自动使用观测已实现；内置精选库仅预留空目录和只读加载/信任测试（暂无真实精选记录），
+公开 Skill 已接入离线 PoC 参考。真实 EDA 轨迹与 ESP32-S3 标准工作流对照实验待现场执行，见
+[现场 Pilot 运行手册](design-memory-pilot.md)；持久索引与导出导入仍属 P2。
 
 ## 现状与缺口
 
@@ -250,8 +252,9 @@
 全部离线，不调用 daemon、连接器或 EDA 动作；`reuse-plan` 只产出计划数据，不写工程。
 当前已实现第 2 步 PoC 子集：`schema`、`validate`、`search`、`match`、`show`、`reuse-plan`（含
 `--facts`、`--trusted-library`、`--stage`、`--exit-code` 等 PoC 参数），以及第 3 步离线平台闭环：
-`capture init/add`、`seal`、`outcome record/audit`、`usage record`。真实 EDA 轨迹、价值对照实验、
-自动使用观测埋点与 P2 命令仍未实施，见详细稿“第 2/3 步离线实现”。
+`capture init/add`（摘要解析与 `--role-map`）、`seal`、`outcome record/audit`、`usage record` 与
+自动使用事件。内置精选库当前为空（只含说明文件，接入只读加载/信任测试），真实 EDA 轨迹与价值
+对照实验待现场执行（见[现场 Pilot 运行手册](design-memory-pilot.md)）；P2 命令仍未实施。
 
 ```sh
 # MVP：模板与采集 → 封存 → 校验 → 检索/记忆卡 → 复用计划 → 结果台账
@@ -297,13 +300,14 @@ easyeda memory purge ...                          # 证据库清理/配额与墓
 2. **手工 fixture 离线 PoC（已完成）**：实现并验证 `memory schema`、`validate`、`search`、`match`、
    `show`、`reuse-plan`；合成 fixture 位于 `internal/app/testdata/design-memory/`（两条模块记录、
    正/负标注 `cases.json` 与查询/bindings），自动测试见 `cmd_memory_test.go`；仍不建采集平台。
-3. **平台闭环离线部分（已完成）**：实现 `capture init/add`、`seal`、独立证据库写入、自校验记录、
-   `outcome record/audit`、`usage record`，并以合成 fixture 走通 capture → seal → validate → match →
-   reuse-plan → outcome/usage 离线链路；仍不解析工具输出字段、不自动写 usage。下一步是真实轨迹与
-   价值验证：用 ESP32-S3 最小点灯板和经验证模块跑通 2–3 条完整 `live-verified` 轨迹，按“价值验证与
-   实验门槛”以现有标准工作流为基线做对照，覆盖对抗性负例；未达门槛先修设计/场景，不进公开库。
-   Skill 与精选库只在验证有效后加入，精选库需两次独立成功（或独立复核）且脱敏审阅；P2 项按真实
-   需要再逐项启动。
+3. **平台闭环离线部分（已完成）**：实现 `capture init/add`（关键输出摘要、`--role-map` 归一化）、
+   `seal`、独立证据库写入、自校验记录、`outcome record/audit`、`usage record` 与 match/reuse-plan/
+   show/outcome 自动使用事件，并以合成 fixture 走通 capture → seal → validate → match → reuse-plan
+   → outcome/usage 离线链路。内置精选库加载与信任边界已实现但目录为空（合成 fixture 永不进入），
+   公开 Skill 已接入离线 PoC 参考。下一步是现场执行：按
+   [现场 Pilot 运行手册](design-memory-pilot.md)用 ESP32-S3 最小点灯板跑通 2–3 条完整 `live-verified`
+   轨迹并做标准工作流对照，未达门槛先修设计/场景，不进公开库；精选记录需两次独立成功（或独立
+   复核）且脱敏审阅；P2 项按真实需要再启动。
 
 验收分两层：
 

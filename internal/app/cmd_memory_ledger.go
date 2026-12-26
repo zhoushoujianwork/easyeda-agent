@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -53,6 +54,34 @@ func jsonMarshalCompactNoEscape(v any) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// memoryRecordUsageAuto appends a best-effort local observation event. It is
+// intentionally non-fatal for read-only planning/search commands and never
+// stores project identities, paths or raw requirement text.
+func memoryRecordUsageAuto(event string, fields map[string]any) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	idParts := []any{now, event}
+	line := map[string]any{
+		"schemaVersion": 1,
+		"kind":          "usage",
+		"at":            now,
+		"event":         event,
+	}
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if k == "schemaVersion" || k == "kind" || k == "id" || k == "at" || k == "event" {
+			continue
+		}
+		line[k] = fields[k]
+		idParts = append(idParts, fields[k])
+	}
+	line["id"] = memoryNewLedgerID("use_", idParts...)
+	_ = memoryAppendLedger("usage.jsonl", line)
 }
 
 func memoryNewLedgerID(prefix string, parts ...any) string {
@@ -252,6 +281,13 @@ stored only as sha256 references; no project UUID or raw text is written.`,
 			if err := memoryAppendLedger("outcomes.jsonl", line); err != nil {
 				return err
 			}
+			memoryRecordUsageAuto("outcome-recorded", map[string]any{
+				"outcomeId": line.ID,
+				"memoryId":  line.RecordID,
+				"unitIds":   line.UnitIDs,
+				"result":    line.Result,
+				"stage":     line.Stage,
+			})
 			if jsonOut {
 				return memoryWriteJSON(stdout, line)
 			}

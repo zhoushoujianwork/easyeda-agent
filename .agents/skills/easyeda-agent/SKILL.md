@@ -22,6 +22,8 @@ metadata:
 3. 保留原始快照，核实真实库身份、完整引脚、网络、NC、几何与规则；未知不能当作空或 NC。
 4. 在源副本中明确连接、核心外围归属、单位与约束，生成候选并检查和预览。
    求解器、样例或模型生成的数据均须满足[数据契约](references/schematic-data.md#数据驱动架构基准)；不强制某个求解器。
+   有新任务时可先按[设计记忆](references/design-memory.md)离线检索模块/决策单元；没有匹配（`no-match`）或
+   `incompatible` 时照常生成，`guidance` 只是参考，不能替代真实连接、几何、保存重载与回读证据。
 5. 用当前 `--help` / `easyeda actions` 核对接口，从新鲜快照生成计划，支持 dry-run 时先检查。
    仅经 Cobra 子命令、typed action 或 `easyeda apply` 写入；同一窗口的调用串行执行。
    手写 playbook 的字段、`$.` 断言/捕获路径与判定式写法见 `easyeda sch apply --help`，先 `--dry-run` 校验。
@@ -80,6 +82,7 @@ metadata:
 | 连接、升级或保存异常 | [环境配置](references/environment-setup.md)、[Action 边界](references/actions.md) |
 | 原始文档源码探针 | [源码读取与同源回写](references/document-source.md)；不接受任意新源码替代设计接口 |
 | 复用案例与历史限制 | [样例索引](references/examples/index.md)；旧案例仅适用于其记录的范围 |
+| 复用/沉淀模块与设计经验（离线 PoC） | [设计记忆](references/design-memory.md)；先 `easyeda memory match`，`no-match` 或 `incompatible` 时照常从零设计，guidance 不替代回读验收 |
 
 ## 验证与维护
 
