@@ -1060,7 +1060,7 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			}
 			renderZoneArrange(out, stdout)
 			if outPath != "" {
-				fmt.Fprintf(stdout, "方案已写入 %s(只规划,画布未改,不算完成紧凑布局)\n", outPath)
+				fmt.Fprintf(stdout, "方案已写入 %s(只规划,画布未改)\n", outPath)
 				if out.Verdict == "pass" && out.ApplyRefusal == "" {
 					fmt.Fprintf(stdout, "下一步 → 落地:%s\n  不落地就在总结里写明原因\n", zaApplyCommand(autoGroup, zaDecoupleModeOf(decouple, decoupleAll), groupsPath, outPath))
 				}
@@ -1095,11 +1095,6 @@ A4-only:装不下的出路是收敛或 ` + "`sch page-new`" + ` 拆页,不建议
 			if aerr == nil || strings.HasPrefix(aerr.Error(), "断言③红") {
 				if rerr := registerZoneArrangeAutoGroups(pinnedCfg, win, docUUID, out, stdout); rerr != nil {
 					fmt.Fprintf(stderr, "⚠ 页面已落地并保存,但自动分组没有登记成功(%v)—— 用 `sch group create` 补登\n", rerr)
-				}
-			}
-			if aerr == nil {
-				if rerr := recordSchCompacted(pinnedCfg, win); rerr != nil {
-					fmt.Fprintf(stderr, "⚠ 页面已落地并保存,但没记下「本页已紧凑布局」(%v)—— sch save / sch check 仍会提示,可忽略\n", rerr)
 				}
 			}
 			return aerr

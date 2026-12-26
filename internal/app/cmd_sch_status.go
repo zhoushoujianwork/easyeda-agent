@@ -30,8 +30,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/zhoushoujianwork/easyeda-agent/internal/workflow"
 )
 
 // schPageFacts 是一页的活体事实。全部只读;读不到的字段留零值并把 Err 填上,
@@ -46,10 +44,6 @@ type schPageFacts struct {
 	Wires     int    `json:"wires"`
 	Groups    int    `json:"groups"`
 	Frames    int    `json:"frames"`
-	// CompactPending: the page still owes the close-out compaction (sch
-	// zone-arrange --apply, or a written sch compact-waive); same rule as
-	// sch check's compact-layout-pending. Only meaningful when Reachable.
-	CompactPending bool `json:"compactPending"`
 
 	Err string `json:"error,omitempty"`
 	// WiresErr 单独记:导线读失败与「真的没有导线」是两件事,合成 0 就会把
@@ -374,11 +368,6 @@ func collectSchPageFacts(cfg *appConfig, window, docUUID, name string, st *pcbSt
 		}
 	}
 	f.Wires = len(buildWireSegments(res.Result))
-	var rec *workflow.SchCompacted
-	if st != nil {
-		rec = st.SchCompactedByPage[docUUID]
-	}
-	f.CompactPending = schCompactOwed(rec, schPartSet(comps))
 	return f
 }
 

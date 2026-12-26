@@ -28,7 +28,7 @@ func TestZoneArrangeMarkedBranch(t *testing.T) {
 			if kind == "netlabel" {
 				want = "netlabel" // 原有覆盖检查先拒绝这种标记。
 			}
-			if out.Verdict != "pass" || !strings.Contains(out.ApplyRefusal, want) || schCompactWaiveRefusal(out, nil) != "" {
+			if out.Verdict != "pass" || !strings.Contains(out.ApplyRefusal, want) {
 				t.Fatalf("verdict=%s refusal=%q", out.Verdict, out.ApplyRefusal)
 			}
 			out.ApplyRefusal = ""
