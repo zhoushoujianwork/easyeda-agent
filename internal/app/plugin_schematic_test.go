@@ -105,3 +105,43 @@ func TestPluginSchematic(t *testing.T) {
 	circuit["components"] = []any{strings.Repeat("a", 65000)}
 	run(0, pluginObject{}, "budget")
 }
+
+func TestPluginSchematicPendingIDs(t *testing.T) {
+	q := schematicQuery{document: "d", section: "components", limit: 1}
+	reads := 0
+	id := ""
+	read := func(action string, _ pluginObject) (pluginObject, error) {
+		if action == "document.current" {
+			return pluginObject{"uuid": "d", "documentType": "schematic", "parentProjectUuid": "p"}, nil
+		}
+		reads++
+		row := pluginObject{"componentType": "part", "uniqueId": id}
+		id = "assigned"
+		return pluginObject{"components": []any{row, "R2"}, "nets": []any{}, "floatingPins": []any{}}, nil
+	}
+	first, err := readSchematic(q, read)
+	if err != nil || reads != 2 || first["components"].([]any)[0].(pluginObject)["uniqueId"] != "assigned" {
+		t.Fatal(first, reads, err)
+	}
+	q.snapshot = first["nextSnapshot"].(string)
+	q.offset = 1
+	if _, err = readSchematic(q, read); err != nil || reads != 3 {
+		t.Fatal(reads, err)
+	}
+	// An empty ID after a cursor was issued must still invalidate the read.
+	id = ""
+	if _, err = readSchematic(q, read); err == nil || reads != 4 {
+		t.Fatal(reads, err)
+	}
+	q.offset = 0
+	id = ""
+	if _, err = readSchematic(q, read); err == nil || reads != 5 {
+		t.Fatal(reads, err)
+	}
+	q.snapshot = ""
+	q.limit = 2
+	id = ""
+	if _, err = readSchematic(q, read); err != nil || reads != 6 {
+		t.Fatal(reads, err)
+	}
+}
