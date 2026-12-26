@@ -26,7 +26,7 @@ sch wire|sch netflag|sch no-connect|sch prim-delete|sch save|sch export-image|sc
 lib search|lib by-lcsc|lib device get|lib symbol get|lib footprint get
 pcb docs|pcb new-board|pcb board-info|pcb list|pcb add-component|pcb modify|pcb delete
 pcb stackup|pcb stackup show|pcb stackup set
-pcb config|pcb config get|pcb config track|pcb config clearance|pcb config via|pcb config bind
+pcb config|pcb config get|pcb config track|pcb config clearance|pcb config via|pcb config bind|pcb config net-color
 pcb drc-rules-set|pcb outline-set|pcb outline-get|pcb outline-clear|pcb track|pcb track-list
 pcb track-delete|pcb via|pcb via-list|pcb via-delete|pcb region
 pcb region create|pcb region list|pcb region delete|pcb pour|pcb pour-list|pcb pour-delete
@@ -37,6 +37,7 @@ bom export|web reload|audit cost
 SIGNATURES = {
     "project find": ("--name", "--team", "--window", "--timeout"),
     "sch list": ("--include-wires", "--include-page-primitives", "--project", "--doc"),
+    "pcb config net-color": ("--role", "--net", "--color", "--dry-run"),
     "pcb delete": ("--ids", "--project", "--doc"),
     "web reload": ("--project", "--doc", "--timeout"),
 }
