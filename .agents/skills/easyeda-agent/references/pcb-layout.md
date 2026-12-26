@@ -1,5 +1,7 @@
 # EasyEDA PCB — 摆放 / 同步 / 板框
 
+同页多项调整时，先向 command_guide 查询 `pcb modify`，按对应 `items[].batchPlan` 生成小批次。器件移动保留 pcb modify 的分组检查，patch 是 JSON 字符串，按锚点定位，不拆分刚性组。只合并同一快照的已知改动，先预检、再按宿主审批执行。遇错先回读部分结果，不重放。保存重载后逐项复核，并比较 DRC 与检查警告。
+
 > 从 [`pcb.md`](pcb.md) 拆出(RFC #178):原理图→PCB 同步、器件 CRUD、布局调整(align/distribute/
 grid-snap/分档摆放)、板框、自动布局。入口与 guardrails 仍在 `pcb.md` —— **先读它**,再按需读本文件。
 布局的**规范判据**(为什么这么摆)在 [`pcb-layout-conventions.md`](pcb-layout-conventions.md),本文件是**命令**。
