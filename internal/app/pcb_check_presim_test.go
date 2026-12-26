@@ -646,6 +646,179 @@ func TestPresimNetReferenceDomains(t *testing.T) {
 	}
 }
 
+func TestPresimNetDomainPatternsAndAliases(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, net string
+		want         bool
+	}{
+		{"EL_CH*", "EL_CH1_P", true},
+		{"EL_CH*", "el_ch16_n", true},
+		{"EL_CH*", "BIAS_DRV12", false},
+		{"*_N", "EL_CH1_N", true},
+		{"*_N", "EL_CH1_P", false},
+		{"A*C*E", "abcde", true},
+		{"A*C*E", "abce", true},
+		{"A*C*E", "abde", false},
+		{"*", "ANY", true},
+		{"", "ANY", false},
+		{"EL_CH?", "EL_CH1", false},
+	} {
+		if got := presimNetPatternMatch(tc.pattern, tc.net); got != tc.want {
+			t.Errorf("presimNetPatternMatch(%q, %q)=%v want %v", tc.pattern, tc.net, got, tc.want)
+		}
+	}
+	cfg := defaultPcbPreSimConfig()
+	cfg.NetReferenceDomains = map[string][]string{
+		"*":       {"GND"},
+		"SIG_*":   {"AGND"},
+		"SIG_AN*": {"AGND", "VSS"},
+	}
+	allowed, scope, key := presimEffectiveReferenceNets("SIG_ANALOG", cfg)
+	if scope != "net-domain" || key != "SIG_AN*" || len(allowed) != 2 || allowed[1] != "VSS" {
+		t.Fatalf("most-specific wildcard resolution wrong: refs=%v scope=%s key=%s", allowed, scope, key)
+	}
+	cfg.NetReferenceDomains["sig_analog"] = []string{"GND"}
+	allowed, scope, key = presimEffectiveReferenceNets("SIG_ANALOG", cfg)
+	if scope != "net-domain" || key != "sig_analog" || len(allowed) != 1 || allowed[0] != "GND" {
+		t.Fatalf("case-insensitive exact domain must beat patterns: refs=%v scope=%s key=%s", allowed, scope, key)
+	}
+	cfg.NetReferenceDomains = map[string][]string{"SIG_*": {"AGND"}}
+	cfg.ReferenceNets = []string{"VSS"}
+	allowed, scope, key = presimEffectiveReferenceNets("OTHER", cfg)
+	if scope != "global-filter" || key != "" || len(allowed) != 1 || allowed[0] != "VSS" {
+		t.Fatalf("non-matching domain should fall back to global filter: refs=%v scope=%s key=%s", allowed, scope, key)
+	}
+	if _, err := parsePcbPreSimConfig([]byte(`{"referenceNets":["VSS"],"netReferenceDomains":{"EL_CH*":["AGND","VSS"]}}`)); err != nil {
+		t.Fatalf("wildcard domain / VSS alias config rejected: %v", err)
+	}
+}
+
+func TestPresimNetReferenceDomainsWildcardReport(t *testing.T) {
+	in := presimTestInput()
+	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
+	in.PouredFillsKnown = true
+	in.GNDFills = []pcbCopperArea{
+		presimRectArea("agnd-cover", "AGND", 2, -50, -50, 300, 50),
+		presimRectArea("gnd-cover", "GND", 2, -50, 150, 300, 250),
+	}
+	in.Tracks = []pcbTrack{
+		trk("a", "SIG_ANALOG", 1, 0, 0, 400, 0),
+		trk("b", "SIG_DIGITAL", 1, 0, 200, 500, 200),
+	}
+	for i := range in.Tracks {
+		in.Tracks[i].Width = 4
+	}
+	cfg := defaultPcbPreSimConfig()
+	cfg.NetReferenceDomains = map[string][]string{
+		"SIG_*":       {"AGND"},
+		"SIG_DIGITAL": {"GND"},
+		"NO_SUCH_*":   {"GND"},
+	}
+	in.Config = cfg
+	rep := buildPcbPreSimReport(in)
+	fs := presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 2 {
+		t.Fatalf("want 2 findings with wildcard domains, got %+v", fs)
+	}
+	byNet := map[string]pcbCheckFinding{}
+	for _, f := range fs {
+		byNet[f.Net] = f
+	}
+	if run := byNet["SIG_ANALOG"].Evidence["maxUncoveredRunMil"].(float64); run < 99.9 || run > 100.1 {
+		t.Fatalf("SIG_ANALOG wildcard AGND gap=%.2f want 100", run)
+	}
+	if run := byNet["SIG_DIGITAL"].Evidence["maxUncoveredRunMil"].(float64); run < 199.9 || run > 200.1 {
+		t.Fatalf("SIG_DIGITAL exact GND gap=%.2f want 200", run)
+	}
+	if ev := byNet["SIG_ANALOG"].Evidence; ev["referenceNetScope"] != "net-domain" || ev["referenceDomainKey"] != "SIG_*" {
+		t.Fatalf("wildcard evidence wrong: %+v", ev)
+	}
+	if ev := byNet["SIG_DIGITAL"].Evidence; ev["referenceNetScope"] != "net-domain" || ev["referenceDomainKey"] != "SIG_DIGITAL" {
+		t.Fatalf("exact domain evidence wrong: %+v", ev)
+	}
+	if !strings.Contains(strings.Join(rep.Limitations, " "), `netReferenceDomains["NO_SUCH_*"] pattern matches no board net`) {
+		t.Fatalf("missing absent pattern limitation: %v", rep.Limitations)
+	}
+}
+
+func TestPresimVSSAliasCoverage(t *testing.T) {
+	in := presimTestInput()
+	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
+	in.PouredFillsKnown = true
+	in.GNDFills = []pcbCopperArea{presimRectArea("vss-cover", "VSS", 2, -50, -50, 300, 50)}
+	in.Tracks = []pcbTrack{trk("sig", "SIG", 1, 0, 0, 500, 0)}
+	in.Tracks[0].Width = 4
+	// Default any-GND-like now includes VSS-family aliases.
+	rep := buildPcbPreSimReport(in)
+	fs := presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 1 {
+		t.Fatalf("default coverage should use VSS fill: %+v", fs)
+	}
+	if run := fs[0].Evidence["maxUncoveredRunMil"].(float64); run < 199.9 || run > 200.1 {
+		t.Fatalf("VSS default gap=%.2f want 200", run)
+	}
+	if nets := fs[0].Evidence["gndFillNets"].([]string); len(nets) != 1 || nets[0] != "VSS" {
+		t.Fatalf("VSS gndFillNets evidence wrong: %+v", nets)
+	}
+	// Explicit referenceNets filter also accepts VSS.
+	cfg := defaultPcbPreSimConfig()
+	cfg.ReferenceNets = []string{"VSS"}
+	in.Config = cfg
+	rep = buildPcbPreSimReport(in)
+	fs = presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 1 || fs[0].Evidence["referenceNetScope"] != "global-filter" {
+		t.Fatalf("VSS explicit filter wrong: %+v", fs)
+	}
+	if nets := fs[0].Evidence["referenceNets"].([]string); len(nets) != 1 || nets[0] != "VSS" {
+		t.Fatalf("VSS referenceNets evidence wrong: %+v", nets)
+	}
+}
+
+func TestParsePresimGNDFillsVSSAlias(t *testing.T) {
+	outer := pointsPolygonSource([][2]float64{{0, 0}, {100, 0}, {100, 100}, {0, 100}})
+	raw := []any{map[string]any{
+		"primitiveId": "pour-vss", "net": "AVSS", "layer": 2.0,
+		"fills": []any{
+			map[string]any{"id": "vss-solid", "fill": true, "source": outer},
+			map[string]any{"id": "vss-spoke", "fill": false, "source": outer},
+		},
+	}}
+	areas, err := parsePresimGNDFills(raw)
+	if err != nil {
+		t.Fatalf("VSS alias fill rejected: %v", err)
+	}
+	if len(areas) != 1 || areas[0].Net != "AVSS" || areas[0].ID != "vss-solid" {
+		t.Fatalf("VSS alias parsed areas wrong: %+v", areas)
+	}
+}
+
+func TestPresimBoardNetSetIncludesArcsAndPatternLimitations(t *testing.T) {
+	arcNets := presimBoardNetSet(nil, nil, []pcbArc{{ID: "a1", Net: "ARC_ONLY", Layer: 1, X1: 0, Y1: 0, X2: 0, Y2: 100, Width: 4, ArcAngle: 90}}, nil)
+	if !arcNets["ARC_ONLY"] {
+		t.Fatalf("arc-only net missing from board net inventory: %v", arcNets)
+	}
+	in := presimTestInput()
+	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
+	in.PouredFillsKnown = true
+	in.GNDFills = []pcbCopperArea{presimRectArea("gnd-cover", "GND", 2, -50, -50, 300, 50)}
+	in.Arcs = []pcbArc{{ID: "a1", Net: "ARC_ONLY", Layer: 1, X1: 0, Y1: 0, X2: 0, Y2: 100, Width: 4, ArcAngle: 90}}
+	cfg := defaultPcbPreSimConfig()
+	cfg.NetReferenceDomains = map[string][]string{"ARC_*": {"GND"}, "MISSING_*": {"GND"}}
+	cfg.NetDeclarations = map[string]pcbPreSimNetDecl{"ARC_ONLY": {Type: "clock", MaxLengthMil: 5000}}
+	in.Config = cfg
+	rep := buildPcbPreSimReport(in)
+	joined := strings.Join(rep.Limitations, " ")
+	if strings.Contains(joined, `netReferenceDomains["ARC_*"]`) {
+		t.Fatalf("arc-only net erroneously reported absent for domain pattern: %v", rep.Limitations)
+	}
+	if strings.Contains(joined, `netDeclarations["ARC_ONLY"]`) {
+		t.Fatalf("arc-only net erroneously reported absent for declaration: %v", rep.Limitations)
+	}
+	if !strings.Contains(joined, `netReferenceDomains["MISSING_*"] pattern matches no board net`) {
+		t.Fatalf("missing unmatched pattern limitation: %v", rep.Limitations)
+	}
+}
+
 func TestPresimReturnPathCycleMerge(t *testing.T) {
 	in := presimTestInput()
 	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}

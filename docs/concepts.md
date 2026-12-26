@@ -703,10 +703,13 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   `adjacent`（默认，仅紧邻上下铜层）、`adjacent-coplanar`（紧邻层 + 同层 GND 铺铜在
   `coplanarMaxGapMil` 默认 20mil 内，按 ±(half+gap/2)、±(half+gap) 探针判定）、`nearest-plane`
   （所有其他 GND 参考层穿透空洞 + 同层共面；间距/优化语义见 `scope`）；可选
-  `referenceNets` 按精确网名（大小写不敏感）过滤允许的 GND-like 参考网，为空时沿用含 `gnd`
-  网络匹配；`netReferenceDomains` 可按信号网覆盖参考域（`{"SIG":["AGND"]}`，键不在板上写入
-  limitation 并忽略）。证据新增 `gndFillNets`/`gndPlaneNets`/`referenceModel`/
-  `referenceNetScope`（配置过滤或按网域时附 `referenceNets`），回退证据附 `gndReferenceNets`。已知 GND PLANE 层视为连续参考（**负片内电层
+  `referenceNets` 按精确网名（大小写不敏感）过滤允许的 GND-like 参考网（含 `gnd` 或 `vss`
+  别名的网络，如 `VSS`/`AVSS`/`DVSS`/`VSSA`/`VSSD`），为空时沿用 GND-like 匹配；
+  `netReferenceDomains` 可按信号网或 `*` 通配模式覆盖参考域（如
+  `{"EL_CH*":["AGND"],"SIG":["GND"]}`；大小写不敏感，精确网名优先于通配，多个通配命中时取
+  字面部分最长者再按字典序；键/模式不匹配板网写入 limitation 并忽略）。证据新增
+  `gndFillNets`/`gndPlaneNets`/`referenceModel`/`referenceNetScope`（配置过滤或按网域时附
+  `referenceNets`，按网域时附命中的 `referenceDomainKey`），回退证据附 `gndReferenceNets`。已知 GND PLANE 层视为连续参考（**负片内电层
   空洞未由 API 暴露、不采样**，写入 `scope`）；盲 PLANE 所在层或相邻层含盲 PLANE 的路径跳过并
   记录 `blindPlaneSkippedPaths`/`blindPlaneSkippedLayers` 与 limitation，其他已知参考层仍求交
   （`nearest-plane` 会从候选参考层剔除盲层，仍跳过自身/紧邻盲层的路径）；只有连续
@@ -780,10 +783,10 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
 `pairWith`）、`currentCopperThicknessOz`、`currentOuterCopperThicknessOz`、
 `currentInnerCopperThicknessOz`、`currentMaxTempRiseC`、`minReferenceGapMil`、`referenceModel`
 （`adjacent`/`adjacent-coplanar`/`nearest-plane`）、`coplanarMaxGapMil`（正值）、`referenceNets`
-（GND-like 非空网络名）、`netReferenceDomains`（信号网→非空 GND-like 参考网列表）；`coverageStepMil` 仅为旧配置兼容键保留，解析后完全忽略（无默认值、
+（GND-like 非空网络名，含 `gnd`/`vss` 别名）、`netReferenceDomains`（信号网或 `*` 通配模式→非空 GND-like 参考网列表；精确网名优先，通配取最具体）；板网络校验清单含 pads/tracks/arcs/vias；`coverageStepMil` 仅为旧配置兼容键保留，解析后完全忽略（无默认值、
 不做正值校验）。未知字段/未知规则名/未知声明类型（`rf` 等不支持类型拒绝）/非正值（分侧铜厚可
 省略或 0 继承基础铜厚，负值拒绝）、`pairWith` 非 `diff_pair` 或自配、负值 `maxVias`、无效
-`referenceModel`/`coplanarMaxGapMil`/`referenceNets` 直接报错。典型字段：
+`referenceModel`/`coplanarMaxGapMil`/`referenceNets` 直接报错（`netReferenceDomains` 键为空/参考网列表为空或非 GND-like 亦拒绝）。典型字段：
 `maxClockLengthMil`、`maxHighSpeedLengthMil`、`maxDiffLengthMil`、`maxDiffSkewMil`、
 `maxEqualLengthSpreadMil`、`maxLayerTransitions`、`decapMaxMil`、`analogRailMaxLengthMil`、
 `highCurrentWidthScale`、`thermalMinNarrowLengthMil`、`currentCopperThicknessOz`、

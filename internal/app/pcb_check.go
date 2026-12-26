@@ -2329,7 +2329,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 			preCfg.IncludeNameHeuristics = true
 		}
 		preCfg = preCfg.withDefaults()
-		derivedDecls, declNotes := presimBlockDeclarations(checkSpec, presimBoardNetSet(pads, tracks, vias))
+		derivedDecls, declNotes := presimBlockDeclarations(checkSpec, presimBoardNetSet(pads, tracks, arcs, vias))
 		preCfg.NetDeclarations = mergePresimDeclarations(derivedDecls, preCfg.NetDeclarations)
 		in := pcbPreSimInput{
 			Pads: pads, Tracks: tracks, Arcs: arcs, Vias: vias, Rules: rules,

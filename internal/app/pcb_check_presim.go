@@ -145,8 +145,8 @@ type pcbPreSimConfig struct {
 	CurrentMaxTempRiseC           float64                     `json:"currentMaxTempRiseC,omitempty"`
 	ReferenceModel                string                      `json:"referenceModel,omitempty"` // adjacent | adjacent-coplanar | nearest-plane (through-void)
 	CoplanarMaxGapMil             float64                     `json:"coplanarMaxGapMil,omitempty"`
-	ReferenceNets                 []string                    `json:"referenceNets,omitempty"`       // empty = any GND-like net
-	NetReferenceDomains           map[string][]string         `json:"netReferenceDomains,omitempty"` // signal net -> allowed GND-like reference nets
+	ReferenceNets                 []string                    `json:"referenceNets,omitempty"`       // empty = any GND-like net (including VSS aliases)
+	NetReferenceDomains           map[string][]string         `json:"netReferenceDomains,omitempty"` // signal net or * wildcard pattern -> allowed GND-like reference nets
 }
 
 var presimKnownRules = map[string]bool{
@@ -649,25 +649,90 @@ func presimReferenceNetAllowed(net string, cfg pcbPreSimConfig) bool {
 	return presimReferenceNetAllowedList(net, cfg.ReferenceNets)
 }
 
+// presimNetPatternMatch matches a net name against a case-insensitive '*'
+// wildcard pattern (e.g. "EL_CH*"); without '*' it is an exact match.
+func presimNetPatternMatch(pattern, net string) bool {
+	pattern = strings.ToLower(strings.TrimSpace(pattern))
+	net = strings.ToLower(strings.TrimSpace(net))
+	if pattern == "" || net == "" {
+		return false
+	}
+	parts := strings.Split(pattern, "*")
+	if len(parts) == 1 {
+		return pattern == net
+	}
+	if !strings.HasPrefix(net, parts[0]) {
+		return false
+	}
+	rest := net[len(parts[0]):]
+	for i := 1; i < len(parts); i++ {
+		part := parts[i]
+		if i == len(parts)-1 {
+			return strings.HasSuffix(rest, part)
+		}
+		idx := strings.Index(rest, part)
+		if idx < 0 {
+			return false
+		}
+		rest = rest[idx+len(part):]
+	}
+	return true
+}
+
+func presimDomainPatternMoreSpecific(a, b string) bool {
+	literal := func(s string) int { return len(strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "*", "")) }
+	if la, lb := literal(a), literal(b); la != lb {
+		return la > lb
+	}
+	sa, sb := strings.ToLower(strings.TrimSpace(a)), strings.ToLower(strings.TrimSpace(b))
+	if sa != sb {
+		return sa < sb
+	}
+	return a < b
+}
+
 // presimEffectiveReferenceNets resolves the reference net domain for one
-// signal net: per-net netReferenceDomains override global referenceNets, and
-// omitting both keeps the legacy any-GND-like net match.
-func presimEffectiveReferenceNets(signalNet string, cfg pcbPreSimConfig) (allowed []string, scope string) {
+// signal net: exact netReferenceDomains entries override wildcard patterns;
+// among matching wildcard patterns the most-specific (longest literal part)
+// wins, then lexicographically. Per-net domains override global referenceNets,
+// and omitting both keeps the legacy any-GND-like net match.
+func presimEffectiveReferenceNets(signalNet string, cfg pcbPreSimConfig) (allowed []string, scope, domainKey string) {
 	signalNet = strings.TrimSpace(signalNet)
 	if len(cfg.NetReferenceDomains) > 0 && signalNet != "" {
 		if v, ok := cfg.NetReferenceDomains[signalNet]; ok && len(v) > 0 {
-			return v, "net-domain"
+			return v, "net-domain", signalNet
 		}
+		bestKey := ""
+		var bestRefs []string
 		for k, v := range cfg.NetReferenceDomains {
-			if strings.EqualFold(strings.TrimSpace(k), signalNet) && len(v) > 0 {
-				return v, "net-domain"
+			if len(v) == 0 {
+				continue
 			}
+			k = strings.TrimSpace(k)
+			if k == "" {
+				continue
+			}
+			if strings.Contains(k, "*") {
+				if !presimNetPatternMatch(k, signalNet) {
+					continue
+				}
+				if bestKey == "" || presimDomainPatternMoreSpecific(k, bestKey) {
+					bestKey, bestRefs = k, v
+				}
+				continue
+			}
+			if strings.EqualFold(k, signalNet) {
+				return v, "net-domain", k
+			}
+		}
+		if len(bestRefs) > 0 {
+			return bestRefs, "net-domain", bestKey
 		}
 	}
 	if len(cfg.ReferenceNets) > 0 {
-		return cfg.ReferenceNets, "global-filter"
+		return cfg.ReferenceNets, "global-filter", ""
 	}
-	return nil, "all-gnd-like"
+	return nil, "all-gnd-like", ""
 }
 
 func presimNeedsMaterializedGND(in *pcbPreSimInput, cfg pcbPreSimConfig) bool {
@@ -711,8 +776,9 @@ func presimHasKnownReferencePlane(planes []pcbPlaneLayer, cfg pcbPreSimConfig) b
 }
 
 // presimBoardNetSet is the board's known net inventory from placed pads, tracks
-// and vias (used to validate net declarations; a typo must not silently no-op).
-func presimBoardNetSet(pads []pcbPadP, tracks []pcbTrack, vias []pcbViaP) map[string]bool {
+// and vias (plus copper arcs, used to validate net declarations and reference
+// domains; a typo or arc-only net must not silently no-op or be ignored).
+func presimBoardNetSet(pads []pcbPadP, tracks []pcbTrack, arcs []pcbArc, vias []pcbViaP) map[string]bool {
 	out := map[string]bool{}
 	for _, p := range pads {
 		if n := strings.TrimSpace(p.Net); n != "" {
@@ -724,12 +790,42 @@ func presimBoardNetSet(pads []pcbPadP, tracks []pcbTrack, vias []pcbViaP) map[st
 			out[n] = true
 		}
 	}
+	for _, a := range arcs {
+		if n := strings.TrimSpace(a.Net); n != "" {
+			out[n] = true
+		}
+	}
 	for _, v := range vias {
 		if n := strings.TrimSpace(v.Net); n != "" {
 			out[n] = true
 		}
 	}
 	return out
+}
+
+func presimBoardNetPresent(boardNets map[string]bool, name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return false
+	}
+	if boardNets[name] {
+		return true
+	}
+	for n := range boardNets {
+		if strings.EqualFold(n, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func presimBoardNetsMatchPattern(boardNets map[string]bool, pattern string) bool {
+	for n := range boardNets {
+		if presimNetPatternMatch(pattern, n) {
+			return true
+		}
+	}
+	return false
 }
 
 // presimBlockDeclarations derives net declarations from the spec's block-backed
@@ -990,7 +1086,7 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	sort.Strings(rep.DisabledRules)
 	rep.DisabledRules = uniqueStrings(rep.DisabledRules)
 	if len(cfg.NetDeclarations) > 0 {
-		boardNets := presimBoardNetSet(in.Pads, in.Tracks, in.Vias)
+		boardNets := presimBoardNetSet(in.Pads, in.Tracks, in.Arcs, in.Vias)
 		keys := make([]string, 0, len(cfg.NetDeclarations))
 		for net := range cfg.NetDeclarations {
 			keys = append(keys, net)
@@ -1018,7 +1114,7 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 		in.ExplicitPairs = explicitPairs
 	}
 	if len(cfg.NetReferenceDomains) > 0 {
-		boardNets := presimBoardNetSet(in.Pads, in.Tracks, in.Vias)
+		boardNets := presimBoardNetSet(in.Pads, in.Tracks, in.Arcs, in.Vias)
 		keys := make([]string, 0, len(cfg.NetReferenceDomains))
 		for net := range cfg.NetReferenceDomains {
 			keys = append(keys, net)
@@ -1026,7 +1122,12 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 		sort.Strings(keys)
 		effective := make(map[string][]string, len(keys))
 		for _, net := range keys {
-			if !boardNets[net] {
+			if strings.Contains(net, "*") {
+				if !presimBoardNetsMatchPattern(boardNets, net) {
+					rep.Limitations = append(rep.Limitations, fmt.Sprintf("netReferenceDomains[%q] pattern matches no board net — ignored", net))
+					continue
+				}
+			} else if !presimBoardNetPresent(boardNets, net) {
 				rep.Limitations = append(rep.Limitations, fmt.Sprintf("netReferenceDomains[%q] net not present on board — ignored", net))
 				continue
 			}
@@ -3174,7 +3275,7 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 	var out []pcbCheckFinding
 	for _, net := range netNames {
 		entry := netsByNet[net]
-		allowedRefs, refScope := presimEffectiveReferenceNets(net, cfg)
+		allowedRefs, refScope, refDomainKey := presimEffectiveReferenceNets(net, cfg)
 		view := defaultView
 		if len(allowedRefs) > 0 {
 			view = viewFor(allowedRefs)
@@ -3303,6 +3404,9 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 		if len(allowedRefs) > 0 {
 			evidence["referenceNets"] = allowedRefs
 		}
+		if refDomainKey != "" {
+			evidence["referenceDomainKey"] = refDomainKey
+		}
 		if blindSkippedPaths > 0 {
 			skipped := make([]int, 0, len(blindSkippedLayers))
 			for l := range blindSkippedLayers {
@@ -3426,7 +3530,7 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 	var out []pcbCheckFinding
 	for _, net := range nets {
 		stats := netTracks[net]
-		allowedRefs, refScope := presimEffectiveReferenceNets(net, cfg)
+		allowedRefs, refScope, refDomainKey := presimEffectiveReferenceNets(net, cfg)
 		refData := refsFor(allowedRefs)
 		viaList := viasByNet[net]
 		var layers []int
@@ -3459,6 +3563,9 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 		}
 		if len(allowedRefs) > 0 {
 			evidence["referenceNets"] = allowedRefs
+		}
+		if refDomainKey != "" {
+			evidence["referenceDomainKey"] = refDomainKey
 		}
 		if len(blindSkippedLayers) > 0 {
 			skipped := make([]int, 0, len(blindSkippedLayers))

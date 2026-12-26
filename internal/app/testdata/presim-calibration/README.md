@@ -57,6 +57,9 @@ checks both the geometric baseline and the human-review sidecar.
   `netReferenceDomains` override the fixture's `Config` (default remains
   `adjacent`) and are validated with `validatePcbPreSimConfig` (unknown model,
   non-positive coplanar gap, non-GND-like nets, empty domain keys/lists fail).
+  Domain keys may be exact signal net names or `*` wildcard patterns (e.g.
+  `EL_CH*`); exact names win, then the most-specific pattern. Reference names
+  are GND-like (`gnd` or `vss` aliases such as `VSS`/`AVSS`/`VSSA`).
   The baseline, `clearThresholdMil` check and negative-fill control all run
   with that fixture config, so a mode-specific fixture proves its own mode
   clears/reports under the same reference model.
@@ -146,6 +149,13 @@ four default `adjacent` baselines plus the two mode-specific baselines above.
   above).
 - `REVIEW.md` records the 116 human-confirmed findings and review notes
   (87 default + 29 mode-specific).
+
+- Real-board `netReferenceDomains` comparison (OpenEMG4 AFE, wildcard
+  `EL_CH*`/`BIAS_DRV*` -> AGND) is recorded at
+  `D:\easyeda-presim-verify\artifacts\net-reference-domains-comparison.md` /
+  `.json`; pending-human candidate remains
+  `candidates/reference-modes/openemg4-afe-nearest-plane-agnd-domains.presim.json`.
+  Default `adjacent` and all 116 signed findings are unchanged.
 
 ## Live verification evidence
 

@@ -4382,8 +4382,13 @@ Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
                             (neighbor layers + same-layer GND fill within
                             coplanarMaxGapMil), or nearest-plane (all GND layers
                             through voids + coplanar); optional referenceNets
-                            filters allowed GND-like reference nets; evidence
-                            reports gndFillNets/gndPlaneNets/referenceModel; GND
+                            filters allowed GND-like reference nets (GND or VSS
+                            family aliases) and netReferenceDomains maps a
+                            signal net or '*' wildcard pattern (e.g. EL_CH*) to
+                            allowed reference nets (exact net wins; most
+                            specific pattern wins); evidence reports
+                            gndFillNets/gndPlaneNets/referenceModel/
+                            referenceNetScope/referenceDomainKey; GND
                             PLANE layers treated as continuous, negative-plane
                             voids not exposed; blind PLANE degrades per
                             path/layer with evidence + limitation; large fills
@@ -4414,8 +4419,8 @@ Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
   no-transition budget (omitted uses maxLayerTransitions). diff_pair pairWith
   declares explicit pair membership without pcb.constraint.list; otherwise pair
   membership comes from constraints/report. Declarations whose net is absent
-  from pads/tracks/vias are ignored with a limitation; a pairWith target absent
-  from the board is also limited and not paired.
+  from pads/tracks/arcs/vias are ignored with a limitation; a pairWith target
+  absent from the board is also limited and not paired.
   Disable the layer entirely with --pre-sim=false. All hints are INFO-level in a
   separate report: they never enter the DFM summary, never change 'passed', and
   never block --strict. Each hint carries category, source
@@ -4431,12 +4436,14 @@ Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
   boundaries in preSim.scope).
   Not judged: via-density clusters; via stitching/layer spans (pcb.via.list has
   no layer span; return-via-far owns via-to-ground-via distance); power-device
-  copper-area/thermal-via sufficiency; negative-plane voids/same-layer coplanar
-  reference are not sampled by reference coverage.
+  copper-area/thermal-via sufficiency; negative-plane voids are not exposed by
+  the API (same-layer coplanar reference only applies in adjacent-coplanar /
+  nearest-plane reference models).
   --pre-sim-config <json> overrides thresholds / disabledRules / includeNameHeuristics
   / netDeclarations / currentCopperThicknessOz / currentOuterCopperThicknessOz /
   currentInnerCopperThicknessOz / currentMaxTempRiseC / minReferenceGapMil /
   referenceModel / coplanarMaxGapMil / referenceNets / netReferenceDomains
+  (exact net names or '*' wildcard patterns; VSS aliases count as ground)
   (coverageStepMil is accepted for compatibility and ignored by exact geometry).`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb check
