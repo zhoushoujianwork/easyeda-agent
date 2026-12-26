@@ -1,11 +1,17 @@
 # easyeda-agent MCP
 
-Local stdio MCP adapter over the existing `easyeda` CLI/daemon. It exposes 15
+Local stdio MCP adapter over the existing `easyeda` CLI/daemon. It exposes 15 legacy
 tools: connection health, action discovery, one tool for each of the seven safe
 action domains, circuit blocks, the guarded workflow state machine, project transfer,
 and three PCB layout/routing composites (`easyeda_pcb_layout_lint`, `easyeda_pcb_tidy`,
 `easyeda_pcb_autoroute`). The
 arbitrary-JavaScript debug domain is deliberately not exposed.
+
+With a CLI supporting `easyeda plugin catalog`, three additional read tools
+are available. Pass an explicit window to `easyeda_project_context`,
+`easyeda_component_search` and `easyeda_component_resolve`. Use up to eight
+keyed items per batch, retry only failed items, and verify identity before
+placement. Missing pin data stays unknown. See [tool examples](../docs/agent-plugin-detail.md).
 
 ```bash
 npm ci --ignore-scripts
