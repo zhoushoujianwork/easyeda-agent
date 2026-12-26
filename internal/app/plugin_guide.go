@@ -18,6 +18,9 @@ const boardSetupGuide = "新板导入后先回读焊盘网络、层叠和规则�
 	"用 pcb outline-get 核对中心线尺寸、原生圆弧（sourceArcs/nativeArcs）、线宽和锁定状态，不能用含描边的 bbox 推断尺寸。" +
 	"孔位确定后用 pcb origin set --x X --y Y 设显示原点（默认板框左下角），pcb origin get 回读。改框后复核孔、接口和原点。"
 
+const layoutReview = "布线前按实测焊盘核对各电源脚到对应去耦电容的距离和回流路径，先修 decap-too-far。按插头外形与插拔方向复核 connector-plug-clearance，标出估算尺寸。"
+const routingReview = "按电流和规则区分电源干线、分支和信号线。pcb check 复查 width-under-spec、track-over-pad、parallel-coupling，优先修电源窄颈、穿过焊盘和无关网络长距离平行。保留有意耦合的差分对。改后保存重载，再核对 DRC、未连通和警告增减。"
+
 func needsBoardSetup(parts []string) bool {
 	if len(parts) == 0 || parts[0] != "pcb" {
 		return false
@@ -40,13 +43,23 @@ func commandGuide(root *cobra.Command, input string) (pluginObject, error) {
 	}
 	items := []pluginObject{}
 	status := "ok"
-	boardSetup := false
+	boardSetup, layout, routing := false, false, false
 	for _, path := range body["commands"] {
 		parts := strings.Fields(path)
 		if len(parts) == 0 || len(parts) > 5 || len(path) > 100 {
 			return nil, fmt.Errorf("invalid command path")
 		}
 		boardSetup = boardSetup || needsBoardSetup(parts)
+		if len(parts) > 1 && parts[0] == "pcb" {
+			switch parts[1] {
+			case "layout-lint", "layout-score", "move", "import-changes":
+				layout = true
+			case "track", "route", "pour-fit", "drc":
+				routing = true
+			case "check":
+				layout, routing = true, true
+			}
+		}
 		c := root
 		matched := true
 		for i, part := range parts {
@@ -93,6 +106,13 @@ func commandGuide(root *cobra.Command, input string) (pluginObject, error) {
 	result := pluginObject{"status": status, "items": items}
 	if boardSetup {
 		result["guidance"] = boardSetupGuide
+	}
+	// 独立字段，不改变已签发板框指导的内容与回执。
+	if layout {
+		result["layoutReview"] = layoutReview
+	}
+	if routing {
+		result["routingReview"] = routingReview
 	}
 	if b, err := json.Marshal(result); err != nil || len(b) > 60000 {
 		return nil, fmt.Errorf("guide too large, request fewer commands")

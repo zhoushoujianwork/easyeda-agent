@@ -204,6 +204,12 @@ const skillIndexUsage = "Entry rules are complete above; chapter text is not. Be
 func skillStageIndex(full *skillStageRead) *skillStageRead {
 	out := *full
 	out.Mode, out.StageSHA256, out.Usage = "index", full.SHA256, skillIndexUsage
+	if full.Stage == "pcb-routing" || full.Stage == "check" {
+		out.Usage = routingReview + "\n" + out.Usage
+	}
+	if full.Stage == "pcb-layout" || full.Stage == "check" {
+		out.Usage = layoutReview + "\n" + out.Usage
+	}
 	if full.Stage == "pcb-init" || full.Stage == "pcb-layout" {
 		out.Usage = boardSetupGuide + "\n" + out.Usage
 	}
