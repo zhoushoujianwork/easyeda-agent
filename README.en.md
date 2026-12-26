@@ -92,6 +92,15 @@ Claude Code or the hosted model service, and export the AI's design process as a
 macOS Apple Silicon and Windows x64 — [download](https://eda.daboluo.cc/#desktop) ·
 [distribution and feedback repository](https://github.com/zhoushoujianwork/edadesk-release).
 
+## Partners
+
+The link below is an **ad**: if you sign up through it and pay, this project earns a commission. It does not affect how the
+tools work, and you can use any model provider you like.
+
+- **[OpenDesign Router ↗](https://router.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_140&ref=ad993c06e2d8474dabd34e9917d5702c)** (Ad): one key for GPT, Claude, DeepSeek, Gemini and other models, with OpenAI- and Anthropic-compatible APIs.
+
+Want to partner with us? See [partner guidelines and contact](docs/partners.md) (Chinese).
+
 ## What it can do
 
 | Scenario | Capability |

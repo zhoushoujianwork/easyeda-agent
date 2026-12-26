@@ -88,6 +88,14 @@ easyeda health   # 逐项列出 daemon、连接器、EasyEDA 与工程是否就�
 内置工具自动安装与更新，可用本机 Codex / Claude Code 或官方模型服务，并能把 AI 的设计过程导出成延时 GIF。
 支持 macOS Apple Silicon 与 Windows x64，[官网下载](https://eda.daboluo.cc/#desktop) · [下载、登录与反馈说明](docs/edadesk-desktop.md)。
 
+## 合作伙伴
+
+以下是**广告**：通过链接注册并付费，本项目会获得分成。工具功能不受影响，也不限定你用哪家模型。
+
+- **[OpenDesign Router ↗](https://router.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_140&ref=ad993c06e2d8474dabd34e9917d5702c)**（广告）：一个密钥调用 GPT、Claude、DeepSeek、Gemini 等模型，兼容 OpenAI 与 Anthropic 接口。
+
+想合作？见 [合作说明与联系邮箱](docs/partners.md)。
+
 ## 它能做什么
 
 | 场景 | 能力 |
