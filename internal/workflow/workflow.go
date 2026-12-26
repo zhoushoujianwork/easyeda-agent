@@ -235,8 +235,13 @@ type State struct {
 	// SchModuleFramesByPage owns only data-driven sch frame primitives. It is
 	// separate from legacy zone-draw ownership so neither tool deletes the other.
 	SchModuleFramesByPage map[string]map[string]*SchModuleFrame `json:"schModuleFramesByPage,omitempty"`
-	History               []Event                               `json:"history,omitempty"`
-	UpdatedAt             string                                `json:"updatedAt"`
+	// SchCompactedByPage records that `sch zone-arrange --apply` landed on a
+	// page and which part designators it covered. A page whose current parts
+	// differ from the record (or that has none) still owes the close-out
+	// compaction; save/read/check say so.
+	SchCompactedByPage map[string]*SchCompacted `json:"schCompactedByPage,omitempty"`
+	History            []Event                  `json:"history,omitempty"`
+	UpdatedAt          string                   `json:"updatedAt"`
 
 	// bound is the LIVE project uuid this in-memory state was bound to (see
 	// Bind). Not persisted: it is a fact about this process's window, not about
@@ -356,6 +361,13 @@ type Group struct {
 	// **跨页**读取(`sch group list --all-pages`、spec 回填)必须按它把 PCB 组挡在外面,
 	// 否则 PCB 的机械编组会被当成原理图模块收进去。
 	Kind string `json:"kind,omitempty"`
+	// LabelJoined records that this module's peripherals join their core through
+	// same-name flags and net ports rather than drawn wires: the module was laid
+	// out by `sch zone-arrange --apply`, which rebuilds every pin's connection
+	// through a marker (EdaDesk 原理图布局,2026-12-03 用户决定用网络标签解耦), or a
+	// person marked it with `sch group join`.
+	// `sch check` does not report peripheral-not-direct for such a module.
+	LabelJoined bool `json:"labelJoined,omitempty"`
 }
 
 // GroupKindPCB marks a virtual group keyed by a PCB document UUID (#173).
@@ -388,7 +400,7 @@ func (s *State) SetGroupsForPage(documentUUID string, groups []*Group) {
 		}
 		// The owner stamp outlives an empty group table only if some OTHER table
 		// still keys this page — otherwise it is orphan bookkeeping.
-		if len(s.SchZonesByPage[documentUUID]) == 0 && s.SchZoneFrameIdsByPage[documentUUID] == nil && len(s.SchModuleFramesByPage[documentUUID]) == 0 {
+		if len(s.SchZonesByPage[documentUUID]) == 0 && s.SchZoneFrameIdsByPage[documentUUID] == nil && len(s.SchModuleFramesByPage[documentUUID]) == 0 && s.SchCompactedByPage[documentUUID] == nil {
 			s.forgetPage(documentUUID)
 		}
 	} else {
@@ -415,6 +427,19 @@ type SchZoneFrames struct {
 // SchModuleFrame is the durable receipt for one declarative module frame.
 // Pending + the pre-write inventory makes an interrupted create recoverable
 // without blindly resending a write whose response may have been lost.
+// SchCompacted is one page's last landed close-out compaction.
+type SchCompacted struct {
+	At    string   `json:"at"`
+	Parts []string `json:"parts"`
+	// Waived marks a page deliberately not compacted (`sch compact-waive`):
+	// the plan cannot land, or the layout is intentional. Reason is required.
+	Waived bool   `json:"waived,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// ByUser: the waiver was recorded with --by-user — the user asked to keep the
+	// layout although the compaction could have landed.
+	ByUser bool `json:"byUser,omitempty"`
+}
+
 type SchModuleFrame struct {
 	RectangleID      string   `json:"rectangleId,omitempty"`
 	TextID           string   `json:"textId,omitempty"`

@@ -241,6 +241,9 @@ func (s *State) PageKeys() []string {
 	for p := range s.SchModuleFramesByPage {
 		set[p] = true
 	}
+	for p := range s.SchCompactedByPage {
+		set[p] = true
+	}
 	for p := range s.PageOwners {
 		set[p] = true
 	}
@@ -416,6 +419,10 @@ func (s *State) PrunePages(pages []string) []string {
 		}
 		if _, ok := s.SchModuleFramesByPage[p]; ok {
 			delete(s.SchModuleFramesByPage, p)
+			hit = true
+		}
+		if _, ok := s.SchCompactedByPage[p]; ok {
+			delete(s.SchCompactedByPage, p)
 			hit = true
 		}
 		if _, ok := s.PageOwners[p]; ok {

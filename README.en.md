@@ -5,190 +5,150 @@
 <h1 align="center">easyeda-agent</h1>
 
 <p align="center">
-  Open-source AI automation for EasyEDA Pro: datasheets, schematics, PCB layout and verification.
+  <b>One paragraph of requirements → a PCB that passes DRC.</b><br/>
+  Let Claude Code, Codex and other AI agents pick parts, draw schematics, place and route boards inside EasyEDA Pro — and verify every step by reading the project back.
 </p>
 
 <p align="center">
-  <a href="https://easyeda-agent.daboluo.cc"><b>Project website</b></a> ·
-  <a href="https://eda.daboluo.cc/#desktop"><b>Download EdaDesk Desktop</b></a> ·
-  <a href="https://github.com/zhoushoujianwork/easyeda-agent/releases"><b>Releases</b></a> ·
-  <a href="https://jlc-ext.com/item/zhoushoujian/easyeda-agent-connector"><b>Plugin marketplace</b></a> ·
+  <a href="https://github.com/zhoushoujianwork/easyeda-agent/actions/workflows/ci.yml"><img src="https://github.com/zhoushoujianwork/easyeda-agent/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/zhoushoujianwork/easyeda-agent/releases/latest"><img src="https://img.shields.io/github/v/release/zhoushoujianwork/easyeda-agent?label=release" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT" /></a>
+  <a href="https://github.com/zhoushoujianwork/easyeda-agent/stargazers"><img src="https://img.shields.io/github/stars/zhoushoujianwork/easyeda-agent?style=flat" alt="Stars" /></a>
+</p>
+
+<p align="center">
+  <a href="docs/showcase-boards.md"><b>Board showcase</b></a> ·
+  <a href="docs/quick-start.md"><b>Quick start</b></a> ·
+  <a href="docs/FEATURES.md"><b>Features</b></a> ·
+  <a href="docs/README.md"><b>Docs</b></a> ·
+  <a href="https://eda.daboluo.cc/#desktop"><b>EdaDesk Desktop</b></a> ·
   <a href="README.md">中文</a>
 </p>
 
-![easyeda-agent workflow](docs/assets/easyeda-agent-workflow.svg)
+## Boards an agent built from a single paragraph
 
-`easyeda-agent` connects AI agents to EasyEDA Pro (嘉立创 EDA 专业版) through the official
-`eda.*` API. It combines a Go CLI and local daemon, a connector extension, an Agent Skill,
-and a local stdio MCP adapter. Actions use typed inputs and structured readbacks so agents
-can inspect real components, pins, nets, geometry, DRC results and saved state.
+Each board below started from a plain-language requirement only — **no reference schematic, BOM, netlist or coordinates**.
+The agent chose parts, read datasheets, drew the schematic, placed, routed and saved. Results come from save → reload → readback
+and EasyEDA's native DRC, not from screenshots.
 
-## Try EdaDesk Desktop
+<table>
+  <tr>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md"><img src="docs/assets/boards/nano-3d.jpg" alt="ATmega328P board 3D" /></a></td>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md"><img src="docs/assets/boards/esp32c3-pcb.jpg" alt="ESP32-C3 board" /></a></td>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md"><img src="docs/assets/boards/powerboost-pcb.jpg" alt="Li-ion charger + boost board" /></a></td>
+    <td align="center" width="25%"><a href="docs/showcase-boards.md"><img src="docs/assets/boards/pd-pcb.jpg" alt="USB-C PD trigger board" /></a></td>
+  </tr>
+  <tr>
+    <td align="center"><b>ATmega328P + CH340C</b><br/>2 layers · DRC 0 · fully routed</td>
+    <td align="center"><b>ESP32-C3 native USB</b><br/>4 layers · fully routed · antenna keepout</td>
+    <td align="center"><b>Li-ion charger + 5 V boost</b><br/>2 layers 36×23 mm · DRC 0</td>
+    <td align="center"><b>USB-C PD trigger</b><br/>2 layers · DRC 0 · ~29 min</td>
+  </tr>
+</table>
 
-[EdaDesk](https://eda.daboluo.cc/) is an AI circuit-design workspace built on easyeda-agent,
-bringing projects, AI chat, schematics, PCB views and 3D results into one window.
+Plus a **CH340 USB-to-serial board: done in one 39-minute run, DRC 0, zero human intervention**. Requirements, timings,
+human interventions and known shortcomings for every board are in the [showcase](docs/showcase-boards.md) (Chinese).
 
-| Option | Best for | Start here |
-|---|---|---|
-| **EdaDesk Desktop** | A desktop workspace for projects, chat and tools | [Downloads and installation](https://eda.daboluo.cc/#desktop) · [GitHub distribution repository](https://github.com/zhoushoujianwork/edadesk-release) |
-| **CLI / Skill / MCP** | Existing Codex or Claude Code workflows, scripts and tool integrations | [Install below](#install-the-open-source-tools) · [Quick Start](docs/quick-start.md) · [MCP setup](mcp/README.md) |
+## Get started in three steps
 
-### Download, register and get started
-
-1. Download a **macOS Apple Silicon** or **Windows x64** installer from the
-   [Desktop website](https://eda.daboluo.cc/#desktop). Users in China can use its Tencent Cloud downloads;
-   the separate [GitHub Releases](https://github.com/zhoushoujianwork/edadesk-release/releases/latest)
-   provide an alternative source for installers and SHA256 checksums. See the website and release notes for current versions and installation requirements.
-2. Choose **Log in to EdaDesk** in the app to open the website's hosted login/registration page in your browser.
-   Follow the prompts for **WeChat Mini Program or Google**, match the desktop and browser confirmation codes,
-   explicitly authorize the desktop session, then return to the app. You can also start at the
-   [website login](https://eda.daboluo.cc/login?next=/my). First-time Google sign-in requires confirmation to create a separate account;
-   existing users should sign in with their original method and bind Google in the account console. Accounts are not automatically merged by email.
-3. Use the [account console](https://eda.daboluo.cc/my) to inspect your account, available balance and actual usage.
-   The official model service charges by actual usage; you can also use an installed, authenticated local agent or your own model.
-   Trial eligibility, credits and pricing follow the website's current rules and your account's actual status.
-
-### Distribution repository and feedback
-
-**[edadesk-release](https://github.com/zhoushoujianwork/edadesk-release)** is the public repository for installers and feedback.
-It does not contain EdaDesk source code. EdaDesk is a separate proprietary product;
-easyeda-agent in this repository remains available under the licenses below.
-
-- Desktop installation, usage issues and feature requests: use [distribution repository Issues](https://github.com/zhoushoujianwork/edadesk-release/issues/new/choose) or the in-app Feedback button.
-- CLI / Skill / MCP / connector issues: use [easyeda-agent Issues](https://github.com/zhoushoujianwork/easyeda-agent/issues).
-- Account, recharge and billing questions: use [website feedback](https://eda.daboluo.cc/feedback.html) or in-app Feedback. Do not post credentials, API keys or private project files in public issues.
-
-## What it can do
-
-| Workflow | Capabilities |
-|---|---|
-| Datasheet-driven libraries | Create Symbol, Footprint and Device assets from documented pin/package data; validate evidence and pin-to-pad mapping. [AS07 case study](docs/examples/as07-m1101d-sma/README.md) |
-| Schematics | Component selection, canonical pin/net data, module composition, placement, wiring, normalization and readback checks |
-| PCB layout and routing | Module-aware placement, board outlines, keepouts, rule-aware short routes, vias, copper pours and silkscreen adjustment |
-| Reusable circuits | Reuse circuit-block topology and inspect native CBB assets; follow the [selection and reuse workflow](.agents/skills/easyeda-agent/references/part-selection.md) |
-| Verification and delivery | Connectivity and geometry checks, official DRC, BOM, netlist, manufacturing exports, design drawings, audit logs and explicit saves |
-| Agent integration | CLI, Agent Skill and [stdio MCP](mcp/README.md), including [DeepSeek Harness setup](docs/dsh-integration.md) |
-
-See [CLI Status](docs/cli-STATUS.md), the [feature inventory](docs/FEATURES.md),
-and the [schematic](docs/cli/schematic.md) / [PCB](docs/cli/pcb.md) command references
-for current support and verification limits. Features do not imply that every generated
-board is production-ready.
-
-## Tell your agent what you need
-
-After setup, ask a Skill-capable client to use `easyeda-agent`. For example:
-
-```text
-Use easyeda-agent to inspect the current schematic and PCB. Read real components,
-pins, nets, board outline, stackup and DRC rules first. Repair only issues supported
-by that data. Read back the changes, check connectivity, geometry and DRC, save,
-and list anything that still needs an engineering decision.
-```
-
-For a new device library, provide the exact part suffix and its datasheet. Ask the
-agent to search existing libraries first, verify pin/package evidence, validate the
-specification offline, then create and read back the assets. See the
-[library-authoring workflow](.agents/skills/easyeda-agent/references/library-authoring.md).
-
-Examples and their acceptance boundaries:
-
-- [AS07 symbol, footprint and device](docs/examples/as07-m1101d-sma/README.md).
-- [AT32F415 parameterized layout](docs/260919-exam-execution-guide.md).
-- [ESP32-S3 four-layer board, historical case](docs/showcase-esp32-mini.md).
-
-## Install the open-source tools
-
-Desktop users can follow the [Desktop installation guide](https://eda.daboluo.cc/#desktop).
-For an existing AI client, install the CLI/daemon, connector and Skill:
-
-### 1. Install CLI and Skill
-
-macOS / Linux:
+**1. Install the CLI and Skill** (detects Claude Code, Codex and Codex Desktop)
 
 ```bash
+# macOS / Linux
 curl -fsSL https://raw.githubusercontent.com/zhoushoujianwork/easyeda-agent/main/install.sh | bash
 ```
 
-Windows PowerShell 5.1 or PowerShell 7:
-
 ```powershell
+# Windows PowerShell
 irm https://raw.githubusercontent.com/zhoushoujianwork/easyeda-agent/main/install.ps1 | iex
 ```
 
-Both installers verify asset SHA-256, CLI version and Skill version before replacing
-installed files. They detect supported AI clients and print the connector download URL.
-Options include `EASYEDA_VERSION`, `EASYEDA_INSTALL_DIR`, `EASYEDA_INSTALL_SKILLS`,
-`EASYEDA_SKILL_PRESERVE` and `EASYEDA_GITHUB_PROXY`.
-
-On Windows the default CLI directory is `%USERPROFILE%\.local\bin`. The installer
-prints PATH instructions; automatic user-PATH changes require `-AddToPath` when run
-from a file, or `EASYEDA_ADD_TO_PATH=1`. It does not change machine PATH.
-See [Quick Start](docs/quick-start.md) for manual installation, upgrades and troubleshooting.
-
-### 2. Install the connector
-
-Install **EDA Agent Connector** from the
-[official marketplace](https://jlc-ext.com/item/zhoushoujian/easyeda-agent-connector),
-or import `easyeda-agent-connector.eext` from the
-[latest GitHub Release](https://github.com/zhoushoujianwork/easyeda-agent/releases/latest)
-using EasyEDA Pro's extension manager. Marketplace publication may lag behind GitHub;
-check the actual installed components.
-
-### 3. Open your project and check the connection
-
-Enable **Settings → Allow external interaction** in EasyEDA Pro, then run:
+**2. Install the connector** from the [EasyEDA extension marketplace](https://jlc-ext.com/item/zhoushoujian/easyeda-agent-connector)
+(or import `easyeda-agent-connector.eext` from the [latest release](https://github.com/zhoushoujianwork/easyeda-agent/releases/latest)),
+open your project, enable **Settings → Allow external interaction**, then check:
 
 ```bash
-easyeda health
+easyeda health   # lists daemon, connector, EasyEDA host and project readiness, with next steps
 ```
 
-The health report identifies daemon, connector, host, project and document readiness
-and gives next steps. Commands start a missing daemon automatically unless
-`EASYEDA_NO_AUTOSTART=1` is set. Use `easyeda update --check --exit-code` to inspect
-installed release alignment.
-
-The project targets **EasyEDA Pro V4**, with **V4.1.60 or newer V4** recommended.
-Host compatibility and action availability are separate checks. See
-[V4 compatibility](docs/v4-development.md). Version diagnostics do not authorize design writes.
-
-## How it works
+**3. Tell your agent what to build:**
 
 ```text
-AI client / Agent Skill / stdio MCP
-                 │
-                 ▼
-      easyeda CLI + local daemon
-        typed actions / audit / artifacts
-                 │
-                 ▼
-      EDA Agent Connector (.eext)
-             official eda.* API
-                 │
-                 ▼
-          EasyEDA Pro project
+Use easyeda-agent to design a small CH340C USB-to-TTL serial board in the current project:
+USB-C input, 3.3 V / 5 V selectable by jumper, header with GND/VCC/TXD/RXD/DTR/RTS,
+two layers, as small as practical. Choose parts and check datasheets yourself, then finish
+the schematic, placement, routing and silkscreen, run DRC and save.
 ```
 
-Inspect the exact target before mutations. Read back pins, nets and geometry after
-writes; explicitly save and reload at acceptance checkpoints. Screenshots and
-successful command exits alone do not prove a circuit is correct.
+> Skill only (e.g. for another agent host): `npx skills add zhoushoujianwork/easyeda-agent --skill easyeda-agent`.
+> The Skill still needs the local `easyeda` CLI from step 1. See [quick start](docs/quick-start.md) for proxies and
+> troubleshooting, and [mcp/README.md](mcp/README.md) for MCP clients.
+
+## Prefer a desktop app? Try EdaDesk
+
+[EdaDesk](https://eda.daboluo.cc/) is an AI circuit-design workspace built on easyeda-agent: projects, AI chat and
+schematic / PCB / 3D previews in one window, with bundled tools that install and update themselves. Use a local Codex /
+Claude Code or the hosted model service, and export the AI's design process as a time-lapse GIF.
+macOS Apple Silicon and Windows x64 — [download](https://eda.daboluo.cc/#desktop) ·
+[distribution and feedback repository](https://github.com/zhoushoujianwork/edadesk-release).
+
+## What it can do
+
+| Scenario | Capability |
+|---|---|
+| **From requirement to board** | Part selection, datasheet reading, schematic, zoned placement, outline, stackup, AI routing, pours, silkscreen, DRC and save |
+| **Libraries from PDFs** | Extract pin and package evidence, create Symbol, Footprint and Device, verify pin↔pad mapping |
+| **Schematic cleanup** | Read the full connectivity graph, check floating pins, shorts, cross-sheet nets and designators, re-layout by module |
+| **Part standardization** | Replace non-standard parts by LCSC C number while keeping designators, positions and PCB identity |
+| **PCB placement and routing** | Module-aware placement, `pcb tidy` overlap clean-up, rule-aware routing with layer-change vias, 4-layer power planes, antenna keepouts |
+| **Routing quality checks** | `pcb check` finds tiny segments, long diagonals, T-junctions, traces through parts and distant return vias that DRC ignores |
+| **Silkscreen and delivery** | Label avoidance, board notes and logos; BOM, netlist, fabrication files, screenshots and audit logs |
+| **Proven circuit blocks** | Reuse CH340, ESP32 auto-download, USB hub and buck blocks with placement, wiring and reconciliation |
+
+See [features](docs/FEATURES.md) and [CLI status](docs/cli-STATUS.md) for the full scope.
+
+## Why it is reliable
+
+Dropping arbitrary JavaScript into an editor is hard to review and hard to recover from. easyeda-agent wraps capabilities in
+**typed actions** with explicit inputs and outputs:
+
+- **Check before writing** — target project, page, part identity and source data must match;
+- **Read back after writing** — pins, nets, geometry and bindings, never screenshots or the agent's own claims;
+- **Layered checks** — schematic `layout-lint → check → bridge-check → DRC`, PCB `layout-lint → check → native DRC`;
+- **No blind retries** — partial success, timeouts and unconfirmed results stop and report;
+- **Explicit saves** — key checkpoints save and reload; autosave is only a safety net.
+
+```text
+AI agent + easyeda-agent Skill        workflow, design rules, reference cases
+        │
+        ▼
+easyeda CLI + local daemon            typed actions · validation · audit · artifacts
+        │
+        ▼
+EDA Agent Connector (.eext)           runs inside EasyEDA, calls the official eda.* API
+        │
+        ▼
+EasyEDA Pro project
+```
+
 See [architecture](docs/architecture.md) and [protocol](docs/protocol.md).
 
 ## Limitations
 
-- Dense-board maze routing requires external Freerouting; the built-in router targets short, clear connections.
+- Requires **EasyEDA Pro V4** (V4.1.60 or newer recommended); `easyeda health` reports the host version.
+- Dense boards may still take several routing iterations; the official autorouter is only used when you explicitly ask for it.
 - The extension API has no programmable undo. Source checks, write guards, readbacks and failure rollback reduce risk.
-- Dielectric thickness, Er and copper weight are not fully readable through the current API; automatic controlled-impedance approval is unsupported.
-- Datasheet-based library creation needs exact part identity and adequate pin/package evidence. Missing evidence requires clarification.
-- Software checks and historical examples do not establish physical, assembly or manufacturing acceptance.
+- Dielectric thickness, Er and copper weight are not fully readable through the current API; controlled impedance is never auto-approved.
+- Datasheet-based library creation needs exact part identity and adequate evidence; otherwise the agent stops and asks.
+- None of the showcase boards has been fabricated or powered up yet.
 
-## Develop and contribute
+## Feedback and contributing
 
-- [Public PCB solver packages and contribution plan](docs/pcb-solver-community-design.md): run `make pcb-solver-test` offline.
-- [Circuit-block contribution guide](.agents/skills/easyeda-agent/references/standard-blocks-contributing.md).
-- [Documentation index](docs/README.md), [development environment](docs/dev-environment.md) and [repository rules](AGENTS.md).
-- [Public Agent Skill](.agents/skills/easyeda-agent/SKILL.md).
-
-Development targets `dev`; validated changes are promoted to `main`.
+- CLI / Skill / MCP / connector issues: [easyeda-agent issues](https://github.com/zhoushoujianwork/easyeda-agent/issues)
+- EdaDesk Desktop issues: [edadesk-release issues](https://github.com/zhoushoujianwork/edadesk-release/issues/new/choose) or in-app Feedback
+- [Public PCB solver packages and contribution plan](docs/pcb-solver-community-design.md): run `make pcb-solver-test` offline
+- [Circuit-block contribution guide](.agents/skills/easyeda-agent/references/standard-blocks-contributing.md)
+- [Documentation index](docs/README.md), [development environment](docs/dev-environment.md), [repository rules](AGENTS.md), [public Agent Skill](.agents/skills/easyeda-agent/SKILL.md)
 
 Thanks to EasyEDA Pro for its official extension API,
 [@jlceda/pro-api-types](https://www.npmjs.com/package/@jlceda/pro-api-types),

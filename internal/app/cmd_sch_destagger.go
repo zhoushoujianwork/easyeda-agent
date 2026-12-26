@@ -577,7 +577,7 @@ func destaggerTouchesWire(stub destaggerStub, dir string, offset float64, wires 
 		if w.ID == stub.WireID {
 			continue // 自己的桩线,搬迁时一并删除
 		}
-		if pointOnPolyline(ax, ay, w.Points, eps) {
+		if w.hasPoint(ax, ay, eps) {
 			return true // 落点压在别人的线上 → 合并 → 串网
 		}
 		// 沿新桩线等距采样(跳过两端:宿主端本就在自己的连接点上)。
@@ -586,7 +586,7 @@ func destaggerTouchesWire(stub destaggerStub, dir string, offset float64, wires 
 			t := float64(k) / float64(samples)
 			px := stub.HostX + u[0]*offset*t
 			py := stub.HostY + u[1]*offset*t
-			if pointOnPolyline(px, py, w.Points, eps) {
+			if w.hasPoint(px, py, eps) {
 				return true
 			}
 		}

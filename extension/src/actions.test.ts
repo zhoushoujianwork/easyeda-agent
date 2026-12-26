@@ -413,9 +413,11 @@ test('polygonSourceToPoints decodes signed ARC sweeps without taking the long wa
 });
 
 test('polygonSourceToPoints keeps unverified curve commands fail-closed', () => {
-	const result = polygonSourceToPoints([0, 0, 'CARC', 90, 10, 10]);
-	assert.equal(result.points, null);
-	assert.equal(result.format, 'unsupported-command:CARC');
+	for (const [source, format] of [[[0, 0, 'C', 1, 2, 3, 4, 10, 10], 'unsupported-command:C'], [[0, 0, 'L', 10, 0, 'CIRCLE', 5, 5, 5], 'unsupported-command:CIRCLE']] as const) {
+		const result = polygonSourceToPoints(source as unknown as Array<string | number>);
+		assert.equal(result.points, null);
+		assert.equal(result.format, format);
+	}
 });
 
 test('polygonSourceToPoints reconstructs a 129-ARC large circle within 0.01mm', () => {
@@ -458,6 +460,13 @@ test('selectBoardOutlineSources chooses one containing outer ring and rejects di
 		points: null,
 		format: 'ambiguous:2-polylines',
 	}, 'vertices inside a concave ring do not prove the candidate edges are contained');
+
+	// The same concave board with a fragment that stays inside or runs along the
+	// boundary: one closed ring plus contained fragments is a provable outline.
+	const insideNotch = [1, 8, 'L', 2, 8];
+	assert.equal(selectBoardOutlineSources([concaveOuter, insideNotch]).format, 'polyline;ring-among-open:2');
+	assert.equal(selectBoardOutlineSources([concaveOuter, [1, 8, 'L', 5, 1]]).points, null,
+		'a fragment whose ends are both inside but whose edge cuts the notch is not contained');
 });
 
 test('pcb.outline.get returns the sampled containing ring instead of degrading every multi-polyline outline', async () => {
@@ -478,6 +487,30 @@ test('pcb.outline.get returns the sampled containing ring instead of degrading e
 		assert.equal(res.result.outline, 2);
 		assert.equal(res.result.outlineFormat, 'arc-polyline;outer-of:2');
 		assert.ok(res.result.points.length > 100);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.outline.get returns raw outline sources only when asked, for layouts the parser does not decode', async () => {
+	const odd = [0, 0, 'C', 1, 2, 3, 4, 100, 80];
+	const primitive = (id: string, source: unknown) => ({
+		getState_PrimitiveId: () => id,
+		getState_Polygon: () => ({ getSource: () => source }),
+		getState_LineWidth: () => 10,
+		getState_PrimitiveLock: () => false,
+	});
+	(globalThis as any).eda = {
+		pcb_PrimitivePolyline: { getAll: async () => [primitive('o', odd)] },
+		pcb_PrimitiveLine: { getAll: async () => [] },
+		pcb_PrimitiveArc: { getAll: async () => [] },
+		pcb_Primitive: { getPrimitivesBBox: async () => ({ minX: -5, maxX: 105, minY: -5, maxY: 85 }) },
+	};
+	try {
+		const plain: any = await runAction('pcb.outline.get', {});
+		assert.equal(plain.result.outlineFormat, 'unsupported-command:C');
+		assert.equal('sources' in plain.result, false);
+		const diag: any = await runAction('pcb.outline.get', { includeSources: true });
+		assert.deepEqual(diag.result.sources, [odd]);
 	}
 	finally { delete (globalThis as any).eda; }
 });
@@ -2034,6 +2067,52 @@ test('place without designator: no modify call, keeps placeholder (issue #68)', 
 	delete (globalThis as any).eda;
 });
 
+/** Multi-unit placement stub (#389): records create args; `keepUniqueId=false`
+ *  models a host that drops the uniqueId write. */
+function installUnitPlaceStub(keepUniqueId = true) {
+	const calls: { create: any[][]; modify: Array<{ id: string; patch: any }> } = { create: [], modify: [] };
+	(globalThis as any).eda = {
+		sch_PrimitiveComponent: {
+			create: async (...args: any[]) => {
+				calls.create.push(args);
+				return mockComponent({ Designator: 'U?', PrimitiveId: 'p1', UniqueId: '', SubPartName: args[3] });
+			},
+			modify: async (id: string, patch: any) => {
+				calls.modify.push({ id, patch });
+				return mockComponent({
+					Designator: patch.designator, PrimitiveId: id, SubPartName: 'MCU.2',
+					UniqueId: keepUniqueId ? patch.uniqueId : '',
+				});
+			},
+		},
+	};
+	return calls;
+}
+
+test('place a unit: subPartName reaches create, designator and uniqueId go in one modify (#389)', async () => {
+	const calls = installUnitPlaceStub();
+	try {
+		const res: any = await schematicComponentPlace({
+			libraryUuid: 'LIB-A', uuid: 'DEV-A', x: 100, y: 200, subPartName: 'MCU.2', designator: 'U1', uniqueId: 'u1mcu',
+		});
+		assert.equal(calls.create[0][3], 'MCU.2');
+		assert.deepEqual(calls.modify, [{ id: 'p1', patch: { designator: 'U1', uniqueId: 'u1mcu' } }]);
+		assert.equal(res.result.component.uniqueId, 'u1mcu');
+		assert.equal(res.result.component.designator, 'U1');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place a unit: a uniqueId that does not read back fails the action (#389)', async () => {
+	installUnitPlaceStub(false);
+	try {
+		await assert.rejects(schematicComponentPlace({
+			libraryUuid: 'LIB-A', uuid: 'DEV-A', x: 100, y: 200, uniqueId: 'u1mcu',
+		}), /Placed component "p1" but uniqueId "u1mcu" did not persist/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 // ─── schematic.component.modify 自定义属性兼容与回读校验 ───────────────
 
 function installComponentModifyStub(options: {
@@ -2408,6 +2487,78 @@ test('no-connect: noConnected=false clears and persists an existing X marker', a
 	assert.deepEqual(res.result.pins, [{ pin: '10', noConnected: false }]);
 	assert.deepEqual(res.result.notApplied, []);
 	delete (globalThis as any).eda;
+});
+
+/** Two units of one part on the same page, both called U1 (#389). */
+function installMultiUnitNoConnectStub(uniqueIds: [string, string] = ['gge1', 'gge1']) {
+	const units = [
+		{ id: 'u1-2', uniqueId: uniqueIds[0], stored: new Map([['66', false], ['67', false]]) },
+		{ id: 'u1-3', uniqueId: uniqueIds[1], stored: new Map([['120', false]]) },
+	];
+	const doneCalls: Array<{ unit: string; pin: string; value: boolean }> = [];
+	const mk = (u: typeof units[number]) => ({
+		getState_UniqueId: () => u.uniqueId,
+		getState_SubPartName: () => u.id,
+		getAllPins: async () => [...u.stored.entries()].map(([number, persisted]) => {
+			let staged = persisted;
+			const pin: any = {
+				getState_PinNumber: () => number,
+				getState_NoConnected: () => staged,
+				setState_NoConnected: (value: boolean) => { staged = value; return pin; },
+				done: async () => { u.stored.set(number, staged); doneCalls.push({ unit: u.id, pin: number, value: staged }); return pin; },
+			};
+			return pin;
+		}),
+	});
+	(globalThis as any).eda = {
+		sch_PrimitiveAttribute: { getAll: async () => units.map(u => ({
+			getState_Key: () => 'Designator', getState_Value: () => 'U1', getState_ParentPrimitiveId: () => u.id,
+		})) },
+		sch_PrimitiveComponent: {
+			getAllPrimitiveId: async () => units.map(u => u.id),
+			get: async (id: string) => { const u = units.find(x => x.id === id); return u ? mk(u) : undefined; },
+		},
+	};
+	return { units, doneCalls };
+}
+
+test('no-connect: two units of one part on a page are routed by pin ownership', async () => {
+	const fx = installMultiUnitNoConnectStub();
+	try {
+		const res: any = await schematicPinSetNoConnect({ designator: 'U1', pins: ['66', '120'] });
+		assert.deepEqual(fx.doneCalls, [
+			{ unit: 'u1-2', pin: '66', value: true },
+			{ unit: 'u1-3', pin: '120', value: true },
+		]);
+		assert.equal(fx.units[0].stored.get('67'), false);
+		assert.deepEqual(res.result.units, [{ primitiveId: 'u1-2', pins: ['66'] }, { primitiveId: 'u1-3', pins: ['120'] }]);
+		assert.equal(res.result.primitiveId, undefined);
+		assert.deepEqual(res.result.notApplied, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('no-connect: unrelated parts sharing a designator are refused with nothing written', async () => {
+	const fx = installMultiUnitNoConnectStub(['gge1', 'gge2']);
+	try {
+		await assert.rejects(schematicPinSetNoConnect({ designator: 'U1', pins: ['66'] }), /found 2.*different uniqueIds/);
+		assert.deepEqual(fx.doneCalls, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('no-connect: primitiveId picks one instance even when the designator is shared', async () => {
+	const fx = installMultiUnitNoConnectStub(['', '']);
+	try {
+		const res: any = await schematicPinSetNoConnect({ primitiveId: 'u1-3', pins: ['120'] });
+		assert.deepEqual(fx.doneCalls, [{ unit: 'u1-3', pin: '120', value: true }]);
+		assert.equal(res.result.primitiveId, 'u1-3');
+		assert.equal(res.result.designator, 'U1');
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'u1-3', pins: ['66'] }), /no pin\(s\): 66/);
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'u1-3', designator: 'U9', pins: ['120'] }), /not "U9"/);
+		await assert.rejects(schematicPinSetNoConnect({ primitiveId: 'nope', pins: ['120'] }), /No current-page component/);
+	}
+	finally { delete (globalThis as any).eda; }
 });
 
 // ─── pcb.page.clear scope parsing (pure, no eda runtime) ─────────────────
@@ -3657,6 +3808,35 @@ test('disconnect: collects EVERY stub on the pin (no first-wire break) and verif
 		const wireDeletes = fx.deleteCalls.filter(c => c.kind === 'wires');
 		assert.equal(wireDeletes.length, 1);
 		assert.deepEqual([...wireDeletes[0].ids].sort(), ['w1', 'w2']);
+	}
+	finally {
+		delete (globalThis as any).eda;
+	}
+});
+
+test('disconnect: a designator shared by two units resolves the pin through its owning unit', async () => {
+	const fx = installDisconnectStub();
+	const api = (globalThis as any).eda.sch_PrimitiveComponent;
+	const base = api.getAll;
+	const twin = (uniqueId: string): any => ({
+		getState_PrimitiveId: () => 'r5b', getState_ComponentType: () => 'part', getState_Designator: () => 'R5',
+		getState_UniqueId: () => uniqueId, getState_X: () => 500, getState_Y: () => 500,
+	});
+	const basePins = api.getAllPinsByPrimitiveId;
+	api.getAllPinsByPrimitiveId = async (id: string) => (id === 'r5b'
+		? [{ getState_PinNumber: () => '9', getState_X: () => 500, getState_Y: () => 500 }]
+		: basePins(id));
+	try {
+		// The original part reports no uniqueId → not provably one part → refused.
+		api.getAll = async () => [...await base(), twin('gge1')];
+		await assert.rejects(schematicPinDisconnect({ designator: 'R5', pin: '1' }), /found 2.*empty uniqueId/);
+		assert.deepEqual(fx.deleteCalls, []);
+		// Same non-empty uniqueId on both → pin 1 belongs to exactly one unit.
+		api.getAll = async () => [...(await base()).map((c: any) => (c.getState_PrimitiveId() === 'r5'
+			? { ...c, getState_UniqueId: () => 'gge1' } : c)), twin('gge1')];
+		const res: any = await schematicPinDisconnect({ designator: 'R5', pin: '1' });
+		assert.equal(res.result.disconnected, true);
+		assert.deepEqual([...res.result.deletedWires].sort(), ['w1', 'w2']);
 	}
 	finally {
 		delete (globalThis as any).eda;
@@ -5448,6 +5628,190 @@ test('pcb.route.delete on only locked ids says how to unlock instead of asking f
 	finally { delete (globalThis as any).eda; }
 });
 
+type FakeViaState = { id: string; net: string; x: number; y: number; hole: number; dia: number; locked: boolean };
+
+function fakeViaPrimitive(state: FakeViaState, calls: Array<string>): any {
+	const precise = (): any => ({
+		getState_PrimitiveId: () => state.id,
+		getState_Net: () => state.net,
+		getState_X: () => state.x,
+		getState_Y: () => state.y,
+		getState_HoleDiameter: () => state.hole,
+		getState_Diameter: () => state.dia,
+		getState_PrimitiveLock: () => state.locked,
+		toAsync() { return this; },
+		async reset() { return this; },
+		setState_PrimitiveLock(v: boolean) { calls.push('setState'); state.locked = v; return this; },
+		async done() { calls.push('done'); state.hole = Math.round(state.hole); state.dia = Math.round(state.dia); return this; },
+	});
+	const displayed = precise();
+	// The SDK's bulk read rounds via drill/outer diameters to 0.1 mil (#403).
+	displayed.getState_HoleDiameter = () => Math.round(state.hole);
+	displayed.getState_Diameter = () => Math.round(state.dia);
+	displayed.reset = async () => precise();
+	return displayed;
+}
+
+function fakeViaEda(state: FakeViaState, calls: Array<string>, opts: { roundOnModify?: boolean; dropLock?: boolean } = {}, patches?: Array<Record<string, unknown>>): any {
+	return {
+		pcb_PrimitiveLine: { getAll: async () => [] },
+		pcb_PrimitiveArc: { getAll: async () => [] },
+		pcb_PrimitiveFill: { getAll: async () => [] },
+		pcb_PrimitiveVia: {
+			getAll: async () => [fakeViaPrimitive(state, calls)],
+			get: async () => fakeViaPrimitive(state, calls),
+			modify: async (_id: string, patch: Record<string, unknown>) => {
+				calls.push('modify');
+				patches?.push(patch);
+				if (!opts.dropLock) state.locked = patch.primitiveLock === true;
+				if (typeof patch.net === 'string') state.net = patch.net;
+				if (typeof patch.x === 'number') state.x = patch.x;
+				if (typeof patch.y === 'number') state.y = patch.y;
+				if (typeof patch.holeDiameter === 'number') state.hole = patch.holeDiameter;
+				if (typeof patch.diameter === 'number') state.dia = patch.diameter;
+				// The live host rounds any via field the patch leaves unspecified (#403).
+				if (opts.roundOnModify || patch.holeDiameter === undefined || patch.diameter === undefined) {
+					state.hole = Math.round(state.hole);
+					state.dia = Math.round(state.dia);
+				}
+				return fakeViaPrimitive(state, calls);
+			},
+		},
+	};
+}
+
+test('pcb.track.lock sends exact geometry with the lock and never flushes rounded via sizes (#403)', async () => {
+	const calls: Array<string> = [];
+	const patches: Array<Record<string, unknown>> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls, {}, patches);
+	try {
+		const res: any = await runAction('pcb.track.lock', { primitiveIds: ['v403'], locked: true });
+		assert.deepEqual(calls, ['modify'], 'a lock must be a modify, never setState+done');
+		assert.equal(patches.length, 1);
+		assert.equal(patches[0].primitiveLock, true);
+		assert.equal(patches[0].holeDiameter, 12.01, 'the exact drill must be sent explicitly');
+		assert.equal(patches[0].diameter, 24.02, 'the exact outer diameter must be sent explicitly');
+		assert.equal(patches[0].x, 100);
+		assert.equal(patches[0].y, 200);
+		assert.deepEqual(res.result.counts, { lines: 0, arcs: 0, vias: 1, fills: 0 });
+		assert.equal(res.result.verified, true);
+		assert.equal(res.result.geometryVerified, true);
+		assert.deepEqual(res.result.failures, []);
+		assert.deepEqual(res.result.geometryChanged, []);
+		assert.equal(state.locked, true);
+		assert.equal(state.hole, 12.01, 'the persisted drill must stay 12.01');
+		assert.equal(state.dia, 24.02, 'the persisted outer diameter must stay 24.02');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.modify restores exact via sizes and verifies them with a precise readback (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12, dia: 24, locked: true }; // already rounded by the old bug
+	(globalThis as any).eda = fakeViaEda(state, calls);
+	try {
+		const res: any = await runAction('pcb.via.modify', { primitiveId: 'v403', holeDiameter: 12.01, diameter: 24.02 });
+		assert.equal(res.result.verified, true);
+		assert.equal(res.result.precision, 'exact');
+		assert.deepEqual(res.result.notApplied, []);
+		assert.equal(res.result.via.holeDiameter, 12.01);
+		assert.equal(res.result.via.diameter, 24.02);
+		assert.equal(state.hole, 12.01);
+		assert.equal(state.dia, 24.02);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.modify carries exact geometry on a lock-only request (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls);
+	try {
+		const res: any = await runAction('pcb.via.modify', { primitiveId: 'v403', primitiveLock: true });
+		assert.equal(res.result.verified, true);
+		assert.equal(state.locked, true);
+		assert.equal(state.hole, 12.01);
+		assert.equal(state.dia, 24.02);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.modify reports a partial write instead of claiming the rounded size (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12, dia: 24, locked: true };
+	(globalThis as any).eda = fakeViaEda(state, calls, { roundOnModify: true });
+	try {
+		const res: any = await runAction('pcb.via.modify', { primitiveId: 'v403', holeDiameter: 12.01, diameter: 24.02 });
+		assert.equal(res.result.verified, false);
+		assert.equal(res.result.notApplied.length, 2);
+		assert.match(String(res.result.notApplied[0].field), /holeDiameter|diameter/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.track.lock reports a host that changes via geometry while applying the lock (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls, { roundOnModify: true });
+	try {
+		const res: any = await runAction('pcb.track.lock', { primitiveIds: ['v403'], locked: true });
+		assert.deepEqual(calls, ['modify']);
+		assert.equal(res.result.verified, false);
+		assert.equal(res.result.geometryChanged.length, 1);
+		assert.match(res.result.geometryChanged[0], /holeDiameter 12\.01 → 12/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.track.lock reports a dropped lock write without falling back to a full flush (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	(globalThis as any).eda = fakeViaEda(state, calls, { dropLock: true });
+	try {
+		const res: any = await runAction('pcb.track.lock', { primitiveIds: ['v403'], locked: true });
+		assert.deepEqual(calls, ['modify']);
+		assert.equal(res.result.counts.vias, 0);
+		assert.equal(res.result.verified, false);
+		assert.equal(res.result.failures.length, 1);
+		assert.match(res.result.failures[0], /host did not apply the lock write/);
+		assert.equal(state.hole, 12.01);
+		assert.equal(state.dia, 24.02);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.via.list precise readback restores 24.02/12.01 and marks display fallback (#403)', async () => {
+	const calls: Array<string> = [];
+	const state: FakeViaState = { id: 'v403', net: 'GND', x: 100, y: 200, hole: 12.01, dia: 24.02, locked: false };
+	const eda = fakeViaEda(state, calls);
+	(globalThis as any).eda = eda;
+	try {
+		const exact: any = await runAction('pcb.via.list', { precise: true });
+		assert.equal(exact.result.vias[0].holeDiameter, 12.01);
+		assert.equal(exact.result.vias[0].diameter, 24.02);
+		assert.equal(exact.result.precision, 'exact');
+		assert.equal(exact.result.precise, true);
+
+		const display: any = await runAction('pcb.via.list', {});
+		assert.equal(display.result.vias[0].holeDiameter, 12);
+		assert.equal(display.result.vias[0].diameter, 24);
+		assert.equal(display.result.precision, 'display');
+		assert.equal(display.result.precise, false);
+
+		const plain = fakeViaPrimitive(state, calls);
+		plain.toAsync = undefined;
+		delete plain.reset;
+		eda.pcb_PrimitiveVia.getAll = async () => [plain];
+		const mixed: any = await runAction('pcb.via.list', { precise: true });
+		assert.equal(mixed.result.precision, 'mixed');
+		assert.equal(mixed.result.precise, false);
+		assert.deepEqual(mixed.result.preciseFallbacks, ['v403']);
+		assert.equal(mixed.result.vias[0].holeDiameter, 12);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
 test('pcb.report keeps unrecognised diff pairs, rounds skew and explains a missing length (#310)', async () => {
 	const lengths: Record<string, number | undefined> = { DP: 247.4, DN: 347.4, CP: 10 };
 	(globalThis as any).eda = {
@@ -5684,4 +6048,276 @@ test('pcbRouteRipUp: an empty or malformed net filter is refused, never widened 
 	}
 	assert.equal(read, 0);
 	delete (globalThis as any).eda;
+});
+
+import { readFileSync as readOutlineFixture } from 'node:fs';
+import { join as joinOutlineFixture } from 'node:path';
+import { chainOutlinePaths } from './actions';
+
+const liveOutlines = JSON.parse(readOutlineFixture(joinOutlineFixture(__dirname, 'testdata', 'outline-sources.json'), 'utf8'));
+const ringBounds = (pts: Array<[number, number]>) => ({
+	minX: Math.min(...pts.map(p => p[0])), maxX: Math.max(...pts.map(p => p[0])),
+	minY: Math.min(...pts.map(p => p[1])), maxY: Math.max(...pts.map(p => p[1])),
+});
+
+test('an R source (live 5341704A) is its rounded rectangle, matching the rendered bbox less half the line width', () => {
+	const res = polygonSourceToPoints(liveOutlines.r5341704A);
+	assert.equal(res.format, 'rounded-rect');
+	const b = ringBounds(res.points!);
+	// Rendered bbox on the board: -5..3351.4567 x -5..2170.3543 with a 10 mil outline.
+	assert.ok(Math.abs(b.minX - 0) < 1e-6 && Math.abs(b.maxX - 3346.4567) < 1e-6 && Math.abs(b.minY - 0) < 1e-6 && Math.abs(b.maxY - 2165.3543) < 1e-6, JSON.stringify(b));
+	// The corner is rounded: the bbox corner itself is not on the ring.
+	assert.ok(!res.points!.some(([x, y]) => Math.hypot(x, y) < 1));
+	assert.equal(polygonSourceToPoints(['R', 0, 10, 20, 10, 0, 0]).format, 'rect');
+	assert.equal(polygonSourceToPoints(['R', 0, 10, 20, 10, 45, 2]).format, 'unsupported-command:R-rotated');
+	assert.equal(polygonSourceToPoints(['R', 0, 10, -20, 10]).format, 'malformed-R');
+});
+
+test('CARC reads like ARC (live C3 corner arcs) and separately drawn lines and arcs chain into one ring', () => {
+	const corner = liveOutlines.c3Panel.find((s: unknown[]) => s[0] === 2007.8739);
+	assert.deepEqual(corner.slice(2, 3), ['CARC']);
+	// A 100 x 80 board drawn as four lines with one CARC corner, in shuffled order and directions.
+	const pieces = [
+		[0, 0, 'L', 100, 0],
+		[100, 70, 'L', 100, 0],
+		[100, 70, 'CARC', 90, 90, 80],
+		[0, 80, 'L', 90, 80],
+		[0, 80, 'L', 0, 0],
+	];
+	const chained = chainOutlinePaths(pieces)!;
+	assert.equal(chained.length, 1);
+	const b = ringBounds(chained[0]);
+	assert.deepEqual([b.minX, b.maxX, b.minY, Math.round(b.maxY)], [0, 100, 0, 80]);
+	const sel = selectBoardOutlineSources(pieces);
+	assert.equal(sel.format, 'arc-polyline;chained-from:5');
+	assert.ok(sel.points!.length > 10, 'the arc corner is sampled');
+	// A dangling mark makes it unprovable again.
+	assert.equal(selectBoardOutlineSources([...pieces, [10, 10, 'L', 20, 10]]).points, null);
+});
+
+test('a panel outline with V-cut strips and marks (live C3) stays an admitted bbox', () => {
+	assert.equal(chainOutlinePaths(liveOutlines.c3Panel), null);
+	const sel = selectBoardOutlineSources(liveOutlines.c3Panel);
+	assert.equal(sel.points, null);
+	assert.match(String(sel.format), /^ambiguous:60-polylines/);
+});
+
+test('a live uniquely closed ring with contained open fragments (EasyDuck) is the outline', () => {
+	const sel = selectBoardOutlineSources(liveOutlines.easyDuckOutline);
+	assert.equal(sel.format, 'arc-polyline;ring-among-open:8');
+	const b = ringBounds(sel.points!);
+	assert.deepEqual(
+		[b.minX, b.maxX, b.minY, b.maxY].map(v => Number(v.toFixed(4))),
+		[299.8855, 2398.3065, -300.3159, 2442.892],
+	);
+	// An open fragment outside the ring, or one that cuts across it, still makes
+	// the whole outline unprovable.
+	const outside = [...liveOutlines.easyDuckOutline, [2500, 0, 'L', 2600, 0]];
+	assert.deepEqual(selectBoardOutlineSources(outside), {
+		points: null,
+		format: 'ambiguous:9-polylines',
+	});
+});
+
+test('a board drawn as an outer ring of separate lines plus a separately drawn cutout keeps the outer ring', () => {
+	const outer = [[0, 0, 'L', 100, 0], [100, 0, 'L', 100, 50], [100, 50, 'L', 0, 50], [0, 50, 'L', 0, 0]];
+	const hole = [[40, 20, 'L', 60, 20], [60, 20, 'L', 60, 30], [60, 30, 'L', 40, 30], [40, 30, 'L', 40, 20]];
+	const sel = selectBoardOutlineSources([...hole, ...outer]);
+	assert.equal(sel.format, 'polyline;chained-from:8;outer-of:2');
+	assert.deepEqual(ringBounds(sel.points!), { minX: 0, maxX: 100, minY: 0, maxY: 50 });
+});
+
+test('schematic.wire.list returns every identified wire with raw line and net, skipping unreadable ones', async () => {
+	const wire = (id: string, line: unknown, net = '') => ({ getState_PrimitiveId: () => id, getState_Line: () => line, getState_Net: () => net });
+	(globalThis as any).eda = { sch_PrimitiveWire: { getAll: async () => [
+		wire('w1', [0, 0, 40, 0], 'VBUS'),
+		wire('w2', [0, 0, 0, 20, 0, 20, 30, 20]),
+		wire('', [0, 0, 1, 1]),
+		wire('w3', [0, 0]),
+		{ getState_PrimitiveId: () => 'w4', getState_Line: () => { throw new Error('gone'); } },
+	] } };
+	try {
+		const res: any = await runAction('schematic.wire.list', {});
+		assert.equal(res.result.count, 2);
+		assert.equal(res.result.scope, 'activePage');
+		assert.deepEqual(res.result.wires, [
+			{ primitiveId: 'w1', line: [0, 0, 40, 0], net: 'VBUS' },
+			{ primitiveId: 'w2', line: [0, 0, 0, 20, 0, 20, 30, 20], net: '' },
+		]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+// #423: a host that stores a placed part's rotation mirrored (90 → 270) must be
+// read back and corrected; an uncorrectable one is reported, not thrown (#151).
+function rotationHost(opts: { createNegates: boolean; modifyNegates: boolean; modifyIgnored?: boolean }) {
+	const neg = (r: number) => ((360 - r) % 360 + 360) % 360;
+	let stored = 0;
+	const writes: number[] = [];
+	const part = () => mockComponent({ PrimitiveId: 'p1', Rotation: stored, OtherProperty: {} });
+	(globalThis as any).eda = {
+		lib_Device: { get: async () => ({ uuid: 'DEV-A', property: {} }) },
+		sch_PrimitiveComponent: {
+			create: async (_ref: unknown, _x: number, _y: number, _sub: unknown, rotation: number) => {
+				stored = opts.createNegates ? neg(rotation) : rotation;
+				// the immediate return echoes the request (the netflag trap)
+				return mockComponent({ PrimitiveId: 'p1', Rotation: rotation, OtherProperty: {} });
+			},
+			getAll: async () => [part()],
+			modify: async (_id: string, patch: { rotation?: number }) => {
+				if (patch.rotation !== undefined) {
+					writes.push(patch.rotation);
+					if (!opts.modifyIgnored) stored = opts.modifyNegates ? neg(patch.rotation) : patch.rotation;
+				}
+				return part();
+			},
+		},
+	};
+	return { writes };
+}
+
+test('place corrects a rotation the host stored mirrored (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: true, modifyNegates: false });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 195, y: 515, rotation: 90 });
+		assert.equal(res.result.component.rotation, 90);
+		assert.deepEqual(res.result.rotationCorrected, { requested: 90, createdAs: 270, writtenAs: 90 });
+		assert.equal(res.result.notApplied, undefined);
+		assert.deepEqual(writes, [90]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place falls back to the negated write when modify also mirrors (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: true, modifyNegates: true });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.equal(res.result.component.rotation, 90);
+		assert.deepEqual(res.result.rotationCorrected, { requested: 90, createdAs: 270, writtenAs: 270 });
+		assert.deepEqual(writes, [90, 270]);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place reports an uncorrectable rotation as notApplied instead of throwing (#423, #151)', async () => {
+	rotationHost({ createNegates: true, modifyNegates: false, modifyIgnored: true });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.deepEqual(res.result.notApplied, [{ field: 'rotation', requested: 90, readBack: 270 }]);
+		assert.match(res.warnings.join('\n'), /stored as 270/);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('place leaves a correctly stored rotation alone (#423)', async () => {
+	const { writes } = rotationHost({ createNegates: false, modifyNegates: false });
+	try {
+		const res: any = await runAction('schematic.component.place', { libraryUuid: 'LIB-D', uuid: 'DEV-A', x: 0, y: 0, rotation: 90 });
+		assert.equal(res.result.rotationCorrected, undefined);
+		assert.deepEqual(writes, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+// #421: the host opens a new page in the foreground; save it there and put the
+// original page back so the mutation context stays certified.
+function pageCreateHost(opts: { original?: string; save?: boolean | 'throw'; createSwitches?: boolean } = {}) {
+	let active = opts.original;
+	const savedWhileActive: Array<string | undefined> = [];
+	const opened: string[] = [];
+	(globalThis as any).eda = {
+		dmt_Project: { getCurrentProjectInfo: async () => ({ uuid: 'proj', name: 'ceshi' }) },
+		dmt_SelectControl: { getCurrentDocumentInfo: async () => { if (!active) throw new Error('No active document.'); return { uuid: active, tabId: `${active}@proj`, documentType: 1 }; } },
+		dmt_Schematic: { createSchematicPage: async () => { if (opts.createSwitches !== false) active = 'new'; return 'new'; } },
+		sch_Document: { save: async () => { savedWhileActive.push(active); if (opts.save === 'throw') throw new Error('save failed'); return opts.save ?? true; } },
+		dmt_EditorControl: { openDocument: async (uuid: string) => { opened.push(uuid); active = uuid; return true; } },
+	};
+	return { savedWhileActive, opened, active: () => active };
+}
+
+test('page-new saves the new page and restores the original foreground (#421)', async () => {
+	const host = pageCreateHost({ original: 'p1' });
+	const globals = globalThis as any, previousTypes = globals.EDMT_EditorDocumentType;
+	globals.EDMT_EditorDocumentType = { HOME: -1, BLANK: 0, SCHEMATIC_PAGE: 1, PCB: 3 };
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(res.result, { pageUuid: 'new', saved: true, restoredForeground: 'p1' });
+		assert.deepEqual(host.savedWhileActive, ['new']);
+		assert.deepEqual(host.opened, ['p1']);
+		assert.equal(res.mutationContextAvailable, true, res.mutationContextError);
+	}
+	finally {
+		delete globals.eda;
+		if (previousTypes === undefined) delete globals.EDMT_EditorDocumentType;
+		else globals.EDMT_EditorDocumentType = previousTypes;
+	}
+});
+
+test('page-new reports a failed save in notApplied instead of throwing (#421, #151)', async () => {
+	const host = pageCreateHost({ original: 'p1', save: false });
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.equal(res.result.pageUuid, 'new'); assert.equal(res.result.saved, false);
+		assert.deepEqual(res.result.notApplied.map((n: any) => n.field), ['save']);
+		assert.equal(host.active(), 'p1');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('page-new never saves another document when the host did not switch to the new page', async () => {
+	const host = pageCreateHost({ original: 'p1', createSwitches: false });
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(host.savedWhileActive, []);
+		assert.deepEqual(res.result.notApplied.map((n: any) => n.field), ['save']);
+		assert.equal(res.result.restoredForeground, 'p1'); assert.deepEqual(host.opened, []);
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('page-new in a window without an active document leaves the new page open', async () => {
+	const host = pageCreateHost();
+	try {
+		const res: any = await runAction('schematic.page.create', { schematicUuid: 'sch' });
+		assert.deepEqual(res.result, { pageUuid: 'new', saved: true, restoredForeground: null });
+		assert.equal(host.active(), 'new');
+	}
+	finally { delete (globalThis as any).eda; }
+});
+
+test('pcb.footprint.holes falls back to the project FOOTPRINT document when the library source is unusable (#448)', async () => {
+	const uuid = '73fd41b301874c8da0eb9ddda973ba19';
+	const library = '0819f05c4eef4c71ace90d822a990e87';
+	const project = [
+		`{"type":"DOCHEAD"}||{"docType":"FOOTPRINT","uuid":"${uuid}"}|`,
+		'{"type":"PAD","ticket":1,"id":"e2"}||{"num":"1","centerX":0,"centerY":0,"layerId":1}|',
+		'{"type":"ATTR","ticket":2,"id":"e0"}||not-json|',
+	].join('\n');
+	const zip = new JSZip();
+	zip.file('project.epru', project);
+	const file = new Blob([await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' })]);
+	let libraryReads = 0;
+	(globalThis as any).eda = {
+		pcb_PrimitiveComponent: {
+			getAll: async () => [{
+				getState_PrimitiveId: () => 'mark1',
+				getState_Designator: () => 'MARK1',
+				getState_Footprint: () => ({ uuid, libraryUuid: library, name: 'Mark-Point-1mm' }),
+			}],
+		},
+		sys_FileManager: {
+			getFootprintFileByFootprintUuid: async () => { libraryReads++; throw new Error('host returned a V2 elibz'); },
+			getProjectFile: async () => file,
+		},
+	};
+	try {
+		const res: any = await runAction('pcb.footprint.holes', {});
+		const entry = res.result.footprints[0];
+		assert.equal(entry.status, 'available');
+		assert.equal(entry.sourceKind, 'project-epro2');
+		assert.deepEqual(entry.pads, [{ number: '1', x: 0, y: 0, layer: 1 }]);
+		assert.deepEqual(entry.fills, []);
+		assert.equal(libraryReads, 1, 'elibz2 is requested before the project export');
+	}
+	finally { delete (globalThis as any).eda; }
 });

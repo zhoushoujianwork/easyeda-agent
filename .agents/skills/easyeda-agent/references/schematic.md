@@ -88,6 +88,7 @@ primitiveId 进去会 100% 报 `notFound`（真机实测发现，已修复：`sc
 
 先查 [standard-parts.json](standard-parts.json) 和 `easyeda blocks show <id>`。
 已知 C 号用 `easyeda lib by-lcsc --lcsc C…` 精确解析；搜索结果仍须核对型号、封装与 C 号。
+外围阻值、引脚功能等参数用 `easyeda lib datasheet --lcsc C… --grep …` 查手册并记页码，见 [选型](part-selection.md#用-lib-datasheet-读手册只读)。
 从官方器件记录的 Datasheet 地址查典型应用、引脚和外围参数，不凭外观或记忆补接线。
 新选型可用 [parts-add.py](../scripts/parts-add.py) 写回标准器件库。
 

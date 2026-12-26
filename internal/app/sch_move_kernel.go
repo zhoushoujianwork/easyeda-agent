@@ -67,7 +67,15 @@ type moveConnTerm struct {
 	Direction string  // up | down | left | right
 	Rotation  float64 // 文字 rotation(调用方从 tidyLabelRotation 校准表取)
 	Offset    float64 // 桩长;0 = connect_pin 默认
+	// Jog 是引脚朝外的方向,只在它与 Direction 垂直时填:桩线先沿它走
+	// moveConnJog,再按 Direction 引出(connect_pin 的 via 拐点)。连接器的几何门
+	// 要求桩线首段沿引脚朝外;竖脚上横着读的 netport 不拐这一下就在写入前被拒
+	// (ceshi P1 真机 2026-12-03:11 处计划端子重连失败)。
+	Jog string
 }
+
+// moveConnJog 是拐点离引脚的距离:一个连接网格,不超过规划的落地余量。
+const moveConnJog = 5.0
 
 // moveItem 是内核输入的一件刚体成员(primitiveId 由内核从快照解析,调用方
 // 只报位号 —— 快照与执行用同一份场景,不会拿 stale id 去 mutate)。
@@ -110,6 +118,9 @@ type moveReport struct {
 	// 「偏差可以有,但必须可见」。
 	FreeConnected []string
 	Notes         []string
+	// WiresNotDrawn are the planned trees (indexes into opts.Wires) that were
+	// not drawn: their pins were reconnected through markers instead.
+	WiresNotDrawn []int
 }
 
 // moveStubPolicy 是「重连时桩线伸多长」的策略 —— **挪动侧的那把尺**。
@@ -146,6 +157,29 @@ type moveKernelOpts struct {
 	// 「能自动救回」变成「N 个 pin 待手工恢复」。恢复段带来的伸展由 --apply 的
 	// 落地复判如实报出来(而不是打绿勾),这是「正确性 > 收敛性,但偏差必须可见」。
 	MaxStub float64
+	// PinNets names the net a pin must be on after the move when that differs
+	// from the netlist read before it ("DESIG:PIN" → net). zone-arrange turns an
+	// unnamed plain wire into net ports under a name it generates; the snapshot
+	// still carries the host's own name for that net, and reconcile and recovery
+	// must judge and rebuild by the new one.
+	PinNets map[string]string
+	// NetAlias maps a net name to the name it is judged under. Two nets joined
+	// by a short symbol are one net to the netlist, under one of the names; the
+	// sweep opens that tie until the caller reconnects the symbol, so both names
+	// are read as one throughout the move.
+	NetAlias map[string]string
+	// Wires are drawn after the parts have moved and before any pin is reconnected
+	// through a marker (sch_move_kernel_wires.go); their pins get no marker.
+	Wires []moveWireTree
+	// Placed, when set, is told each part the move step has landed or found
+	// already in place (progress only; it cannot influence the move).
+	Placed func(designator string)
+}
+
+func (o moveKernelOpts) placed(designator string) {
+	if o.Placed != nil {
+		o.Placed(designator)
+	}
 }
 
 // stubRules 是常规重连步给 autoconnect 的规则(带硬上限)。
@@ -250,6 +284,8 @@ type moveKernelOps interface {
 	// tree that moves as a whole.
 	wireSnapshot() ([]moveWireSeg, []moveWireLabel, error)
 	createWire(seg [4]float64, net string) error
+	// createPolyline draws one planned wire in a single write.
+	createPolyline(points [][2]float64, net string) error
 	ensureNetLabel(x, y float64, net string) error
 }
 
@@ -272,6 +308,65 @@ func (d movePinDeficit) String() string {
 		return d.Ref + "→" + d.WantNet
 	}
 	return fmt.Sprintf("%s(快照浮空,现被灌进 %s,需 `sch disconnect --pin %s`)", d.Ref, d.GotNet, d.Ref)
+}
+
+// moveKernelRenamePins returns the netlist snapshot with each listed pin moved to
+// its new net ("DESIG:PIN" → net, case-insensitive); nets left empty are dropped.
+func moveKernelRenamePins(live map[string]map[string]bool, pinNets map[string]string) map[string]map[string]bool {
+	if len(pinNets) == 0 {
+		return live
+	}
+	want := map[string]string{}
+	for ref, net := range pinNets {
+		want[strings.ToUpper(strings.Replace(ref, ":", ".", 1))] = net
+	}
+	out := map[string]map[string]bool{}
+	add := func(net, ref string) {
+		if out[net] == nil {
+			out[net] = map[string]bool{}
+		}
+		out[net][ref] = true
+	}
+	seen := map[string]bool{}
+	for net, pins := range live {
+		for ref := range pins {
+			key := strings.ToUpper(ref)
+			if to, ok := want[key]; ok {
+				add(to, ref)
+				seen[key] = true
+				continue
+			}
+			add(net, ref)
+		}
+	}
+	for key, net := range want {
+		if !seen[key] {
+			add(net, key) // not in the netlist before (a net the host left out)
+		}
+	}
+	return out
+}
+
+// moveKernelAliasNets returns the netlist with each aliased net folded into the
+// net it is judged under.
+func moveKernelAliasNets(live map[string]map[string]bool, alias map[string]string) map[string]map[string]bool {
+	if len(alias) == 0 {
+		return live
+	}
+	out := map[string]map[string]bool{}
+	for net, pins := range live {
+		to := net
+		if a, ok := alias[net]; ok {
+			to = a
+		}
+		if out[to] == nil {
+			out[to] = map[string]bool{}
+		}
+		for ref := range pins {
+			out[to][ref] = true
+		}
+	}
+	return out
 }
 
 // moveKernelPinDeficits 逐 pin 比对快照与当前网表,返回全部偏离 pin。
@@ -401,6 +496,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 	if err != nil {
 		return rep, fmt.Errorf("%s 快照读网表(重连的唯一依据):%w", label, err)
 	}
+	live = moveKernelAliasNets(moveKernelRenamePins(live, opts.PinNets), opts.NetAlias)
 	// 空画布矛盾判定:items 非空但页面器件数为 0 且网表为空 —— 操作对象根本
 	// 不在画布上(目标页多半已被重建成空页),继续走会输出虚假的断连报告。
 	partCount := 0
@@ -565,6 +661,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 		if lerr != nil {
 			return nil, lerr
 		}
+		cur = moveKernelAliasNets(moveKernelNameWires(cur, opts.Wires), opts.NetAlias)
 		if len(cur) == 0 && len(live) > 0 {
 			return nil, fmt.Errorf("当前网表读回为空而快照有 %d 张网 —— netlist 引擎疑似被毒死/读到坏帧,本轮不采信", len(live))
 		}
@@ -745,11 +842,13 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 				return rep, recoverConns("移动", fmt.Errorf("%s 全部 rotation 候选实测不符(符号基向异常)", it.Designator))
 			}
 			rep.Moved = append(rep.Moved, it.Designator)
+			opts.placed(it.Designator)
 			continue
 		}
 		// 零位移 no-op:不发 mutation(判定坐标 = 落地坐标,都已 snap)。
 		if it.Rot == nil && math.Abs(tx-m.X) <= moveKernelPosEps && math.Abs(ty-m.Y) <= moveKernelPosEps {
 			rep.Skipped = append(rep.Skipped, it.Designator)
+			opts.placed(it.Designator)
 			continue
 		}
 		if merr := ops.modify(m.ID, tx, ty, it.Rot); merr != nil {
@@ -759,6 +858,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 			if lerr == nil && okp && math.Abs(ax-tx) <= moveKernelPosEps && math.Abs(ay-ty) <= moveKernelPosEps {
 				rep.FakeSuccess = append(rep.FakeSuccess, it.Designator)
 				rep.Moved = append(rep.Moved, it.Designator)
+				opts.placed(it.Designator)
 				rep.Notes = append(rep.Notes, fmt.Sprintf("%s modify 报错(%v)但轻读复核证实已落地(假失败),按成功继续", it.Designator, merr))
 				fmt.Fprintf(stderr, "  ⚠ %s modify 报错但轻读复核已在目标位(平台假失败)—— 按成功继续\n", it.Designator)
 				continue
@@ -766,6 +866,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 			return rep, recoverConns("移动", fmt.Errorf("平移 %s → (%g,%g) 失败:%w", it.Designator, tx, ty, merr))
 		}
 		rep.Moved = append(rep.Moved, it.Designator)
+		opts.placed(it.Designator)
 	}
 	if len(rep.Moved) > 0 {
 		fmt.Fprintf(stdout, "  移动:%d 件落位(snap 5 网格)\n", len(rep.Moved))
@@ -833,6 +934,25 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 	}
 	if n := len(covered); n > 0 {
 		fmt.Fprintf(stdout, "  刚性重建:%d 棵整体移动的导线树按位移原样重建(%d 只引脚,不改走标记重连)\n", len(rigid), n)
+	}
+	if len(opts.Wires) > 0 {
+		drawn, wireNotes := drawPlannedWires(ops, opts.Wires, max(opts.RetryDelay, 1500*time.Millisecond))
+		for ref := range drawn {
+			covered[ref] = true
+		}
+		for i, t := range opts.Wires {
+			for ref := range t.Pins {
+				if !drawn[ref] {
+					rep.WiresNotDrawn = append(rep.WiresNotDrawn, i)
+					break
+				}
+			}
+		}
+		rep.Notes = append(rep.Notes, wireNotes...)
+		for _, n := range wireNotes {
+			fmt.Fprintf(stderr, "  ⚠ %s —— 这些引脚先按标记接回,保证电气不断\n", n)
+		}
+		fmt.Fprintf(stdout, "  重画导线:%d/%d 处直连按方案折线画回(%d 只引脚)\n", len(opts.Wires)-len(wireNotes), len(opts.Wires), len(drawn))
 	}
 	var termFails []string
 	for _, it := range items {
@@ -979,6 +1099,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 		if aerr != nil {
 			return nil, nil, nil, fmt.Errorf("读移动后网表(没有证明不算过):%w", aerr)
 		}
+		after = moveKernelAliasNets(moveKernelNameWires(after, opts.Wires), opts.NetAlias)
 		diffs = groupRebuildNetDiff(before, groupRebuildSnapshotOf(after))
 		bridgeAfter, berr := ops.bridgeSignatures()
 		if berr != nil {
@@ -1175,6 +1296,19 @@ func (o *daemonMoveOps) createWire(seg [4]float64, net string) error {
 	return err
 }
 
+func (o *daemonMoveOps) createPolyline(points [][2]float64, net string) error {
+	flat := make([]float64, 0, 2*len(points))
+	for _, p := range points {
+		flat = append(flat, p[0], p[1])
+	}
+	payload := map[string]any{"points": flat}
+	if net != "" {
+		payload["net"] = net
+	}
+	_, err := requestAutolayoutAction(o.cfg, "schematic.wire.create", o.win, payload, o.docUUID, "move-kernel 重画导线")
+	return err
+}
+
 func (o *daemonMoveOps) ensureNetLabel(x, y float64, net string) error {
 	// A wire created with its net may already show the name there.
 	if _, labels, err := o.wireSnapshot(); err == nil {
@@ -1244,6 +1378,10 @@ func (o *daemonMoveOps) connectPin(pinX, pinY float64, t moveConnTerm) error {
 	}
 	if t.Offset > 0 {
 		payload["offset"] = t.Offset
+	}
+	if t.Jog != "" {
+		vx, vy := endpointFor(pinX, pinY, moveConnJog, t.Jog)
+		payload["via"] = []float64{vx, vy}
 	}
 	_, err := requestAutolayoutAction(o.cfg, "schematic.power.connect_pin", o.win, payload, o.docUUID, "move-kernel 重连")
 	return err

@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbmodel"
 )
 
 // PlanComponent is one placed part from a board readback, already in mm.
@@ -32,8 +34,9 @@ type PlanPad struct {
 	HoleKnown bool
 }
 
-// PadHoleMM converts the host's raw drill tuple (["ROUND", d, d] in 10 mil
-// units) to a round-hole diameter in mm. padMinMil, when > 0, is the pad's
+// PadHoleMM converts the host's raw drill tuple (["ROUND", d, d], 10 mil or,
+// since 2026-12-10, mil; see pcbmodel.DrillTupleMil) to a round-hole diameter
+// in mm. padMinMil, when > 0, is the pad's
 // smaller side in mil: a drill must be smaller than its pad, which is how the
 // 10 mil unit was established (a 66.9 mil header pad reads 4.3308 = 1.1 mm).
 // ok is false for slots, malformed tuples or an implausible size.
@@ -46,8 +49,9 @@ func PadHoleMM(raw any, padMinMil float64) (mm float64, ok bool) {
 	if !isNum || !(d > 0) {
 		return 0, false
 	}
-	mil := d * 10
-	if padMinMil > 0 && mil >= padMinMil {
+	// The tuple has been 10 mil and, since 2026-12-10, mil.
+	mil, ok := pcbmodel.DrillTupleMil(d, padMinMil)
+	if !ok || padMinMil > 0 && mil >= padMinMil {
 		return 0, false
 	}
 	return mil * 0.0254, true
@@ -57,6 +61,9 @@ type PlanInput struct {
 	Board      []Point
 	Components []PlanComponent
 	Source     *Source
+	// OutlineApprox is why Board is the outline's bounding rectangle instead of
+	// the real board edge (empty when Board is the exact outline).
+	OutlineApprox string
 }
 
 type PlanOptions struct {
@@ -190,6 +197,9 @@ func Plan(in PlanInput, o PlanOptions) (*Spec, error) {
 		for _, p := range c.Pads {
 			haveDrills = haveDrills || p.HoleKnown
 		}
+	}
+	if in.OutlineApprox != "" && o.Mode != "rect" {
+		s.Warnings = append(s.Warnings, fmt.Sprintf("board outline was not read as an exact polygon (%s): this enclosure follows its bounding rectangle, not the real board edge (rounded corners, notches and cutouts are ignored)", in.OutlineApprox))
 	}
 	if !haveDrills {
 		s.Warnings = append(s.Warnings, "board readback has no drill data (dump with a connector that reports pad holes); mounting holes guessed from HOLE/MOUNT footprint names only")

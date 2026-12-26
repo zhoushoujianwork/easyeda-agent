@@ -21,7 +21,13 @@ test('stdio MCP initializes, lists tools, and invokes offline discovery', async 
   try {
     await client.connect(transport);
     const listed = await client.listTools();
-    assert.equal(listed.tools.length, 12);
+    assert.equal(listed.tools.length, 15);
+    for (const name of ['easyeda_pcb_tidy', 'easyeda_pcb_layout_lint', 'easyeda_pcb_autoroute']) {
+      assert.ok(listed.tools.some((tool) => tool.name === name), name);
+    }
+    const unpinnedTidy = await client.callTool({ name: 'easyeda_pcb_tidy', arguments: { project: 'P', apply: true } });
+    assert.equal(unpinnedTidy.isError, true);
+    assert.match(unpinnedTidy.content[0].text, /requires doc/);
     assert.ok(listed.tools.some((tool) => tool.name === 'easyeda_pcb'));
     assert.ok(!listed.tools.some((tool) => tool.name === 'easyeda_debug'));
 

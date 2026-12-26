@@ -280,6 +280,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	started := time.Now().UTC()
+	autosaveMark := s.autosave.mark()
 	// Adaptive backoff (writehealth.go, REPORT round2 新 3): every forwarded
 	// outcome feeds the rolling per-window health; whitelisted idempotent
 	// actions get one light-read-gated retry; everything else passes failures
@@ -298,6 +299,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			first.Warnings = append(first.Warnings, "superseded by daemon auto-retry (adaptive backoff)")
 			s.audit.Append(fromResponse(started, &req, first))
 			started = time.Now().UTC() // the final audit entry times the retry only
+			autosaveMark = s.autosave.mark()
 		},
 		sleep: time.Sleep,
 	}
@@ -381,7 +383,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	// work reaches disk without the agent having to remember to save (no-op when
 	// autosave is disabled or the action doesn't mutate). See autosave.go.
 	if resp.OK {
-		s.maybeAutosave(&req, resp, started)
+		s.maybeAutosave(&req, resp, autosaveMark)
 	}
 	s.audit.Append(fromResponse(started, &req, resp))
 	writeJSON(w, http.StatusOK, resp)

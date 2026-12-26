@@ -94,6 +94,27 @@ func TestZaaVerticalOrderOK(t *testing.T) {
 	}
 }
 
+// 只有一个端子的转竖件:另一只脚保留导线。端子之间没有可比的上下序,必须拿
+// 端子和导线脚比,否则两个姿态都过、内核可能挑反。
+func TestZaaUprightOKSingleTermAgainstKeptPin(t *testing.T) {
+	up := []layoutPin{{Number: "1", X: 0, Y: 100}, {Number: "2", X: 0, Y: 60}}
+	down := []layoutPin{{Number: "1", X: 0, Y: 60}, {Number: "2", X: 0, Y: 100}}
+	terms := []zaaTermExec{{Pin: "1", ExpectUpper: true}}
+	if !zaaVerticalOrderOK(down, terms) {
+		t.Fatal("前提:单端子时旧判据恒真")
+	}
+	if !zaaUprightOK(up, terms) {
+		t.Error("端子脚在上,该判 OK")
+	}
+	if zaaUprightOK(down, terms) {
+		t.Error("端子脚在导线脚下方,该判不符")
+	}
+	terms[0].ExpectUpper = false
+	if !zaaUprightOK(down, terms) || zaaUprightOK(up, terms) {
+		t.Error("计划在下的端子同理")
+	}
+}
+
 // 同网冗余 pin 的扩容:J2 真机 —— USB-C 的 GND 焊盘组 6 pin 全接地,块计划 5 只,
 // 断言①曾按「集合不等」拒掉整页 apply。扩容后 sweep 删几只就重建几只;
 // 计划完全没有的网(真正的意外连接)仍保持不等,交给 gate 拒。

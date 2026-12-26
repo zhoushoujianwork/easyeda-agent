@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -14,17 +16,21 @@ import (
 // connection drops or the daemon shuts down.
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// The daemon is localhost-only; the connector runs inside EasyEDA whose
-		// origin differs from the daemon host.
-		// TODO: replace with an explicit origin allowlist once the EasyEDA
-		// extension origin is known.
-		InsecureSkipVerify: true,
+		// The daemon is localhost-only, but browsers do not apply the
+		// same-origin policy to WebSocket handshakes: without this allowlist any
+		// page open in the user's browser could register a fake connector window
+		// and spoof responses (CWE-346, easyeda-agent#510). Requests without an
+		// Origin header (non-browser local processes) are still accepted.
+		OriginPatterns: connectorOriginPatterns(),
 		// EasyEDA's WebSocket client does not interoperate with permessage-deflate
 		// as negotiated by this library; disable compression for compatibility.
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil {
-		s.logf("connector accept failed from %s: %v", r.RemoteAddr, err)
+		if origin := r.Header.Get("Origin"); origin != "" {
+			s.rejectedOrigins.record(origin, time.Now())
+		}
+		s.logf("connector accept failed from %s (origin=%q): %v; extra origins can be allowed with %s", r.RemoteAddr, r.Header.Get("Origin"), err, connectorOriginsEnv)
 		return
 	}
 	// Snapshots and netlist/BOM artifacts are inlined as base64 in response
@@ -154,4 +160,31 @@ func (s *Server) connContext(r *http.Request) context.Context {
 		return s.connCtx
 	}
 	return r.Context()
+}
+
+// connectorOriginsEnv lists extra allowed connector origins (comma-separated
+// host patterns such as "eda.example.com" or "*.example.com", or
+// "scheme://host" patterns), for hosts not in defaultConnectorOrigins.
+const connectorOriginsEnv = "EASYEDA_CONNECTOR_ORIGINS"
+
+// defaultConnectorOrigins are the EasyEDA Pro hosts the connector runs in.
+// Field logs (DEV, release and CLI daemons) show https://pro.lceda.cn for the
+// web editor; the international and other lceda/easyeda subdomains are included
+// so the same editor on another official host keeps working.
+//
+// "https://client" is the EasyEDA Pro desktop client (Electron, seen on Windows
+// 4.1.128, easyeda-agent#520). It is matched with its scheme so only exactly
+// https://client passes — not http://client or any other host. A browser page
+// can only carry that origin from a TLS site named "client", which no public CA
+// issues certificates for.
+var defaultConnectorOrigins = []string{"lceda.cn", "*.lceda.cn", "easyeda.com", "*.easyeda.com", "https://client"}
+
+func connectorOriginPatterns() []string {
+	patterns := append([]string(nil), defaultConnectorOrigins...)
+	for _, p := range strings.Split(os.Getenv(connectorOriginsEnv), ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			patterns = append(patterns, p)
+		}
+	}
+	return patterns
 }

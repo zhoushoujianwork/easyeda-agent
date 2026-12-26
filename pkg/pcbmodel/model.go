@@ -19,6 +19,12 @@ const (
 	LayerTop    = 1
 	LayerBottom = 2
 	LayerMulti  = 12
+	// Inner copper ids follow the KiCad inner ordering used by the corpus
+	// importer: In1.Cu=15, In2.Cu=16, In3.Cu=17, In4.Cu=18.
+	LayerInner1 = 15
+	LayerInner2 = 16
+	LayerInner3 = 17
+	LayerInner4 = 18
 )
 
 type BBox struct {
@@ -106,6 +112,7 @@ type Pad struct {
 	Rotation     float64 `json:"rotation,omitempty"`
 	Shape        string  `json:"shape"` // rect | roundrect | oval | circle
 	CornerRadius float64 `json:"cornerRadius,omitempty"`
+	Drill        float64 `json:"drill,omitempty"` // finished hole diameter; zero for SMD pads
 }
 
 func (p Pad) Ref(component string) string { return component + "." + p.Number }
@@ -160,7 +167,9 @@ type Rules struct {
 	TrackWidthMinimum float64 `json:"trackWidthMinimum"`
 	ViaDiameter       float64 `json:"viaDiameter"`
 	ViaDrill          float64 `json:"viaDrill"`
-	Source            string  `json:"source"` // live | fixture
+	HoleClearance     float64 `json:"holeClearance,omitempty"` // drill edge to different-net copper
+	HoleToHole        float64 `json:"holeToHole,omitempty"`    // edge to edge between any two drills
+	Source            string  `json:"source"`                  // live | fixture
 }
 
 type Layer struct {
@@ -216,17 +225,17 @@ func (b Board) Component(ref string) (Component, bool) {
 }
 
 func (b Board) Pad(ref string) (Pad, Component, bool) {
-	parts := strings.SplitN(ref, ".", 2)
-	if len(parts) != 2 {
+	component, number, ok := strings.Cut(ref, ".")
+	if !ok {
 		return Pad{}, Component{}, false
 	}
-	c, ok := b.Component(parts[0])
+	c, ok := b.Component(component)
 	if !ok {
 		return Pad{}, Component{}, false
 	}
 	var found *Pad
 	for i := range c.Pads {
-		if c.Pads[i].Number == parts[1] {
+		if c.Pads[i].Number == number {
 			if found != nil {
 				return Pad{}, Component{}, false
 			}
@@ -239,23 +248,56 @@ func (b Board) Pad(ref string) (Pad, Component, bool) {
 	return *found, c, true
 }
 
+// Validate keeps the historical contract: twoLayerOnly=true requires exactly
+// two declared copper layers, used by adapters that must not claim multilayer
+// routing. Use ValidateLayers when a caller can accept more signal layers.
 func (b Board) Validate(twoLayerOnly bool) error {
+	if twoLayerOnly && len(b.Stackup.Copper) != 2 {
+		return fmt.Errorf("two-layer solve supports exactly two declared copper layers; board declares %d and multi-layer solving is unsupported", len(b.Stackup.Copper))
+	}
+	return b.validateBody()
+}
+
+// ValidateLayers accepts 2..maxCopperLayers declared copper layers and runs the
+// same geometry checks. It validates the model only; it does not claim that a
+// router can use every layer or that via spans are modelled.
+func (b Board) ValidateLayers(maxCopperLayers int) error {
+	if maxCopperLayers < 2 {
+		maxCopperLayers = 2
+	}
+	layers := len(b.Stackup.Copper)
+	if layers < 2 || layers > maxCopperLayers {
+		return fmt.Errorf("stackup declares %d copper layers; only 2..%d declared copper layers are supported, %d-layer solving is unsupported", layers, maxCopperLayers, layers)
+	}
+	return b.validateBody()
+}
+
+func (b Board) validateBody() error {
 	if b.Units != "mil" {
 		return fmt.Errorf("board units must be mil")
 	}
 	if !b.Outline.BBox.Valid() || !b.Outline.Exact() {
 		return fmt.Errorf("board requires an exact polygon outline")
 	}
-	if b.Rules.Source == "" || b.Rules.Clearance <= 0 || b.Rules.TrackTrack < 0 || b.Rules.TrackWidthMinimum <= 0 || b.Rules.CopperToEdge < 0 || b.Rules.ViaDrill <= 0 || b.Rules.ViaDiameter <= b.Rules.ViaDrill {
+	if b.Rules.Source == "" || b.Rules.Clearance <= 0 || b.Rules.TrackTrack < 0 || b.Rules.TrackWidthMinimum <= 0 || b.Rules.CopperToEdge < 0 || b.Rules.ViaDrill <= 0 || b.Rules.ViaDiameter <= b.Rules.ViaDrill || b.Rules.HoleClearance < 0 || b.Rules.HoleToHole < 0 {
 		return fmt.Errorf("board requires measured positive routing rules")
-	}
-	if twoLayerOnly && len(b.Stackup.Copper) != 2 {
-		return fmt.Errorf("two-layer solve requires exactly two declared copper layers")
 	}
 	seenLayer := map[int]bool{}
 	for _, l := range b.Stackup.Copper {
-		if seenLayer[l.ID] || l.ID == LayerMulti || l.Role != "signal" && l.Role != "plane" || l.Role == "plane" && strings.TrimSpace(l.PlaneNet) == "" {
-			return fmt.Errorf("invalid or duplicate copper layer %d", l.ID)
+		if seenLayer[l.ID] {
+			return fmt.Errorf("duplicate copper layer %d is declared twice", l.ID)
+		}
+		if l.ID == LayerMulti {
+			return fmt.Errorf("copper layer %d cannot use the all-copper sentinel id", l.ID)
+		}
+		switch l.Role {
+		case "signal":
+		case "plane":
+			if strings.TrimSpace(l.PlaneNet) == "" {
+				return fmt.Errorf("plane layer %d is missing its measured plane net", l.ID)
+			}
+		default:
+			return fmt.Errorf("copper layer %d has unknown role %q; declare signal or plane", l.ID, l.Role)
 		}
 		seenLayer[l.ID] = true
 	}
@@ -277,6 +319,9 @@ func (b Board) Validate(twoLayerOnly bool) error {
 			if p.Number == "" || !finitePoint(p.Center) || p.Width <= 0 || p.Height <= 0 {
 				return fmt.Errorf("component %s has invalid measured pad %q", c.Ref, p.Number)
 			}
+			if p.Drill < 0 || p.Drill > math.Max(p.Width, p.Height) {
+				return fmt.Errorf("component %s pad %s has invalid drill %.6f", c.Ref, p.Number, p.Drill)
+			}
 			if p.Layer != LayerMulti && !seenLayer[p.Layer] {
 				return fmt.Errorf("component %s pad %s uses undeclared layer %d", c.Ref, p.Number, p.Layer)
 			}
@@ -289,7 +334,10 @@ func (b Board) Validate(twoLayerOnly bool) error {
 		}
 	}
 	for _, t := range b.Tracks {
-		if !seenLayer[t.Layer] || t.Width < b.Rules.TrackWidthMinimum || len(t.Points) < 2 {
+		if !seenLayer[t.Layer] {
+			return fmt.Errorf("track %q uses undeclared copper layer %d", t.ID, t.Layer)
+		}
+		if t.Width < b.Rules.TrackWidthMinimum || len(t.Points) < 2 {
 			return fmt.Errorf("invalid measured track %q", t.ID)
 		}
 		for _, p := range t.Points {
@@ -299,8 +347,14 @@ func (b Board) Validate(twoLayerOnly bool) error {
 		}
 	}
 	for _, v := range b.Vias {
-		if v.ID == "" || !finitePoint(v.At) || v.Diameter <= 0 || v.Drill <= 0 || v.Diameter <= v.Drill || !seenLayer[v.From] || !seenLayer[v.To] || v.From == v.To {
+		if v.ID == "" || !finitePoint(v.At) || v.Diameter <= 0 || v.Drill <= 0 || v.Diameter <= v.Drill {
 			return fmt.Errorf("invalid measured via %q", v.ID)
+		}
+		if !seenLayer[v.From] || !seenLayer[v.To] {
+			return fmt.Errorf("via %q spans undeclared copper layer %d->%d", v.ID, v.From, v.To)
+		}
+		if v.From == v.To {
+			return fmt.Errorf("via %q does not change copper layer", v.ID)
 		}
 	}
 	for _, r := range b.Regions {

@@ -170,6 +170,7 @@ the command never substitutes LCSC search or an old bundled catalogue.`,
 		lib.AddCommand(c)
 	}
 
+	lib.AddCommand(newLibDatasheetCmd(cfg, stdout, stderr, &window))
 	lib.AddCommand(newLibraryFootprintCmd(cfg, stdout, stderr, &window))
 	lib.AddCommand(newLibrarySymbolCmd(cfg, stdout, stderr, &window))
 	lib.AddCommand(newLibraryModel3DCmd(cfg, stdout, stderr, &window))

@@ -4,7 +4,7 @@ description: "通过本地 easyeda CLI、daemon 和连接器操作嘉立创EDA�
 license: MIT
 metadata:
   author: zhoushoujianwork
-  version: "1.22.0"
+  version: "1.27.0"
   homepage: "https://github.com/zhoushoujianwork/easyeda-agent"
 ---
 
@@ -18,7 +18,9 @@ metadata:
 
 1. 明确供电、接口、机械与装配约束；已有授权内自主完成常规取舍，只澄清影响目标的缺失信息。
 2. 现场读写前用 `easyeda health` 确认用户已打开的内置浏览器 Web EDA、工程和文档。
-   宿主要求 V4；连接或版本异常按[环境配置](references/environment-setup.md)处理，不擅自切换桌面版。
+   daemon 不可达、`windows` 为空或窗口与目标不符时，按[冷启动与目标窗口](references/environment-setup.md#冷启动与目标窗口)
+   请用户打开目标工程和文档并有界回读；不由 Agent 拉起或切换桌面版，不用 GUI 兜底。
+   宿主要求 V4；连接或版本异常按[环境配置](references/environment-setup.md)处理。
 3. 保留原始快照，核实真实库身份、完整引脚、网络、NC、几何与规则；未知不能当作空或 NC。
 4. 在源副本中明确连接、核心外围归属、单位与约束，生成候选并检查和预览。
    求解器、样例或模型生成的数据均须满足[数据契约](references/schematic-data.md#数据驱动架构基准)；不强制某个求解器。
@@ -45,8 +47,17 @@ metadata:
   同名网络、同框或高分不能代替要求的外围实际直连；功能归属与网名分别核验（`sch check` 按已登记模块报 `peripheral-not-direct`，严格门禁失败）。
 - 位号参与碰撞与入框检查；其余属性保留原值，最终导图仍须检查全部可见文字，不能由零碰撞推断无叠字。
 - PCB 按真实机械、回流与器件要求安排布局；采集缺测不等于空，检查须说明几何与铜的覆盖范围。
+  自检前先 `pcb tidy` 审方案后 `--apply`，把包络重叠和不足 0.5mm 焊接间距的器件推开并收紧松散小件。
   完成前按[布局规则](references/pcb-layout.md)通过连续两轮自检，第二轮包含保存重载和新回读；修复后重来。
   完成后展示最新回读版本的布局复核包，再按下条写入授权进入整板布线。
+- 布线顺序是硬性的：先声明差分对，细间距主控先 fanout 留出线通道，再布通全部电源干线（不贴 QFN 外围绕圈）并铺 GND（GND 只为电源芯片回流和晶振包地走线，其余靠铺铜+缝合孔），DRC 里不再有电源网未连通后，再布差分对并量 skew，最后补普通信号；
+  差分对换两种方法仍不通就标“待处理”继续补信号，一处不通不结束任务
+  （见[电源与差分先行](references/pcb-routing.md#电源与差分先行硬性顺序)）。
+- 布线是增量的：每轮先 save → reload → DRC 落盘，只补 `Connection Error` 里的网络，只拆点名挡路的网；
+  不把整板拆光重来当常规手段（见[增量补线](references/pcb-routing.md#增量补线保留已布好的铜只补剩下的)）。
+- 默认由 AI 走线：`pcb route solve`、`route-critical`、`fanout`、逐段走线、过孔与铺铜；**不调用嘉立创官方自动布线**
+  （`pcb autoroute`、`import-autoroute`），除非用户在本次需求里明确要求用它（见[AI 走线为默认](references/pcb-routing.md#ai-走线为默认官方自动布线需用户明确要求)）。
+  CLI 默认拒绝这两个命令，只有带 `--user-requested "<用户原话>"` 才放行；不要自己编原话。
 - 写入授权：用户已给出范围或判定规则（如“完成布线”“删孤立过孔”）时，按新鲜回读筛选目标对象，
   直接提出写入批次，把目标、dry-run 计数和影响写进执行计划与审批理由，不再停下来口头确认。
   宿主提供审批卡或 Auto 模式时，由宿主按原有权限判定该批次；没有宿主审批能力时，整板布线和破坏性操作
@@ -56,12 +67,28 @@ metadata:
 - DRC、连接检查、几何和图面分别说明覆盖事实；原生 `pcb drc` 的 `passed:false` 是失败，SCH 的 INFO 不等于错误。
   离线通过、导出成功或截图不能代替现场持久化、制造或硬件验证。
 
+## 阶段入口与收尾
+
+每个阶段先做“进入动作”，结束前做“收尾动作”；缺了就回到本阶段补，不带着欠账进下一阶段。
+宿主不分阶段（如 EdaDesk 按范围设计）时，收尾动作按“这部分画完了”触发，同样要做：原理图写完就做紧凑布局，再交给 PCB 或交付。
+详细命令与判据见[阶段入口与收尾](references/design-flow.md#阶段入口与收尾)。
+
+| 阶段 | 进入先做 | 收尾必做 |
+|---|---|---|
+| 开工（工程配置） | `health` 核对工程与文档；读规则与叠层 | 规则/叠层按需求设好并回读；网络颜色也属工程配置，PCB 有网络后第一时间做 |
+| 原理图 | 原始快照、真实引脚与网络 | 画完或改完器件/连线、`sch check` 无阻塞后，做一遍紧凑布局：`sch zone-arrange --auto-group --decouple-wires --out zone-plan.json` 审阅方案 → 同参数加 `--apply --plan zone-plan.json` 落地（自带保存）→ 重载回读 → 再画分区框、填图签。引脚同在一个区的直连会保留为导线、落位后重画，跨区的改网络端口。只规划不算做过；缺框/缺图签不阻塞这一步。没落地时 `sch check` 首行写“✗ 未通过”、报 `compact-layout-pending` 并以非 0 退出（不带 `--strict` 也一样），原理图不算完成；方案落不了地（非 pass、`applyRefusal` 或 `wireFallbacks` 非空）时用 `sch compact-waive --plan zone-plan.json --reason`（带规划时的 `--groups`）书面豁免，按审阅过的方案判；能落地会被拒绝，`--by-user` 只在用户明确要求保留现布局时加。有豁免就必须在给用户的总结里写出来并说明理由。`sch read` 自带的检查不能代替 `sch check` |
+| PCB 布局 | 导入后先电源网着色（`pcb config net-color --role power`，信号保持默认色），再按顺序：板框+圆角 → 螺丝孔 → 原点 → 器件布局 | `pcb layout-lint` 无重叠/出框/短路（有 `pcb tidy` 时先整理），两轮自检，展示复核包 |
+| PCB 布线 | 新 dump 作基线；重新确认无器件重叠 | 按优先级：fanout → 电源干线+GND 铺铜 → 差分 → 普通信号；GND 只走电源芯片回流与晶振包地；DRC 落盘无连接错误 |
+| 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检 |
+
 ## 按任务读取
 
 只加载当前任务需要的参考；命令参数以当前 CLI help 为准。
 
 应用集成可用 `easyeda skill read --stage requirements|schematic|pcb-init|pcb-layout|pcb-routing|check|enclosure|delivery`
 离线取得本入口与对应阶段章节的实际全文、版本和 SHA256。读取缺章即失败，不以摘要替代。
+长会话可加 `--index` 只取本入口全文和各章标题目录（序号、层级、字符数），再用
+`--section references/<章>.md#<序号>`（可重复；只写章路径即整章）读取本次工作需要的小节；没读到的规则不能当作已遵守。
 这只证明正文已提供，不能证明规则已执行；每阶段仍须按正文形成输入、约束、计划、执行、
 回读和验收证据，不能把链路冒烟或 DRC/DFM 零项称为完整设计规范通过。
 

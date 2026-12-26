@@ -549,7 +549,7 @@ func tidyWireRoots(wires []schGroupWire) []int {
 func tidyPinAttachment(pinX, pinY float64, wires []schGroupWire, roots []int, markers []layoutComp) (layoutComp, bool, bool) {
 	touched := map[int]bool{}
 	for i, w := range wires {
-		if pointOnPolyline(pinX, pinY, w.Points, schGroupEps) {
+		if w.hasPoint(pinX, pinY, schGroupEps) {
 			touched[roots[i]] = true
 		}
 	}
@@ -577,7 +577,7 @@ func tidyPinAttachment(pinX, pinY float64, wires []schGroupWire, roots []int, ma
 			if !touched[roots[i]] {
 				continue
 			}
-			if pointOnPolyline(m.X, m.Y, w.Points, schGroupEps) {
+			if w.hasPoint(m.X, m.Y, schGroupEps) {
 				if best < 0 || rank(m.ComponentType) < rank(markers[best].ComponentType) {
 					best = mi
 				}
@@ -1251,12 +1251,12 @@ func tidyDeepSweepPlan(memberDesigs map[string]bool, comps []layoutComp, wires [
 		for j := i + 1; j < len(wires); j++ {
 			touched := false
 			for k := 0; k+1 < len(wires[i].Points) && !touched; k += 2 {
-				if pointOnPolyline(wires[i].Points[k], wires[i].Points[k+1], wires[j].Points, eps) {
+				if wires[j].hasPoint(wires[i].Points[k], wires[i].Points[k+1], eps) {
 					touched = true
 				}
 			}
 			for k := 0; k+1 < len(wires[j].Points) && !touched; k += 2 {
-				if pointOnPolyline(wires[j].Points[k], wires[j].Points[k+1], wires[i].Points, eps) {
+				if wires[i].hasPoint(wires[j].Points[k], wires[j].Points[k+1], eps) {
 					touched = true
 				}
 			}
@@ -1303,7 +1303,7 @@ func tidyDeepSweepPlan(memberDesigs map[string]bool, comps []layoutComp, wires [
 	for wi, w := range wires {
 		root := find(wi)
 		for _, p := range memberPins {
-			if pointOnPolyline(p.x, p.y, w.Points, eps) {
+			if w.hasPoint(p.x, p.y, eps) {
 				treeTouchesMember[root] = true
 			}
 		}
@@ -1313,7 +1313,7 @@ func tidyDeepSweepPlan(memberDesigs map[string]bool, comps []layoutComp, wires [
 			}
 		}
 		for _, p := range otherPins {
-			if pointOnPolyline(p.x, p.y, w.Points, eps) {
+			if w.hasPoint(p.x, p.y, eps) {
 				treeTouchesOther[root] = true
 			}
 		}
@@ -1336,7 +1336,7 @@ func tidyDeepSweepPlan(memberDesigs map[string]bool, comps []layoutComp, wires [
 			continue
 		}
 		for wi, w := range wires {
-			if treeTouchesMember[find(wi)] && pointOnPolyline(c.X, c.Y, w.Points, eps) {
+			if treeTouchesMember[find(wi)] && w.hasPoint(c.X, c.Y, eps) {
 				if !seen[c.ID] {
 					seen[c.ID] = true
 					deleteIDs = append(deleteIDs, c.ID)

@@ -85,6 +85,12 @@ type bapWireInput struct {
 	// Raw 是同一次 components.list 的原始结果(含 components/wires),用来按守护进程的
 	// 几何守卫重放;nil = 不重放(纯函数测试可不给)。
 	Raw map[string]any
+	// Preset: wires already decided that the new ones must respect — marker stubs
+	// and earlier trees of `sch zone-arrange`. AllNets names the pins they end on.
+	Preset []bapWireRoute
+	// Bounds, when set, is the area new wires must stay in; the maze search is then
+	// also kept out of everything segClear refuses.
+	Bounds *layoutBBox
 }
 
 type bapPlannedSeg struct {
@@ -177,6 +183,9 @@ func (p *bapWirePlanner) segClear(a, b [2]float64, net string, ends []acPin, own
 	if !plGrid(a[0]) || !plGrid(a[1]) || !plGrid(b[0]) || !plGrid(b[1]) {
 		return false, "线段端点不在 5 网格上(判定坐标必须等于落地坐标)"
 	}
+	if f := p.in.Bounds; f != nil && (math.Min(a[0], b[0]) < f.MinX || math.Max(a[0], b[0]) > f.MaxX || math.Min(a[1], b[1]) < f.MinY || math.Max(a[1], b[1]) > f.MaxY) {
+		return false, "越出本区的框"
+	}
 	pa, pb := acPin{X: a[0], Y: a[1]}, acPin{X: b[0], Y: b[1]}
 	for _, e := range ends {
 		if e.X == a[0] && e.Y == a[1] {
@@ -253,19 +262,23 @@ func (p *bapWirePlanner) guardClear(points [][2]float64) (bool, string) {
 	if p.in.Raw == nil {
 		return true, ""
 	}
+	if f := schguard.NewGeometryFindings(p.baseline, schguard.AnalyzeWireGeometry(p.guardScene(bapWireRoute{Points: points}))); len(f) > 0 {
+		return false, "几何守卫会拒:" + f[0].Type + " — " + f[0].Message
+	}
+	return true, ""
+}
+
+// guardScene is the raw scene plus every planned route and the extra ones.
+func (p *bapWirePlanner) guardScene(extra ...bapWireRoute) map[string]any {
 	wires := append([]any(nil), p.rawWires...)
-	for i, r := range append(append([]bapWireRoute(nil), p.routes...), bapWireRoute{Points: points}) {
+	for i, r := range append(append([]bapWireRoute(nil), p.routes...), extra...) {
 		pts := make([]any, 0, len(r.Points))
 		for _, q := range r.Points {
 			pts = append(pts, []any{q[0], q[1]})
 		}
 		wires = append(wires, map[string]any{"primitiveId": fmt.Sprintf("planned-%d", i), "points": pts})
 	}
-	cand := map[string]any{"components": p.in.Raw["components"], "wires": wires, "wiresAvailable": true}
-	if f := schguard.NewGeometryFindings(p.baseline, schguard.AnalyzeWireGeometry(cand)); len(f) > 0 {
-		return false, "几何守卫会拒:" + f[0].Type + " — " + f[0].Message
-	}
-	return true, ""
+	return map[string]any{"components": p.in.Raw["components"], "wires": wires, "wiresAvailable": true}
 }
 
 func (p *bapWirePlanner) routeClear(points [][2]float64, net string, ends []acPin, owners map[string]bool) (bool, string) {
@@ -286,12 +299,25 @@ func (p *bapWirePlanner) add(r bapWireRoute) {
 
 // bapPlanBlockWires 是纯规划:按实测几何给块内连接规划真实导线。
 func bapPlanBlockWires(in bapWireInput) bapWirePlan {
+	return newBapWirePlanner(in).plan()
+}
+
+func newBapWirePlanner(in bapWireInput) *bapWirePlanner {
 	in.Scene = bapSnapScene(in.Scene)
 	p := &bapWirePlanner{in: in}
-	if in.Raw != nil {
-		p.baseline = schguard.AnalyzeWireGeometry(in.Raw)
-		p.rawWires, _ = in.Raw["wires"].([]any)
+	for _, r := range in.Preset {
+		p.add(r)
 	}
+	if in.Raw != nil {
+		p.rawWires, _ = in.Raw["wires"].([]any)
+		p.baseline = schguard.AnalyzeWireGeometry(p.guardScene())
+	}
+	return p
+}
+
+// plan runs the straight, trunk, branch and maze steps over p.in.Nets.
+func (p *bapWirePlanner) plan() bapWirePlan {
+	in := p.in
 	var out bapWirePlan
 	wired := map[string]bool{}
 	failed := map[string]bool{}

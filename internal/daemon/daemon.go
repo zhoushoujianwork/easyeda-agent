@@ -86,6 +86,10 @@ type Server struct {
 	// (queueblock.go).
 	queueBlocks *queueBlockTracker
 
+	// rejectedOrigins remembers connector handshakes refused by the Origin
+	// allowlist so /health can surface them (easyeda-agent#520).
+	rejectedOrigins *rejectedOriginTracker
+
 	// clientInflight counts client-issued actions currently forwarded per window,
 	// so the debounced autosave never injects a 20-60s save into the middle of a
 	// batch (autosave.go: 真机实测 4 次超时簇全部叠在 22s/36s/44s/59s 的 autosave 上).
@@ -168,6 +172,7 @@ func New(opts Options) *Server {
 		writeHealth:      newWriteHealthTracker(),
 		writeActivity:    newWriteActivityTracker(),
 		queueBlocks:      newQueueBlockTracker(),
+		rejectedOrigins:  newRejectedOriginTracker(),
 	}
 	if opts.AutosaveDebounce > 0 {
 		s.autosave = newAutosaver(opts.AutosaveDebounce, s.dispatchSave)
@@ -197,6 +202,9 @@ type health struct {
 	// has written within the retention.
 	WriteActivity map[string]WindowWriteActivity `json:"writeActivity,omitempty"`
 	Autosave      []AutosaveStatus               `json:"autosave,omitempty"`
+	// RejectedOrigins lists connector handshakes refused by the Origin
+	// allowlist (easyeda-agent#520), most recent first. Omitted when none.
+	RejectedOrigins []RejectedOrigin `json:"rejectedOrigins,omitempty"`
 }
 
 // routes builds the HTTP handlers. port is the bound port, reported in /health
@@ -213,16 +221,17 @@ func (s *Server) routes(port int) *http.ServeMux {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(health{
-			PID:           os.Getpid(),
-			Service:       Service,
-			Version:       s.opts.Version,
-			Status:        "ok",
-			Port:          port,
-			Windows:       s.hub.listAnnotated(s.opts.Version),
-			Lifecycle:     s.opts.Lifecycle,
-			WriteHealth:   s.writeHealth.all(),
-			WriteActivity: s.writeActivity.all(),
-			Autosave:      s.autosave.snapshot(),
+			PID:             os.Getpid(),
+			Service:         Service,
+			Version:         s.opts.Version,
+			Status:          "ok",
+			Port:            port,
+			Windows:         s.hub.listAnnotated(s.opts.Version),
+			Lifecycle:       s.opts.Lifecycle,
+			WriteHealth:     s.writeHealth.all(),
+			WriteActivity:   s.writeActivity.all(),
+			Autosave:        s.autosave.snapshot(),
+			RejectedOrigins: s.rejectedOrigins.all(),
 		})
 	})
 	mux.HandleFunc("/eda", s.handleConnect)

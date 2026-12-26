@@ -130,75 +130,23 @@ func findSilkOverPad(silk []pcbSilkText, pads []pcbPadP) []pcbCheckFinding {
 
 // ── R19: decap-too-far (§3.1 去耦电容紧贴 IC) ───────────────────────────────
 // A decoupling cap (C* with one pad on a power rail and one on GND) parked far
-// from the IC pin it decouples is inductance, not decoupling. For each such cap,
-// measure its power-rail pad to the NEAREST same-rail IC (U*) pad; over budget →
-// WARN. Rails with no IC pad at all are skipped (bulk/input caps decouple a
-// connector, not a chip).
+// from the IC pin it decouples is inductance, not decoupling. Candidates and
+// distances come from measureDecaps (shared with the protection score): rails
+// with no IC pad are skipped (bulk/input caps), and switching-regulator output
+// storage caps hugging a same-rail inductor are exempt (#405). Over budget →
+// WARN.
 func findDecapTooFar(pads []pcbPadP) []pcbCheckFinding {
-	capRe := regexp.MustCompile(`(?i)^C\d`)
-	icRe := regexp.MustCompile(`(?i)^U\d`)
-
-	// power-rail pads of ICs, bucketed by net.
-	icPadsByNet := map[string][]pcbPadP{}
-	byDesig := map[string][]pcbPadP{}
-	var order []string
-	for _, p := range pads {
-		net := strings.TrimSpace(p.Net)
-		if icRe.MatchString(p.Designator) && net != "" && isGlobalNet(net) && !isGndNetName(net) {
-			icPadsByNet[net] = append(icPadsByNet[net], p)
-		}
-		if capRe.MatchString(p.Designator) {
-			if _, ok := byDesig[p.Designator]; !ok {
-				order = append(order, p.Designator)
-			}
-			byDesig[p.Designator] = append(byDesig[p.Designator], p)
-		}
-	}
-	sort.Strings(order)
-
 	var out []pcbCheckFinding
-	for _, d := range order {
-		ps := byDesig[d]
-		if len(ps) != 2 {
-			continue // decap heuristic: a plain 2-pad cap
-		}
-		var pwr *pcbPadP
-		gnd := false
-		for i := range ps {
-			net := strings.TrimSpace(ps[i].Net)
-			switch {
-			case isGndNetName(net):
-				gnd = true
-			case net != "" && isGlobalNet(net):
-				pwr = &ps[i]
-			}
-		}
-		if !gnd || pwr == nil {
-			continue // not a rail-to-GND decap
-		}
-		ics := icPadsByNet[strings.TrimSpace(pwr.Net)]
-		if len(ics) == 0 {
-			continue // no IC on this rail — bulk/input cap, not a decap
-		}
-		best := math.Inf(1)
-		bestRef := ""
-		for _, ip := range ics {
-			if d := math.Hypot(ip.X-pwr.X, ip.Y-pwr.Y); d < best {
-				best = d
-				bestRef = ip.Designator
-				if ip.Number != "" {
-					bestRef += "." + ip.Number
-				}
-			}
-		}
-		if best <= pcbDecapMaxMil {
+	for _, h := range measureDecaps(pads) {
+		if h.Dist <= pcbDecapMaxMil {
 			continue
 		}
+		at := h.At
 		out = append(out, pcbCheckFinding{
-			Type: "decap-too-far", Level: "WARN", Net: pwr.Net, Designator: d,
-			At: &pcbXY{round2(pwr.X), round2(pwr.Y)},
+			Type: "decap-too-far", Level: "WARN", Net: h.Net, Designator: h.Designator,
+			At: &at,
 			Message: fmt.Sprintf("decoupling cap %s sits %.0fmil (%.1fmm) from the nearest %s pin %s — a decap must hug its IC (≤%.0fmil / %.2fmm)%s",
-				d, best, best*0.0254, pwr.Net, bestRef, pcbDecapMaxMil, pcbDecapMaxMil*0.0254, docRule("3.1", "去耦电容紧贴IC")),
+				h.Designator, h.Dist, h.Dist*0.0254, h.Net, h.PinRef, pcbDecapMaxMil, pcbDecapMaxMil*0.0254, docRule("3.1", "去耦电容紧贴IC")),
 		})
 	}
 	return out

@@ -85,7 +85,7 @@ func TestPcbCheckLiveClearanceStrictExit(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
 				t.Fatalf("report decode=%v stdout=%s", err, stdout.String())
 			}
-			if report.Summary.Errors != tc.wantCount || report.Summary.Clearance != tc.wantCount || report.Summary.Warnings != tc.wantCount || report.Summary.Total != tc.wantCount {
+			if report.Summary.Errors != tc.wantCount || report.Summary.Clearance != tc.wantCount || report.Summary.Warnings != 0 || report.Summary.Total != tc.wantCount {
 				t.Fatalf("summary=%+v findings=%+v", report.Summary, report.Findings)
 			}
 			if report.Passed != (tc.wantCount == 0) {

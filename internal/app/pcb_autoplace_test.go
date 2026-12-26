@@ -631,6 +631,118 @@ func TestPlanAutoPlaceV2_InductorMovesAwayFromKeepout(t *testing.T) {
 	}
 }
 
+// rfInd is a 60×30 inductor on the chip's SW net (the pad at the chip's left edge),
+// parked far away so the planner has to place it.
+func rfInd(des string) apComp {
+	return mkComp(strings.ToLower(des), des, 900, 900, 60, 30, []apPad{p("1", "SW", 0, 0), p("2", "GND", 0, 0)})
+}
+
+// rfIndBody is the box the move gives a 60×30 part (rotation untouched, anchor at
+// the bbox centre).
+func rfIndBody(m apMove) layoutBBox {
+	return layoutBBox{MinX: m.NewX - 30, MaxX: m.NewX + 30, MinY: m.NewY - 15, MaxY: m.NewY + 15}
+}
+
+// An inductor that is not an RF-chain member keeps rfInductorAntMil from every
+// antenna while it is packed, the distance the RF check later demands. The antenna
+// (100×60 at x ∈ [-550,-450]) is 150 mil from the ring-0 slot at the chip's left
+// pad, so the inductor slides along the edge until the corner distance reaches
+// 315 mil; a resistor on the same net is not moved away.
+func TestPlanAutoPlaceV2_InductorKeepsAwayFromAntenna(t *testing.T) {
+	run := func(des string) (apMove, layoutBBox) {
+		ant := mkComp("ant", "ANT1", -500, 0, 100, 60, []apPad{p("1", "ANT_FEED", -550, 0), p("2", "GND", -450, 0)})
+		chip := v2Chip(p("1", "SW", -190, 0))
+		moves, diags := planAutoPlace([]apComp{chip, ant, rfInd(des)}, v2Opt())
+		if r := diagFor(diags, des); r != "" {
+			t.Fatalf("%s: unexpected diag %q", des, r)
+		}
+		m := v2Move(t, moves, des)
+		return m, layoutBBox{MinX: -550, MaxX: -450, MinY: -30, MaxY: 30}
+	}
+	m, ant := run("L1")
+	if g := rfGap(rfIndBody(m), ant); g < rfInductorAntMil {
+		t.Errorf("inductor at (%.1f,%.1f) is %.1fmil from the antenna, want ≥ %.2f", m.NewX, m.NewY, g, rfInductorAntMil)
+	}
+	if math.Abs(m.NewY) > 400 {
+		t.Errorf("inductor at y=%.1f: the nearest slot that clears the antenna is ~±325", m.NewY)
+	}
+	if r, _ := run("R1"); r.NewY != 0 {
+		t.Errorf("a resistor must keep the pin-aligned slot, got y=%.1f", r.NewY)
+	}
+}
+
+// An RF module (a main named like one, with a pad-free antenna end) counts like an
+// antenna; a module with pads on every side has no antenna end and does not.
+func TestPlanAutoPlaceV2_InductorKeepsAwayFromRfModule(t *testing.T) {
+	module := func(padFreeTop bool) apComp {
+		var pads []apPad
+		for i := 0; i < 5; i++ {
+			y := float64(-190 + i*60) // -190 … 50: nothing in the top 15 %
+			pads = append(pads, p(fmt.Sprintf("L%d", i), "", -890, y), p(fmt.Sprintf("R%d", i), "", -510, y))
+		}
+		if !padFreeTop {
+			pads = append(pads, p("T", "", -700, 190))
+		}
+		c := mkComp("u2", "U2", -700, 0, 400, 400, pads)
+		c.device = "ESP32-S3-WROOM-1"
+		return c
+	}
+	run := func(padFreeTop bool) (apMove, layoutBBox) {
+		chip := v2Chip(p("1", "SW", -190, 0))
+		moves, _ := planAutoPlace([]apComp{chip, module(padFreeTop), rfInd("L1")}, v2Opt())
+		return v2Move(t, moves, "L1"), layoutBBox{MinX: -900, MaxX: -500, MinY: -200, MaxY: 200}
+	}
+	m, mod := run(true)
+	if g := rfGap(rfIndBody(m), mod); g < rfInductorAntMil {
+		t.Errorf("inductor at (%.1f,%.1f) is %.1fmil from the RF module, want ≥ %.2f", m.NewX, m.NewY, g, rfInductorAntMil)
+	}
+	if m, _ := run(false); m.NewY != 0 {
+		t.Errorf("a module with pads on every side is no RF body: inductor y=%.1f, want 0", m.NewY)
+	}
+}
+
+// With no slot 315 mil from the antenna inside the search span the inductor is
+// still placed (nearest free slot, as before) and the RF check reports the P1.
+func TestPlanAutoPlaceV2_InductorFallsBackWhenNoSlotClearsAntenna(t *testing.T) {
+	antBox := layoutBBox{MinX: -550, MaxX: -450, MinY: -3000, MaxY: 3000}
+	ant := mkComp("ant", "ANT1", -500, 0, 100, 6000, []apPad{p("1", "ANT_FEED", -550, 0), p("2", "GND", -450, 0)})
+	chip := v2Chip(p("1", "SW", -190, 0))
+	moves, diags := planAutoPlace([]apComp{chip, ant, rfInd("L1")}, v2Opt())
+	m := v2Move(t, moves, "L1")
+	if m.NewX != -270 || m.NewY != 0 {
+		t.Errorf("fallback must be today's search: L1 at (%.1f,%.1f), want (-270,0)", m.NewX, m.NewY)
+	}
+	if r := diagFor(diags, "L1"); r != "" {
+		t.Errorf("a placed inductor has no diag, got %q", r)
+	}
+	g := rfGap(rfIndBody(m), antBox)
+	if g >= rfInductorAntMil {
+		t.Fatalf("fixture error: gap %.1f clears the antenna", g)
+	}
+	r := rfCtx{antennas: map[string]bool{"ANT1": true}, antChip: map[string]string{}, antPads: map[string][2]string{},
+		chain: map[string]bool{}, modules: map[string]bool{}, switchers: map[string]bool{}}
+	is := r.issues([]lsComponent{
+		{Designator: "ANT1", BBox: &antBox},
+		{Designator: "L1", BBox: &layoutBBox{MinX: m.NewX - 30, MaxX: m.NewX + 30, MinY: m.NewY - 15, MaxY: m.NewY + 15}},
+	}, nil)
+	if !rfHas(is, "L1", "inductor ") {
+		t.Errorf("the RF check must still report the inductor: %+v", is)
+	}
+}
+
+// An RF-chain inductor sits on the feed line next to the antenna, however close.
+func TestPlanAutoPlaceV2_RfChainInductorIsNotPushedAway(t *testing.T) {
+	moves, _ := planAutoPlace(rfBoard(), defaultApOptions())
+	l1 := v2Move(t, moves, "L1")
+	if l1.Edge != "rf-chain" {
+		t.Fatalf("L1 must be an RF chain member, got %+v", l1)
+	}
+	ant := layoutBBox{MinX: 850, MaxX: 950, MinY: -30, MaxY: 30}
+	if g := rfGap(rfMoveBox(l1), ant); g >= rfInductorAntMil {
+		t.Errorf("chain inductor is %.1fmil from the antenna: it must stay on the feed line", g)
+	}
+}
+
 // A decoupling cap pushed out of its 100mil limit is still placed, and the diag
 // says by how much and which part is in the way.
 func TestPlanAutoPlaceV2_FarPlacementDiagNamesBlocker(t *testing.T) {

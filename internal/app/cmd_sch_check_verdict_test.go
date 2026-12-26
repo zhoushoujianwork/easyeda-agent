@@ -25,6 +25,11 @@ func newSchCheckVerdictFixture(t *testing.T, level string, connectorPassed, titl
 			result = map[string]any{"components": []any{}, "count": 0}
 		case "document.current":
 			result = map[string]any{"uuid": "check-page", "documentType": "schematic", "parentProjectUuid": "check-project"}
+		case "project.current":
+			// sch check asks whether the page still owes the close-out compaction.
+			result = map[string]any{"uuid": "check-project", "friendlyName": "check-project"}
+		case "schematic.wire.list":
+			result = map[string]any{"count": 0, "scope": "activePage", "wires": []any{}}
 		case "debug.exec_js":
 			code, _ := call.Payload["code"].(string)
 			if strings.Contains(code, "sch_PrimitiveWire.getAll") {

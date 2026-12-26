@@ -230,7 +230,8 @@ that field, for example {"Name":{"value":"Power","showTitle":false,"showValue":f
 Field attribute visibility is separate from the title block's overall --show/--hide.
 
 The title block CANNOT set paper size. EasyEDA Pro exposes no set-paper-size API,
-and Size / Width / Height / "Page Size" are not title-block items. Run
+and Size / Width / Height / "Page Size" are not title-block items; to make a
+sheet larger use ` + "`easyeda sch sheet resize`" + ` (a one-shot page source write). Run
 ` + "`easyeda sch titleblock-get`" + ` first to see the keys this page actually has.`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda sch titleblock --show
@@ -344,8 +345,16 @@ and Size / Width / Height / "Page Size" are not title-block items. Run
 	{
 		var schUuid string
 		c := &cobra.Command{
-			Use:     "page-new",
-			Short:   "Create a new schematic page under a schematic document",
+			Use:   "page-new",
+			Short: "Create a new schematic page under a schematic document",
+			Long: `Create a new schematic page under a schematic document.
+
+The host opens the new page in the foreground. The connector saves the new page
+right away, then switches back to the page that was in front, so the result
+carries pageUuid, saved and restoredForeground. A page that was created but not
+saved or not switched back is listed in notApplied and the command exits
+non-zero; the page still exists — run 'sch save --doc <pageUuid>' or
+'doc switch' as named there.`,
 			Args:    cobra.NoArgs,
 			Example: `  easyeda sch page-new --schematic <schematicUuid>`,
 			RunE: func(cmd *cobra.Command, args []string) error {
@@ -575,6 +584,7 @@ and Size / Width / Height / "Page Size" are not title-block items. Run
 	{
 		var allPages, includeBBox, includePins, includeWires, includePagePrimitives, includeDeviceIdentity, stay bool
 		var page string
+		var attributeIDs, attributeParents []string
 		c := &cobra.Command{
 			Use:   "list",
 			Short: "List components on the active (or all) schematic page(s)",
@@ -591,7 +601,9 @@ not permission to substitute a similar symbol.`,
 			Example: `  easyeda sch list
   easyeda sch list --all-pages
   easyeda sch list --include-bbox
-  easyeda sch list --include-pins`,
+  easyeda sch list --include-pins
+  easyeda sch list --attribute-id a18421ecbcd354f6   # one attribute's complete record (attribute-move "expected")
+  easyeda sch list --attribute-parent <component primitiveId>   # all attributes of one part`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				if page != "" && allPages {
 					return fmt.Errorf("--page and --all-pages are mutually exclusive")
@@ -614,6 +626,10 @@ not permission to substitute a similar symbol.`,
 					payload["includeWires"] = true
 					payload["includeConnectivitySummary"] = true
 				}
+				attributeFilter := len(attributeIDs) > 0 || len(attributeParents) > 0
+				if attributeFilter {
+					includePagePrimitives = true
+				}
 				if includePagePrimitives {
 					if allPages {
 						return fmt.Errorf("--include-page-primitives requires one active page")
@@ -632,6 +648,19 @@ not permission to substitute a similar symbol.`,
 				if len(payload) == 0 {
 					return dispatch(cfg, "schematic.components.list", window, nil, stdout, stderr)
 				}
+				if attributeFilter {
+					var raw bytes.Buffer
+					if err := dispatch(cfg, "schematic.components.list", window, payload, &raw, stderr); err != nil {
+						_, _ = stdout.Write(raw.Bytes())
+						return err
+					}
+					filtered, err := filterSchListAttributes(raw.Bytes(), attributeIDs, attributeParents)
+					if err != nil {
+						return err
+					}
+					_, err = stdout.Write(filtered)
+					return err
+				}
 				return dispatch(cfg, "schematic.components.list", window, payload, stdout, stderr)
 			},
 		}
@@ -640,9 +669,12 @@ not permission to substitute a similar symbol.`,
 		c.Flags().BoolVar(&stay, "stay", false, "with --page, stay on the target page after listing instead of switching back")
 		c.Flags().BoolVar(&includeWires, "include-wires", false, "include existing wire segment geometry for composition comparison")
 		c.Flags().BoolVar(&includePagePrimitives, "include-page-primitives", false, "include complete active-page primitive IDs and native drawing state for guarded replacement")
+		c.Flags().StringSliceVar(&attributeIDs, "attribute-id", nil, "print only these active-page attribute records (CSV or repeated primitiveIds) under result.pagePrimitives.attributes, each complete enough to paste as attribute-move expected; implies --include-page-primitives")
+		c.Flags().StringSliceVar(&attributeParents, "attribute-parent", nil, "print only attributes whose ParentPrimitiveId is one of these (a part's or the sheet's primitiveId); combines with --attribute-id")
 		c.Flags().BoolVar(&includeDeviceIdentity, "include-device-identity", false, "resolve exact 32-character device-library identity for replay and composition guards (60s request budget)")
 		c.Flags().BoolVar(&includeBBox, "include-bbox", false, "attach each component's rendered extent {minX,minY,maxX,maxY}")
 		c.Flags().BoolVar(&includePins, "include-pins", false, "attach each pin's {pinName,pinNumber,x,y,noConnected,net} — the data plane for routing/connectivity checks (net is the pin's current authoritative net, null when the netlist is unavailable; a part or reuse-block instance absent from the netlist gets netSource=wire-geometry: net from the wire touching the pin, else net=null with netUnresolved naming why; output grows, esp. with --all-pages)")
+		acceptJSONFlag(c)
 		sch.AddCommand(c)
 	}
 
@@ -684,7 +716,7 @@ not relax guarded page replacement or clear.`,
 
 	// schematic.component.place
 	{
-		var lib, uuid, designator string
+		var lib, uuid, designator, subPart, uniqueID string
 		var x, y, rotation float64
 		var mirror bool
 		c := &cobra.Command{
@@ -703,10 +735,24 @@ Pass --designator to atomically assign the final designator on the connector
 side right after create, so you skip the place→` + "`sch list`" + `→` + "`sch modify`" + ` round-trip
 and the coordinate-based primitiveId re-matching that batch placement otherwise
 needs. The response's ` + "`primitiveId`" + ` and ` + "`component.designator`" + ` reflect the
-final placed state.`,
+final placed state.
+
+Multi-unit parts (one device drawn as several units, e.g. STM32F429IGT6.1/.2/.3):
+place each unit with --sub-part, and give every unit the same --designator and
+the same --unique-id — a non-empty value you choose that no other part in the
+project uses. The shared uniqueId is what marks the units as one physical part;
+without it each unit is placed with an empty uniqueId. Unit names are the
+device's subPartName values, shown by ` + "`easyeda sch list`" + ` on a placed unit
+(normally <MPN>.1, <MPN>.2, …). --sub-part omitted places the first unit.
+
+--rotation is checked against a fresh read of the placed part. Some host builds
+store 90 as 270; the connector then rewrites the rotation and reports
+` + "`rotationCorrected`" + `. If it still cannot be stored as requested, the part stays on
+the canvas, the result lists it under ` + "`notApplied`" + `, and the command exits non-zero.`,
 			Example: `  easyeda sch place --lib <libraryUuid> --uuid <deviceUuid> --x 100 --y 200
   easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --rotation 90 --mirror
-  easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --designator R12`,
+  easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --designator R12
+  easyeda sch place --lib <l> --uuid <u> --x 100 --y 200 --sub-part STM32F429IGT6.2 --designator U1 --unique-id u1mcu`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				if lib == "" {
 					return fmt.Errorf("--lib is required")
@@ -729,6 +775,12 @@ final placed state.`,
 				if cmd.Flags().Changed("designator") {
 					payload["designator"] = designator
 				}
+				if subPart != "" {
+					payload["subPartName"] = subPart
+				}
+				if uniqueID != "" {
+					payload["uniqueId"] = uniqueID
+				}
 				err := dispatchTimed(cfg, "schematic.component.place", window, payload, placeTimeout, stdout, stderr)
 				return placeDispatchError(err)
 			},
@@ -739,6 +791,8 @@ final placed state.`,
 		c.Flags().Float64Var(&y, "y", 0, "Y coordinate")
 		c.Flags().Float64Var(&rotation, "rotation", 0, "rotation in degrees (0/90/180/270)")
 		c.Flags().BoolVar(&mirror, "mirror", false, "mirror the component")
+		c.Flags().StringVar(&subPart, "sub-part", "", "unit of a multi-unit part to place, by subPartName (e.g. STM32F429IGT6.2); default: the first unit")
+		c.Flags().StringVar(&uniqueID, "unique-id", "", "uniqueId to assign right after placement; give every unit of one multi-unit part the same non-empty value")
 		c.Flags().StringVar(&designator, "designator", "", "final designator to assign atomically after placement, e.g. R12 (avoids the place→list→modify round-trip; the response's component.designator reflects the assigned value)")
 		sch.AddCommand(c)
 	}
@@ -1598,19 +1652,28 @@ pull fresh ids before any follow-up mutation on it.`,
 	// ── no-connect ──────────────────────────────────────────────────────────
 	// schematic.pin.set_no_connect
 	{
-		var designator string
+		var designator, primitiveID string
 		var pins []string
 		var clear bool
 		c := &cobra.Command{
 			Use:   "no-connect",
 			Short: "Mark (or clear) a pin's no-connect flag (非连接标识)",
-			Args:  cobra.NoArgs,
+			Long: `Mark (or clear) a pin's no-connect flag (非连接标识).
+
+Multi-unit parts: several units of one part (U1.2 and U1.3) may sit on the
+same page under one designator. --designator still works there — each pin is
+routed to the one unit that owns it — provided all those units share the same
+non-empty uniqueId. Unrelated parts that merely share a designator, or a pin
+number present in two units, are refused; name the instance with --id
+(primitiveId from 'easyeda sch list').`,
+			Args: cobra.NoArgs,
 			Example: `  easyeda sch no-connect --designator U1 --pin 23
   easyeda sch no-connect --designator U1 --pin 23,24,25
-  easyeda sch no-connect --designator U1 --pin 23 --clear`,
+  easyeda sch no-connect --designator U1 --pin 23 --clear
+  easyeda sch no-connect --id <primitiveId> --pin 66`,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				if designator == "" {
-					return fmt.Errorf("--designator is required")
+				if designator == "" && primitiveID == "" {
+					return fmt.Errorf("--designator or --id is required")
 				}
 				if len(pins) == 0 {
 					return fmt.Errorf("--pin is required (one or more pin numbers)")
@@ -1619,9 +1682,12 @@ pull fresh ids before any follow-up mutation on it.`,
 				for i, p := range pins {
 					anyPins[i] = p
 				}
-				payload := map[string]any{
-					"designator": designator,
-					"pins":       anyPins,
+				payload := map[string]any{"pins": anyPins}
+				if designator != "" {
+					payload["designator"] = designator
+				}
+				if primitiveID != "" {
+					payload["primitiveId"] = primitiveID
 				}
 				if clear {
 					payload["noConnected"] = false
@@ -1646,7 +1712,8 @@ pull fresh ids before any follow-up mutation on it.`,
 				return nil
 			},
 		}
-		c.Flags().StringVar(&designator, "designator", "", "component designator, e.g. U1 (required)")
+		c.Flags().StringVar(&designator, "designator", "", "component designator, e.g. U1 (required unless --id is given)")
+		c.Flags().StringVar(&primitiveID, "id", "", "component primitiveId; picks one exact instance when a designator is shared")
 		c.Flags().StringSliceVar(&pins, "pin", nil, "pin number(s); repeat the flag or comma-separate (required)")
 		c.Flags().BoolVar(&clear, "clear", false, "clear the no-connect flag instead of setting it")
 		sch.AddCommand(c)
@@ -1842,7 +1909,14 @@ check for a faster read.`,
 				if noCheck {
 					payload["includeCheck"] = false
 				}
-				return dispatch(cfg, "schematic.read", window, payload, stdout, stderr)
+				if err := dispatch(cfg, "schematic.read", window, payload, stdout, stderr); err != nil {
+					return err
+				}
+				if !allPages {
+					// stderr: stdout is the JSON snapshot callers parse.
+					hintSchCompactPending(cfg, window, stderr, "（sch read 自带的检查不能代替 `sch check`）")
+				}
+				return nil
 			},
 		}
 		c.Flags().BoolVar(&allPages, "all-pages", false, "read components across all schematic pages (WARNING: non-active pages return shallow data — pins/bbox may be empty; use `doc switch` to that page for accurate data)")
@@ -1859,7 +1933,11 @@ check for a faster read.`,
 		Short: "Save the active schematic document",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return dispatch(cfg, "schematic.save", window, nil, stdout, stderr)
+			if err := dispatch(cfg, "schematic.save", window, nil, stdout, stderr); err != nil {
+				return err
+			}
+			hintSchCompactPending(cfg, window, stderr, "")
+			return nil
 		},
 	})
 
@@ -2148,6 +2226,7 @@ the selection). Without --ids it exports the whole active page.`,
 	sch.AddCommand(newSchFrameCmd(cfg, &window, stdout, stderr))
 	sch.AddCommand(newSchZonePlanCmd(cfg, &window, stdout, stderr))
 	sch.AddCommand(newSchZoneArrangeCmd(cfg, &window, stdout, stderr))
+	sch.AddCommand(newSchCompactWaiveCmd(cfg, &window, stdout))
 	// 持久化编组(用户点名;#173 的 sch 侧):平台无编组 API(真机探测坐实),
 	// easyeda-agent 自己按 documentUuid 持久化组关系,group-move / align /
 	// distribute / autolayout 消费。
@@ -2170,6 +2249,7 @@ the selection). Without --ids it exports the whole active page.`,
 			Short: "Sheet 层操作(三层体系最外层)— tidy 全部功能区依据纸张排布",
 		}
 		sheet.AddCommand(newSchSheetTidyCommand(cfg, &window, stdout, stderr))
+		sheet.AddCommand(newSchSheetResizeCommand(cfg, &window, stdout))
 		sch.AddCommand(sheet)
 	}
 	// marker-overlap 的**修复**侧(#171):检测在 `sch check`(#148),这里负责安全

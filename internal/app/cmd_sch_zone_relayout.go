@@ -528,7 +528,7 @@ func relayoutDetectChains(members map[string]tidyLiveMember, wires []schGroupWir
 	roots := tidyWireRoots(wires)
 	pinTree := func(x, y float64) int {
 		for i, w := range wires {
-			if pointOnPolyline(x, y, w.Points, schGroupEps) {
+			if w.hasPoint(x, y, schGroupEps) {
 				return roots[i]
 			}
 		}

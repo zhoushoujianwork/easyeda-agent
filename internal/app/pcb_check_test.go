@@ -642,7 +642,7 @@ func TestFindClearance_UsesPairSpecificTrackRule(t *testing.T) {
 	// the track centerline is 5mil from the edge of this other-net pad.
 	pad := []pcbPadP{{Designator: "R1", Number: "1", Net: "B", Layer: 1, X: 100, Y: 10, W: 10, H: 10}}
 	out := findClearanceViolations([]pcbTrack{track}, pad, nil, nil, 6, 4)
-	if len(out) != 1 || !strings.Contains(out[0].Message, "6mil spacing rule") {
+	if len(out) != 1 || !strings.Contains(out[0].Message, "6.0mil spacing rule") {
 		t.Fatalf("5mil track-to-pad gap must still fail its 6mil rule, got %+v", out)
 	}
 }

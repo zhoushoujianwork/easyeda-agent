@@ -115,7 +115,6 @@ type autosaveTicket struct {
 type autosaveEntry struct {
 	ticket        autosaveTicket
 	timer         *time.Timer
-	scheduledAt   time.Time
 	deferredSince time.Time
 }
 
@@ -212,10 +211,24 @@ func (a *autosaver) schedule(target autosaveTarget) {
 		deferredSince = old.deferredSince
 	}
 	a.generation++
-	e := &autosaveEntry{ticket: autosaveTicket{autosaveTarget: target, generation: a.generation}, scheduledAt: time.Now(), deferredSince: deferredSince}
+	e := &autosaveEntry{ticket: autosaveTicket{autosaveTarget: target, generation: a.generation}, deferredSince: deferredSince}
 	a.timers[key] = e
 	a.setStatusLocked(target, "pending", "")
 	a.armLocked(e)
+}
+
+// mark returns the generation of the latest scheduled mutation. A request
+// records it when it starts, so that a confirmed save can tell the mutations
+// that completed before it from those that completed while it ran. Wall-clock
+// stamps can't: they are equal within the clock's resolution (about 0.5 ms on
+// Windows) and can step backwards.
+func (a *autosaver) mark() uint64 {
+	if a == nil {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.generation
 }
 
 func (a *autosaver) current(ticket autosaveTicket) bool {
@@ -268,16 +281,17 @@ func (a *autosaver) deferBusy(ticket autosaveTicket, now time.Time) bool {
 	return true
 }
 
-// Confirmed explicit saves cancel only timers older than the request. A newer
-// edit that completed while that save was in flight must keep its safety net.
-func (a *autosaver) cancelSaved(target autosaveTarget, started time.Time) {
+// Confirmed explicit saves cancel only timers older than the request, i.e. with
+// a generation up to the mark taken when it started. A newer edit that completed
+// while that save was in flight must keep its safety net.
+func (a *autosaver) cancelSaved(target autosaveTarget, mark uint64) {
 	if a == nil || !target.valid() {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if e := a.timers[target.key()]; e != nil {
-		if e.scheduledAt.After(started) {
+		if e.ticket.generation > mark {
 			return
 		}
 		if e.timer != nil {
@@ -358,7 +372,7 @@ func (s *Server) autosaveUnavailable(target autosaveTarget, resp *protocol.Respo
 	s.logf("autosave: %s on %s unavailable: %s", target.SaveAction, target.WindowID, reason)
 }
 
-func (s *Server) maybeAutosave(req *protocol.Request, resp *protocol.Response, started time.Time) {
+func (s *Server) maybeAutosave(req *protocol.Request, resp *protocol.Response, mark uint64) {
 	if s.autosave == nil || req == nil || resp == nil || !resp.OK {
 		return
 	}
@@ -372,7 +386,7 @@ func (s *Server) maybeAutosave(req *protocol.Request, resp *protocol.Response, s
 			if reason != "" {
 				s.autosaveUnavailable(target, resp, reason+"; pending autosave timers were not canceled")
 			} else {
-				s.autosave.cancelSaved(target, started)
+				s.autosave.cancelSaved(target, mark)
 			}
 		}
 		return

@@ -1,5 +1,123 @@
 # Changelog
 
+## [Unreleased]
+
+## [1.27.0] - 2026-12-18
+
+- 连接器：`sch group-move` 带电源/地旗整体移动时，宿主自行带回或原地更新的 Name 属性不再误报 `ok:false`；隐藏网名载体只核对重建线仍是同一网络，真丢失仍报 partial（#515，修 #514）。
+- `project.delete_preview` / `project.delete`：补充 `hostVersion`、`hostStatus`（`unsupported|unknown`）与 `reason: HOST_DELETE_PROJECT_NOOP`；对已记录的 no-op 宿主版本（`4.1.78`、`4.1.128`），`--dry-run` 标为 `supported:false` 并给出在工程列表手动删除的提示，实际删除仍尝试一次，宿主返回非 `true` 或目标仍在时亦报告 `hostStatus:unsupported` 与手动删除提示，CLI 在 `officialReturn=false` 时在既有 fail-closed 错误中附加工程列表手动删除提示（#499，修 #496）。
+- 安全：外部布线器的输入/输出路径改走环境变量 `EASYEDA_ROUTER_IN/OUT`，不再拼进 shell；daemon `/eda` WebSocket 只接受嘉立创域名及子域和无 Origin 的连接，`EASYEDA_CONNECTOR_ORIGINS` 可追加（#512，修 #510）。
+- 未知命令和参数给出最接近的候选（#503，修 #462）。
+- `lib datasheet` 能打开只设所有者密码的 AES-256 加密手册（如 CH224Q/CH224A，#505，修 #467）；`pcb net-path` 对直边多边形焊盘按精确轮廓判定接触（#505，修 #473）。
+- 紧凑布局：原理图画完后 `sch check` 提示下一步，本页没落地紧凑布局算作不通过项并以非 0 退出，可用 `sch compact-waive` 书面豁免；`sch save`/`sch read` 同样提示；保留区内直连导线；`zone-arrange` 加 `--out`；Skill 写全命令（#504、#506–#509、#511，只有自动测试，未现场验收）。
+- 原理图检查能看见横放电源旗的名字重叠（#513，只有自动测试）。
+- 已知限制：带网络标签的导线经 `sch group-move` 移动并保存重载后，可能多出一个同名可见 Name（网络不受影响），跟进 #516。
+- 连接器运行时有变化（#499、#515），按中版本发布；定向现场验收与独立复核见 `docs/releases/evidence/v1.27.0/`，完整设计 E2E 延期 follow-up。
+
+## [1.26.2] - 2026-12-15
+
+- 官方自动布线默认关闭：`pcb autoroute`、`pcb import-autoroute` 须带 `--user-requested "<用户原话>"` 才会动板，`call`/`apply` 里的自动布线动作须带 `userRequested`；MCP `easyeda_pcb_autoroute` 新增必填 `userRequest`。Skill 改为默认 AI 走线，并补充 AI 走线方法（#494、#495）。
+- `pcb list`、`sch list` 接受 `--json`（输出不变）；其他命令误加 `--json` 时提示去掉重跑（#497）。
+- `pcb check` 新增五条走线整洁规则（INFO，不阻塞 `--strict`）：碎线段、长斜线、T 型分叉、两脚器件间穿线、信号过孔旁缺回流地孔（#498）。
+- README 与文档入口改版：首屏展示 5 块一段需求做出的实测板、三步上手（#500）。
+- 连接器运行时与 v1.26.1 相同，按 patch 发布。
+
+## [1.26.1] - 2026-12-13
+
+- Skill：拥挤板上官方 autoroute 失败一次即停，改用逐网 route solve/手工补线，不再反复空等；USB 等差分 skew 以原生 DRC 的整网长度为准，不用自算长度判定通过（#489，来自 Arduino Nano 类实测）。
+- 只改公开 Skill 文档；CLI、daemon、连接器行为与 v1.26.0 相同，按 patch 发布。
+
+## [1.26.0] - 2026-12-13
+
+- 新增 `pcb tidy` 一键整理布局：按器件完整包络（本体、丝印、位号）推开重叠、留出焊接间距（默认 20 mil，手焊 assembly profile 更大时取大）并收紧松散小件。默认只出方案；`--apply` 写入后会回读复核，包络冲突、blocking 或 `pcb check` 变差时自动回滚；已布线的板子需加 `--allow-routed` 才会写入，`--fixed` 可固定指定器件（#480）。
+- MCP 新增 `easyeda_pcb_layout_lint`、`easyeda_pcb_tidy`、`easyeda_pcb_autoroute`，工具数从 12 增至 15（#480）。
+- `pcb config net-color --role power|gnd`：按网络角色批量着色（#481）；连接器把未设色的网络按默认色处理，兼容宿主返回的 0–255 通道，新增 `--color default` 清回编辑器默认色（#483）。
+- 新增 `sch sheet resize`：通过一次整页源码写入放大原理图图纸（A3…A0 或指定宽高），写前记录检查点、写后回读核对图框属性坐标（#470）。
+- `sch zone-arrange --scene`：用场景文件 `easyeda.sch.scene/v1` 离线规划，不连 daemon、不读写画布（#455）。
+- `pcb power-planes`：重建后独立回读层与铺铜，称 PLANE 但回读不是时报 `PLANE_READBACK_MISMATCH`；`--allow-signal-fallback` 只在回读确认 GND 铜仍在信号层时才算成功（#447）。
+- route：铺铜圆弧按弦线展开，`ignorePoured` 把铺铜当作可重建，搜索失败时给出下一步（#474）；请求带 `maxVias` 后可经新过孔在 TOP/BOTTOM 之间换层（#475）；修复 Pico 实测的增量补线、route solve 容错、按 id 读属性时完整记录（#476）。
+- 钻孔元组按焊盘尺寸判定单位是 10 mil 还是 mil，孔旋转接受角度，偏移噪声放宽到 0.01，USB-C 槽孔不再让布线器放弃（#472）。
+- 板框选择：多个 outline source 中恰好一个闭合环、其余开放残余都落在环内或环上且不穿过环时，连接器选该闭合环（EasyDuck 的 8 条 source 已在现场只读回读）；环外残余、穿越凹口仍判 `ambiguous`。仅有连接器自动测试与只读回读，未做完整设计验收。（#460）
+- PCB 在前台时导出网表，会直接提示先切到原理图页（`easyeda doc ls` / `doc switch`），不再报宿主内部错误（#456、#457）。
+- daemon：手动保存只取消保存开始前排入的自动保存，改用 generation 判断先后，修复 Windows 时间刻度下的误判（#458）。
+- Skill：布线改为电源与差分先行；细间距主控先 fanout 留出通道；autoroute 一次一两个网；差分对布不通时的退出条件；理顺各阶段的进入与收尾动作和 PCB 顺序，布局前按角色给电源网着色，PCB 两轮自检前先做一键整理；器件出口被电源线挡住时局部改走电源线（#477–#482）。
+- 测试：Go 测试在 Windows 上通过（#459），新增有限联合布局布线的独立精确参照（#471）。
+- 现场验收覆盖：net-color、`pcb tidy` 提交与回滚、MCP 的 lint/tidy、内置 agent 调用 tidy；#470、#447、#455、#472、#474–#476、#458 只有自动测试；完整设计 E2E 延期（见 `docs/releases/evidence/v1.26.0/`）。
+- 连接器运行时有变化（#483、#460、#456/#457），需要更新连接器，按中版本发布。
+
+## [1.25.2] - 2026-12-09
+
+- `skill read --stage <阶段>` 新增两种按需读法：`--index` 只返回入口 SKILL.md 全文和阶段各章的二、三级标题目录（序号、层级、字符数）；`--section references/<章>.md#<序号或标题>`（可重复）只返回所选小节，二级标题带上其三级子节，只写章路径则返回整章。两种模式各有独立 `sha256`，并用 `stageSha256` 指向完整阶段清单；不带这两个参数时仍整阶段全文读取（PR #466）。
+- 用于减少长会话里每次请求重发的 Skill 体积（阶段全文约 6–15 万字节，目录约 2 万字节）。
+- 连接器运行时无改动，按 patch 发布。
+
+## [1.25.1] - 2026-12-09
+
+- 新增只读命令 `lib datasheet --lcsc C…`：从器件库记录的 Datasheet 属性（立创预览页）取出真实手册 PDF，下载并缓存到 `~/.easyeda-agent/datasheets/`，按页抽取文字；支持页索引、`--grep`（带页码与上下文，长行按命中开窗，中文去空白匹配）和 `--pages` 读整页。输出标注为不可信参考资料；只放行立创/嘉立创域名的 PDF，直连时拒绝内网地址（#461）。
+- Skill 选型章节补充读手册用法，以及“关键参数没查到之前不要清空工程”。
+- 连接器运行时无改动，按 patch 发布。
+
+## [1.25.0] - 2026-12-06
+
+- `pcb.footprint.holes`：封装源优先按 `elibz2` 读取；系统库只返回 V2 数组日志、空源或相关记录损坏时给出 `reasonCode`，无关记录不再中断解析；库源不可用时回退当前工程原生导出的同名 `FOOTPRINT` 文档（`sourceKind: project-epro2`，并带 `fallbackReasonCode`），避免 Mark-Point-1mm 这类无孔封装把整板 `availability.footprintHoles` 降级为 `unknown`（#448）。
+- `sch page-new`：宿主把新页切到前台后，连接器立即保存新页再切回原前台页，回执带 `saved` 与 `restoredForeground`；没保存或没切回的列入 `notApplied`，CLI 非零退出并说明补救命令（#421）。
+- `sch page-rename`：编辑器页面在后台（hidden）时宿主拒绝改名，首次拒绝即报 `refusal.reason=host-refused-while-editor-hidden` 并提示切到前台重试，不再做加载恢复或重试（#421）。
+- 连接器心跳的上下文签名纳入 `pageVisibility`，窗口回到前台后 `health` 不再停留在 hidden。
+- `doc ready` 与 `doc reload` 的 ready 阶段记录每次读取的 `action`、`requestId`、`timeoutMs`、`elapsedMs` 与限长的 `error`（输出 `reads`），用于区分超时过早、响应慢与上下文漂移。
+- 新增连接器行为，需要更新连接器才能使用，按中版本发布。
+
+## [1.24.0] - 2026-12-03
+
+- 原理图布局（`sch zone-arrange`）能在没有登记功能区、器件之间用导线直连的页面上规划并落地：
+  - `--auto-group`：没入区的器件按核心器件自动分组（芯片、稳压器、连接器各带上自己的外围器件），`--groups <file>` 接收人工改的归属；页上有不在任何组里的器件时拒绝落地（`unzoned`）。
+  - `--decouple-wires`：直连导线改用同名网络端口，每只引脚一个。没有网络名的导线按所连芯片引脚命名（如 `U2_5`），名字在全工程范围查重、被占用就加数字后缀；写着两个网络名的导线以网表里引脚所在的网络为准。输出 `decoupled`。
+  - 短接符：两端都接线的短接符随相连最多的区一起摆放（方案里记作 `SHORT<n>`），带上它整页排不下时留在原位；落位后把两端按原来的网络接回，并要求所有引脚的连通分组与落地前一致。输出 `ties`。
+  - 整页适配：各区首选形态合在一起排不下时，换更紧凑的备选形态重试。
+  - 规划输出 `applyRefusal`：落地硬门对这份方案的预判，预览宿主不用等人点了才知道会被拒绝。
+  - 落地：端子先按引脚在本体上的位置对应；竖脚上横着读的端口用 `connect_pin` 的拐点引出；侧面的端口向外让开同侧相邻的旗；落地成功后把自动分组登记为虚拟组，并把落地过的组记为按标签连接。
+- `sch check` 的 peripheral-not-direct 不再对记为按标签连接的模块报警；新增 `sch group join --group <id> --by labels|wires`。
+- 导线连通按真实线段判断：宿主把一根导线编码成若干独立线段记录，旧判断当成连续折线，会在记录之间凭空连出斜线（两条总线被并成一棵导线树）。
+- `sch place`：放置后重读实际存储的旋转角，宿主存反时改正，改不正就列入 `notApplied` 并非零退出（#423）。
+- `sch page-rename`：同一原理图已打开两页及以上时被宿主拒绝，如实报告 `refusal`，不再做无效恢复（#421）。
+- `pcb dump --include-copper`：从封装源读出封装内 NPTH 定位孔 `footprintHoles`（新增只读动作 `pcb.footprint.holes`，#406）；SMD 焊盘不再带钻孔（#406）。
+- 网络角色按电源旗识别（#424）；`pcb check` 摘要、DRC 上下文与 BOM 拒绝、散热辐条下的布线求解、一键布局最小改进门槛等修复（#404、#405、#407、#409、#411、#412）。
+
+- `pcb.stackup.set` 不再把动作信封 `ok:true` 当作层类型已写入：每个内层返回 `outcome`（verified/already-matches/host-rejected/host-noop/verification-failed）、`reason`、`operations` 和 `layerTypeChangeSupport`，并带 `hostVersion`；类型与名称分开调用，层数变更后重新读取层表，非内层/未启用/锁定层在写前拒绝。
+- `pcb power-planes` 按 `pcb.stackup.set` 的回读验证 PLANE，宿主拒绝类型变更时不再虚报 `gndPlaneFlipped:true`、不再把 GND 记入 `planePouredNets`；默认失败并保留信号层铺铜，`--allow-signal-fallback` 显式接受降级（`degraded:true`），`--gnd-plane=false` 预先选择信号层。
+- 文档记录宿主限制 `easyeda-api-sdk#44`（EasyEDA 4.1.100 同一指纹，issue #402），不再宣称所有版本都能通过 API 翻内电层。
+- 新增连接器动作 `schematic.wire.list`：只读列出当前原理图页全部导线（primitiveId、原始 line、net）。`sch zone-arrange` 等读导线的命令优先用它，旧连接器（`UNKNOWN_ACTION`）才回退到 `debug.exec_js`；其他读取失败照常报错，不回退。
+- `sch zone-arrange` 支持预览后落地：
+  - `--json` 输出新增 `schema`（`easyeda.sch.zone-arrange/v1`）、`pageSemanticSha256`（按区认领、器件、导线与说明尺寸计算，与列举顺序无关）、`wireRead`（`typed` / `debug-exec`）与 `pins`。
+  - `--pins <file>`：固定指定区的区框左下角，其余区围绕它求解；文件绑定页面版本，不一致、区名不在本页、固定位置越出纸面或与图签/其他固定区重叠时拒绝或 `blocked` 并点名。
+  - `--apply --plan <file>`：按先前 `--json` 的方案落地；重读页面后版本或重算方案与文件不一致即拒绝，不改画布。
+  - `--progress-json`：`--apply` 时逐阶段与逐件落位向 stderr 写 JSON 进度事件。
+- PCB 锁定与过孔精度（#403）：
+  - `pcb.track.lock` 先用 `toAsync()+reset()` 取精确几何，再把精确字段与 `primitiveLock` 一起显式传给官方 `pcb_Primitive*.modify`；不再 `setState_PrimitiveLock()+done()` 全量回写，也不再只传锁位（现场确认宿主会把未指定几何按 0.1 mil 写回：`24.0199/12.01 → 24/12`）。无精确预读时拒绝写锁。写后用新鲜 `get()` 回读锁状态，并对比精确几何；`geometryChanged` 或 `failures` 非空时 CLI 退出非零，`unverified` 表示宿主无法精确回读。
+  - 新增 `pcb.via.modify`（`easyeda pcb via-modify`）：按 primitiveId 精确修改孔径/外径/网络/锁并逐字段回读，作为已取整过孔的修复路径。
+  - `pcb.via.list` 新增 `precise`；`easyeda pcb via-list` 默认逐孔精确回读（`--fast` 才接受 SDK 的 0.1 mil 显示取整）。`pcb.line.list` 同样支持 `precise`，`pcb dump --include-copper` 固定请求精确 tracks/vias，无法精确时在 dump `notes` 标注。`24/12` 不再被当作 `24.02/12.01` 的真实落盘尺寸。
+  - 自动测试覆盖：连接器模拟“bulk 读取整、modify 掉写、modify 改几何、reset 不可用”四种宿主，并回归 349 项 `actions.test.ts` / 1454 项完整连接器测试；Go 覆盖锁结果的非零退出。
+  - 现场验证（2026-12-02，EasyEDA 4.1.105 / `ceshi` PCB）：旧版只传锁位的 `modify` 把 `24.0199/12.01` 写成 `24/12`；修复版加锁 → `pcb.save` → `doc reload` → 新 `precise` 回读仍为 `24.0199/12.01` 且 `locked:true`，解锁保存重载后尺寸不变。`pcb.via.modify` 也在同一现场用本分支 daemon/CLI 验证（同尺寸写回 `verified:true`）；被旧路径写坏的孔已按原坐标/网络/尺寸删除重建恢复。
+  - 旧 `pcb dump` 的 `semanticSha256` 会因精确尺寸变化而变化：已有请求/计划须重新取 fresh dump 基线，不能沿用旧的显示取整哈希。
+- 连接器运行时有变化（新增 `schematic.wire.list`、`pcb.footprint.holes`、`pcb.via.modify`，PCB 锁定写入与精确回读，叠层类型校验，放置旋转角复核，页面重命名拒绝报告），需更新连接器；按中版本发布。
+
+## [1.23.0] - 2026-12-02
+
+- 一键布局（`pcb layout simulate --spread`）：
+  - 绝不交出更差的板子：P1（含主芯片重叠）、P2、未放置任一多于原板的候选直接淘汰；交叉不多于原板；最优位姿只差舍入误差、或得分降幅不足 0.5% 时报“没有更好的”（修复重叠时不设门槛）。
+  - 结果摘要新增 `outcome`（improved / no-better / nothing-to-move / no-fit / no-outline）、可重排主芯片数、被拒候选数与未参与器件及原因。
+  - 密板：放不下的主芯片原地不动作为障碍，其余照常铺开；只有“禁止放置器件”的禁布区挡主芯片；普通搜索没有改进时再跑第二轮，主芯片带着两面全部外围器件整组平移、旋转（随行器件以 `via: "carried"` 上报）。每次评估的几何尝试由 20 次提到 400 次。
+  - 电感优先远离天线与射频模组（`pcb auto-place` 同样适用）；有外围器件的主芯片在可放范围里预留外围器件的位置；交叉不多于原板的门槛在原板主芯片重叠时不适用，重叠不超过 1 mil 的主芯片不算重叠。
+- `pcb layout simulate --rigid`（需 `--keep-unmoved`）：摆放过的主芯片把外围器件作为整组带走。整组铺开后用同样位姿重跑得到相同的板子，拖动芯片时外围器件随行。
+- 新增离线 `pcb layout ripup --board <回读> --moved <id>`：按与模拟结果相同的规则列出移动这些器件要清除的布线；`--previous <首次回读>` 续算进行中的清线——删线后编辑器会合并或拆分线段、换成新 ID，续算只列出原计划中仍在的线和完全由计划内铜皮合并成的新线段，原计划保留的铜皮一律不列。
+- 外壳与板框：
+  - 连接器读出更多板框：`R`（圆角矩形，旋转须为 0）、`CARC`（与 `ARC` 同格式）、首尾相接成闭合环的分段板框；有悬空端点、T 接或交叉（如拼板）时仍如实退回外接矩形。
+  - `pcb enclosure plan` 只能按外接矩形生成时，在结果警告里写明原因（`--mode rect` 除外），不再悄悄忽略圆角、缺口和挖空。
+  - `pcb.outline.get` 新增 `includeSources`（`pcb outline-get --sources`），返回板框原始图元数据用于诊断。
+- 原理图多单元器件（#389）：`sch place` 新增 `--sub-part`、`--unique-id`，按子件放置并绑定同一 uniqueId；同页多个子件时 `sch no-connect`、`sch disconnect --pin`、`sch connect --pin` 按引脚归属分派到所属子件，`sch no-connect` 新增 `--id`；uniqueId 为空或不同、或同一脚号出现在两个子件时写前拒绝。
+- Skill 补齐冷启动与目标窗口处理（#379）；DSH 目录条目改用 latest 下载地址；只改 `docs/` 的推送与 PR 跳过 CI。
+- 连接器运行时有变化（板框解析、`pcb.outline.get` 的 `includeSources`、原理图多子件），用户需更新连接器，按中版本发布。
+- 验证范围：用户于 2026-12-02 选择 schema 3 定向范围。全量 Go、连接器、typecheck 与仓库检查在源码候选 `2ecff69a` 上运行；EdaDesk DEV 上用本版各阶段的运行时（dev.18/dev.21 为 `bd2cde58`、dev.24 为 `8144051f`、dev.26 为候选 `2ecff69a`，沿用理由见证据 R1）现场验证密板一键布局与整组重跑/拖动、续算清线的“应用到工程”（C3：清线中 ID 变化后续算，234 项写入并核对通过，保留铜皮连通不变）、圆角矩形板框的外壳；离线做 v1.22.0 负对照与写前拒绝。原理图 NC 只在单子件器件上现场回归；多子件的 `--sub-part` 与按子件写 NC 仅有自动测试。完整设计 E2E 延期至 follow-up，未执行。证据见 `docs/releases/evidence/v1.23.0/`。
+
 ## [1.22.0] - 2026-11-28
 
 - 新增 `easyeda selection`（连接器动作 `selection.get`，#360）：只读列出用户在当前原理图页或 PCB 上选中的对象（primitiveId、类型及可读到的位号/网络/层/坐标等）；读取期间活动文档变化报 `page drift`，非原理图/PCB 拒绝，空选区不是错误。选区只用于定位，写入仍须显式传 id。

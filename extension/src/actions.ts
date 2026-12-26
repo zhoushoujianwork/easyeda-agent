@@ -23,13 +23,14 @@ import { silkSlotFacts, validSilkRect, type SilkLabel } from './pcb-silk-placeme
 import { type BeautifyOptions, runBeautify } from './beautify';
 import { armDeadline, sleep } from './deadlines';
 import { exactJSON, preservedInstance } from './preserve-instance';
+import { type PinUnit, routePinsToUnits } from './multi-unit-pins';
 import { barePcbRuleConfiguration, pcbRulesEqual, planPcbConfig } from './pcb-config';
 import { pcbNetColorSet } from './pcb-net-color';
 import { documentTypeLabel, mutationContextError, pageVisibility, readResponseContext } from './eda-context';
 import { getSchematicNetlistFile, NetlistContextError } from './schematic-netlist-file';
 import { renameSchematicPage } from './schematic-page-rename';
 import { assertSchematicReadinessContext, captureSchematicReadiness, SchematicReadinessError, SchematicReadinessToken, waitForSchematicReady } from './schematic-readiness';
-import { readProjectNativeSourceArchive } from './native-footprint-source';
+import { FootprintSourceError, parseFootprintSourceHoles, projectFootprintSourceByUuid, readFootprintLibrarySourceArchive, readProjectNativeSourceArchive } from './native-footprint-source';
 import { projectDeviceSourceInventory, readNativeDeviceSource, type NativeDeviceSourceEntry } from './native-device-source';
 import { proveNativePlacedDevice, type NativePlacedFootprintSource } from './placed-device-identity';
 import {
@@ -1179,9 +1180,22 @@ export const schematicTitleBlockModify: Handler = async (payload) => {
 	};
 };
 
-/** Create a new schematic page under a schematic document. */
+async function currentDocumentUuid(): Promise<string | undefined> {
+	try { return (await eda.dmt_SelectControl.getCurrentDocumentInfo())?.uuid; }
+	catch { return undefined; } // "No active document" is the usual fresh-window state.
+}
+
+/**
+ * Create a new schematic page under a schematic document. The host opens the
+ * new page in the foreground, so daemon autosave (bound to the page that was
+ * in front) can neither certify the call nor save the new page (#421). Save the
+ * new page while it is in front, then put the original foreground page back.
+ * The page exists once the host returns its uuid, so later failures are
+ * reported in `notApplied`, never thrown (#151).
+ */
 const schematicPageCreate: Handler = async (payload) => {
 	const schematicUuid = requireString(payload, 'schematicUuid');
+	const original = await currentDocumentUuid();
 	let uuid;
 	try {
 		uuid = await eda.dmt_Schematic.createSchematicPage(schematicUuid);
@@ -1192,7 +1206,30 @@ const schematicPageCreate: Handler = async (payload) => {
 	if (uuid === undefined) {
 		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, 'Failed to create schematic page (check schematicUuid).');
 	}
-	return { result: { pageUuid: uuid } };
+	const notApplied: Array<{ field: 'save' | 'restoreForeground'; reason: string }> = [];
+	let saved = false;
+	const foreground = await currentDocumentUuid();
+	if (foreground !== uuid) {
+		notApplied.push({ field: 'save', reason: `new page is not in the foreground (active: ${foreground ?? 'none'}); not saved, to avoid saving another document` });
+	}
+	else {
+		try {
+			saved = await eda.sch_Document.save() === true;
+			if (!saved) notApplied.push({ field: 'save', reason: 'host save returned false' });
+		}
+		catch (err) { notApplied.push({ field: 'save', reason: String(err) }); }
+	}
+	let restoredForeground: string | null = null;
+	if (original && original !== uuid && await currentDocumentUuid() === original) restoredForeground = original;
+	else if (original && original !== uuid) {
+		try {
+			await eda.dmt_EditorControl.openDocument(original);
+			if (await currentDocumentUuid() === original) restoredForeground = original;
+			else notApplied.push({ field: 'restoreForeground', reason: `original document ${original} did not become active again` });
+		}
+		catch (err) { notApplied.push({ field: 'restoreForeground', reason: String(err) }); }
+	}
+	return { result: { pageUuid: uuid, saved, restoredForeground, ...(notApplied.length ? { notApplied } : {}) } };
 };
 
 /** Rename once through the official API and require an actual name readback. */
@@ -1800,6 +1837,66 @@ async function backfillSupplierId(
 	};
 }
 
+type PlacedRotationCheck = {
+	component: SchComponent;
+	corrected?: { requested: number; createdAs: number; writtenAs: number };
+	mismatch?: { requested: number; readBack: number | null };
+	warning?: string;
+};
+
+const quarterTurn = (r: number): number => ((Math.round(r) % 360) + 360) % 360;
+
+async function rereadSchComponent(primitiveId: string): Promise<SchComponent | undefined> {
+	// Fresh getAll, not the create/modify return: the immediate state can echo
+	// the requested value while the stored one differs (same trap as netflags).
+	for (const c of await eda.sch_PrimitiveComponent.getAll()) {
+		if (c.getState_PrimitiveId() === primitiveId) return c;
+	}
+	return undefined;
+}
+
+/**
+ * #423: on some host builds (4.1.100 Windows) sch_PrimitiveComponent.create
+ * stores 90 as 270 — the mirror of the netflag negation that connect_pin
+ * compensates. Read the stored rotation back; when it differs, rewrite it via
+ * modify (as requested, then negated) until the stored value matches. The
+ * part is already on the canvas, so a rotation that cannot be fixed is
+ * reported as a structured mismatch, never thrown (#151).
+ */
+async function ensurePlacedRotation(component: SchComponent, requested: number): Promise<PlacedRotationCheck> {
+	const want = quarterTurn(requested);
+	const id = component.getState_PrimitiveId();
+	const read = async (): Promise<SchComponent | undefined> => {
+		try { return await rereadSchComponent(id); }
+		catch { return undefined; }
+	};
+	let current = await read();
+	if (!current) {
+		return {
+			component,
+			mismatch: { requested: want, readBack: null },
+			warning: `rotation ${want} could not be read back for "${id}"; check it with \`sch list\`.`,
+		};
+	}
+	const createdAs = quarterTurn(current.getState_Rotation());
+	if (createdAs === want) return { component: current };
+	for (const writtenAs of [...new Set([want, quarterTurn(-want)])]) {
+		try { await eda.sch_PrimitiveComponent.modify(id, { rotation: writtenAs }); }
+		catch { continue; }
+		current = (await read()) ?? current;
+		if (quarterTurn(current.getState_Rotation()) === want) {
+			return { component: current, corrected: { requested: want, createdAs, writtenAs } };
+		}
+	}
+	const readBack = quarterTurn(current.getState_Rotation());
+	return {
+		component: current,
+		mismatch: { requested: want, readBack },
+		warning: `requested rotation ${want} but "${id}" is stored as ${readBack} and could not be corrected; `
+			+ `fix it with \`sch modify --id ${id} --rotation ${want}\` and re-read.`,
+	};
+}
+
 export const schematicComponentPlace: Handler = async (payload) => {
 	const libraryUuid = requireString(payload, 'libraryUuid');
 	const uuid = requireString(payload, 'uuid');
@@ -1811,6 +1908,7 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	const addIntoBom = optionalBoolean(payload, 'addIntoBom');
 	const addIntoPcb = optionalBoolean(payload, 'addIntoPcb');
 	const designator = optionalString(payload, 'designator');
+	const uniqueId = optionalString(payload, 'uniqueId');
 
 	// Read-only V4 model guard must run before sch_PrimitiveComponent.create.
 	await preflightV4DeviceVariant(libraryUuid, uuid);
@@ -1840,19 +1938,24 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	// placed component keeps a placeholder designator (e.g. U?/C?); the modify
 	// return is the authoritative post-assignment state, so overwrite the local
 	// reference with it before serializing.
-	if (designator) {
+	//
+	// uniqueId rides the same call: create leaves it empty, and the units of one
+	// multi-unit part are tied together by sharing one non-empty value (#389).
+	const identity = { ...(designator ? { designator } : {}), ...(uniqueId ? { uniqueId } : {}) };
+	if (Object.keys(identity).length) {
 		const primitiveId = component.getState_PrimitiveId();
+		const what = JSON.stringify(identity);
 		let modified;
 		try {
-			modified = await eda.sch_PrimitiveComponent.modify(primitiveId, { designator });
+			modified = await eda.sch_PrimitiveComponent.modify(primitiveId, identity);
 		}
 		catch (err) {
-			throw edaError(err, `Placed component "${primitiveId}" but failed to assign designator "${designator}".`);
+			throw edaError(err, `Placed component "${primitiveId}" but failed to assign ${what}.`);
 		}
 		if (!modified) {
 			throw new ActionError(
 				ErrorCodes.EDA_CALL_FAILED,
-				`Placed component "${primitiveId}" but designator assignment "${designator}" returned no primitive.`,
+				`Placed component "${primitiveId}" but assigning ${what} returned no primitive.`,
 			);
 		}
 		component = modified;
@@ -1868,13 +1971,28 @@ export const schematicComponentPlace: Handler = async (payload) => {
 	const attrs = await backfillOtherProperty(component, { libraryUuid, uuid });
 	component = attrs.component;
 
-	const warnings = [backfill.warning, attrs.warning].filter((w): w is string => Boolean(w));
+	// The backfills above rewrite the instance; the requested identity must survive them.
+	if (uniqueId && component.getState_UniqueId() !== uniqueId) {
+		throw new ActionError(
+			ErrorCodes.EDA_CALL_FAILED,
+			`Placed component "${component.getState_PrimitiveId()}" but uniqueId "${uniqueId}" did not persist `
+			+ `(read back "${component.getState_UniqueId() ?? ''}").`,
+		);
+	}
+
+	// #423: verify the stored rotation last, after every rewrite above.
+	const rotationCheck = rotation === undefined ? undefined : await ensurePlacedRotation(component, rotation);
+	if (rotationCheck) component = rotationCheck.component;
+
+	const warnings = [backfill.warning, attrs.warning, rotationCheck?.warning].filter((w): w is string => Boolean(w));
 	return {
 		result: {
 			primitiveId: component.getState_PrimitiveId(),
 			component: serializeComponent(component),
 			...(backfill.backfilled ? { supplierIdBackfilled: backfill.backfilled } : {}),
 			...(attrs.filled?.length ? { otherPropertyBackfilled: attrs.filled.sort() } : {}),
+			...(rotationCheck?.corrected ? { rotationCorrected: rotationCheck.corrected } : {}),
+			...(rotationCheck?.mismatch ? { notApplied: [{ field: 'rotation', ...rotationCheck.mismatch }] } : {}),
 		},
 		...(warnings.length ? { warnings } : {}),
 	};
@@ -3741,7 +3859,7 @@ const schematicGroupMove: Handler = async (payload) => {
 	// takes it along and wire.create(…, net) does not draw it back, so a moved
 	// stub came out nameless (live 2026-10-17, crystal tile XTAL_P/XTAL_N). Record
 	// each moved wire's labels first and re-place them on the recreated wire.
-	const labelsByWire = new Map<string, Array<{ x: number; y: number; net: string }>>();
+	const labelsByWire = new Map<string, Array<{ x: number; y: number; net: string; visible: boolean }>>();
 	const movedLabels: Array<Record<string, unknown>> = [];
 	const labelFailures: Array<Record<string, unknown>> = [];
 	if ([...wantIds].some(id => allWires.some(w => w.getState_PrimitiveId() === id))) {
@@ -3755,7 +3873,7 @@ const schematicGroupMove: Handler = async (payload) => {
 				throw new ActionError(ErrorCodes.INVALID_STATE, `group-move: net label on wire ${parent} has no readable position — aborted BEFORE any mutation.`);
 			}
 			const list = labelsByWire.get(parent) ?? [];
-			list.push({ x, y, net: String(a.getState_Value() ?? '') });
+			list.push({ x, y, net: String(a.getState_Value() ?? ''), visible: a.getState_ValueVisible?.() === true });
 			labelsByWire.set(parent, list);
 		}
 	}
@@ -3779,10 +3897,9 @@ const schematicGroupMove: Handler = async (payload) => {
 		if (!created) throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `group-move: recreating wire ${id} returned no primitive (original was deleted).`);
 		movedWires.push({ oldPrimitiveId: id, newPrimitiveId: created.getState_PrimitiveId(), net });
 		for (const label of labelsByWire.get(id) ?? []) {
-			const placed = await createVerifiedNetLabel(label.x + dx, label.y + dy, label.net, created.getState_PrimitiveId());
-			const r = placed.result as Record<string, unknown>;
-			if (r.verified === true) movedLabels.push({ wire: created.getState_PrimitiveId(), net: label.net, primitiveId: r.primitiveId });
-			else labelFailures.push({ wire: created.getState_PrimitiveId(), net: label.net, x: label.x + dx, y: label.y + dy, error: r.error });
+			const r = await replaceMovedWireLabel(created, { x: label.x + dx, y: label.y + dy, net: label.net, visible: label.visible });
+			if (r.verified === true) movedLabels.push({ wire: created.getState_PrimitiveId(), net: label.net, ...r.label });
+			else labelFailures.push({ wire: created.getState_PrimitiveId(), net: label.net, x: label.x + dx, y: label.y + dy, visible: label.visible, error: r.error });
 		}
 	}
 
@@ -3809,6 +3926,76 @@ const schematicGroupMove: Handler = async (payload) => {
 		},
 	};
 };
+
+// Re-place one Name attribute of a wire that group-move deleted and recreated.
+// The host may bring the Name back by itself (a flag stub's net-name carrier
+// is host-managed, often hidden) or update an existing one in place, so a
+// strict "one NEW attribute" check reported a finished move as failed (#514).
+// Accept only what a fresh readback proves on the recreated wire; a Name that
+// is really gone still comes back unverified.
+async function replaceMovedWireLabel(
+	wire: { getState_PrimitiveId(): string; getState_Net?(): unknown },
+	want: { x: number; y: number; net: string; visible: boolean },
+): Promise<{ verified: boolean; label?: Record<string, unknown>; error?: unknown }> {
+	const wireId = wire.getState_PrimitiveId();
+	const namesOnWire = async () => {
+		const all = await eda.sch_PrimitiveAttribute.getAll();
+		if (!Array.isArray(all)) throw new Error('Attribute inventory unavailable after recreating the wire.');
+		return all.filter(a => a.getState_ParentPrimitiveId?.() === wireId && a.getState_Key() === 'Name' && a.getState_Value() === want.net);
+	};
+	const visibleAtTarget = (a: Awaited<ReturnType<typeof namesOnWire>>[number]) => a.getState_ValueVisible?.() === true
+		&& a.getState_X() === want.x && a.getState_Y() === want.y;
+	try {
+		const existing = await namesOnWire();
+		if (!want.visible) {
+			// A hidden net-name carrier is not a drawn label: what must survive is
+			// the wire's network, carried by the recreated wire or its own Name.
+			if (existing.length > 0) return { verified: true, label: { primitiveId: existing[0].getState_PrimitiveId(), hidden: true, recreatedByHost: true } };
+			if (wire.getState_Net?.() === want.net) return { verified: true, label: { primitiveId: null, hidden: true, carriedByWireNet: true } };
+			return { verified: false, error: `Hidden Name "${want.net}" is gone and the recreated wire reports net ${String(wire.getState_Net?.() ?? null)}.` };
+		}
+		if (existing.length === 1 && visibleAtTarget(existing[0])) {
+			return { verified: true, label: { primitiveId: existing[0].getState_PrimitiveId(), recreatedByHost: true } };
+		}
+		// wire.create(…, net) can attach its own Name (often hidden, at the wire
+		// midpoint). Creating another label beside it left two visible Names of
+		// the same net after save/reload (#516): reuse the host's Name instead.
+		if (existing.length > 1) {
+			return { verified: false, error: `Recreated wire already carries ${existing.length} Name attributes of "${want.net}" (${existing.map(a => a.getState_PrimitiveId()).join(', ')}); refusing to add another.` };
+		}
+		if (existing.length === 1) {
+			const id = existing[0].getState_PrimitiveId();
+			let modifyError: string | undefined;
+			try {
+				const ack = await eda.sch_PrimitiveAttribute.modify(id, { x: want.x, y: want.y, valueVisible: true });
+				if (!ack) modifyError = 'modify returned no attribute; the write may have applied';
+			}
+			catch (err) { modifyError = `modify failed; the write may have applied: ${describeThrown(err)}`; }
+			const after = await namesOnWire();
+			if (after.length === 1 && after[0].getState_PrimitiveId() === id && visibleAtTarget(after[0])) {
+				return { verified: true, label: { primitiveId: id, reusedHostName: true } };
+			}
+			return { verified: false, error: `Host Name ${id} on the recreated wire was not proven at (${want.x},${want.y}) and visible (found ${after.length} Name of "${want.net}")${modifyError ? `: ${modifyError}` : ''}.` };
+		}
+		const placed = await createVerifiedNetLabel(want.x, want.y, want.net, wireId);
+		const r = placed.result as Record<string, unknown>;
+		// No NEW attribute: the host may have updated the wire's existing Name in
+		// place. Either way only a single visible Name of this net at the target
+		// counts; a second Name is a duplicate, not a success (#516).
+		const after = await namesOnWire();
+		if (after.length === 1 && visibleAtTarget(after[0])) {
+			const createdNew = r.verified === true && after[0].getState_PrimitiveId() === r.primitiveId;
+			return { verified: true, label: createdNew ? { primitiveId: r.primitiveId } : { primitiveId: after[0].getState_PrimitiveId(), updatedInPlace: true } };
+		}
+		if (after.length > 1) {
+			return { verified: false, error: `Recreated wire now carries ${after.length} Name attributes of "${want.net}" (${after.map(a => a.getState_PrimitiveId()).join(', ')}); expected exactly one visible at (${want.x},${want.y}).` };
+		}
+		return { verified: false, error: r.error ?? `Name "${want.net}" was not proven visible at (${want.x},${want.y}) (found ${after.length}).` };
+	}
+	catch (err) {
+		return { verified: false, error: describeThrown(err) };
+	}
+}
 
 // ─── Net flags ────────────────────────────────────────────────────────
 
@@ -3948,11 +4135,16 @@ const schematicNetflagCreate: Handler = async (payload) => {
 // `pin.setState_NoConnected(true)` stages the X marker and tells DRC the pin is
 // intentionally unconnected (so it stops reporting the "un-connected pin"
 // error). The staged pin state MUST be committed with `await pin.done()`.
-// Resolve the component by designator, re-fetch its live instance, then obtain
-// its pins through the live-verified `component.getAllPins()` path. Pass
-// noConnected=false to clear.
+// Resolve the component by designator (or an explicit primitiveId), re-fetch its
+// live instance, then obtain its pins through the live-verified
+// `component.getAllPins()` path. Pass noConnected=false to clear.
+//
+// Several units of ONE multi-unit part may share the designator on a page
+// (#389). They are routed pin-by-pin through routePinsToUnits, which refuses
+// anything that is not provably one part.
 export const schematicPinSetNoConnect: Handler = async (payload) => {
-	const designator = requireString(payload, 'designator');
+	const wantId = optionalString(payload, 'primitiveId');
+	const designator = wantId ? (optionalString(payload, 'designator') ?? '') : requireString(payload, 'designator');
 	const rawPins = payload.pins;
 	if (
 		!Array.isArray(rawPins)
@@ -3973,100 +4165,107 @@ export const schematicPinSetNoConnect: Handler = async (payload) => {
 	if (!Array.isArray(ids) || !Array.isArray(attributes)) {
 		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, 'Current-page component inventory is unavailable.');
 	}
-	const targets = new Set(attributes.filter(a => a.getState_Key() === 'Designator'
-		&& a.getState_Value() === designator && ids.includes(a.getState_ParentPrimitiveId()))
-		.map(a => a.getState_ParentPrimitiveId()));
-	if (targets.size !== 1) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Expected one current-page component with designator "${designator}"; found ${targets.size}.`,
-		);
+	const designatorOf = new Map(attributes.filter(a => a.getState_Key() === 'Designator'
+		&& ids.includes(a.getState_ParentPrimitiveId()))
+		.map(a => [a.getState_ParentPrimitiveId(), a.getState_Value()]));
+	let targetIds: string[];
+	if (wantId) {
+		if (!ids.includes(wantId)) {
+			throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `No current-page component with primitiveId "${wantId}".`);
+		}
+		if (designator && designatorOf.get(wantId) !== designator) {
+			throw new ActionError(
+				ErrorCodes.EDA_CALL_FAILED,
+				`Component "${wantId}" has designator "${designatorOf.get(wantId) ?? ''}", not "${designator}".`,
+			);
+		}
+		targetIds = [wantId];
 	}
-	const cid = [...targets][0];
+	else {
+		targetIds = [...designatorOf].filter(([, d]) => d === designator).map(([id]) => id);
+	}
+	const who = designator || String(designatorOf.get(wantId ?? '') ?? wantId);
 
-	let component: SchComponent | undefined;
-	try {
-		component = await eda.sch_PrimitiveComponent.get(cid);
-	}
-	catch (err) {
-		throw edaError(err, `Failed to read component instance "${designator}".`);
-	}
-	if (!component) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Component instance "${designator}" (${cid}) is no longer available.`,
-		);
-	}
-
-	let pins;
-	try {
-		pins = await component.getAllPins();
-	}
-	catch (err) {
-		throw edaError(err, `Failed to read pins of "${designator}".`);
-	}
-	const byNumber = new Map((pins ?? []).map(p => [p.getState_PinNumber(), p]));
-
-	const missing = wantPins.filter(n => !byNumber.has(n));
-	if (missing.length) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`"${designator}" has no pin(s): ${missing.join(', ')}. Available: ${[...byNumber.keys()].join(', ')}.`,
-		);
-	}
-
-	for (const n of wantPins) {
+	const readPins = async (cid: string, verb: string) => {
+		let component: SchComponent | undefined;
 		try {
-			const pin = byNumber.get(n)!;
-			pin.setState_NoConnected(value);
-			await pin.done();
+			component = await eda.sch_PrimitiveComponent.get(cid);
 		}
 		catch (err) {
-			throw edaError(err, `Failed to apply no-connect on ${designator} pin ${n}.`);
+			throw edaError(err, `Failed to ${verb} component instance "${who}".`);
+		}
+		if (!component) {
+			throw new ActionError(
+				ErrorCodes.EDA_CALL_FAILED,
+				`Component instance "${who}" (${cid}) is no longer available.`,
+			);
+		}
+		let pins;
+		try {
+			pins = await component.getAllPins();
+		}
+		catch (err) {
+			throw edaError(err, `Failed to ${verb} pins of "${who}".`);
+		}
+		return { component, byNumber: new Map((pins ?? []).map(p => [p.getState_PinNumber(), p])) };
+	};
+
+	const live = new Map<string, Awaited<ReturnType<typeof readPins>>>();
+	for (const cid of targetIds) live.set(cid, await readPins(cid, 'read'));
+	let routed: Map<string, string[]>;
+	try {
+		routed = routePinsToUnits(who, targetIds.map((cid) => {
+			const { component, byNumber } = live.get(cid)!;
+			return {
+				primitiveId: cid,
+				uniqueId: String(component.getState_UniqueId?.() ?? ''),
+				subPartName: String(component.getState_SubPartName?.() ?? ''),
+				pinNumbers: [...byNumber.keys()],
+			};
+		}), wantPins);
+	}
+	catch (err) {
+		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, describeThrown(err));
+	}
+
+	for (const [cid, pins] of routed) {
+		for (const n of pins) {
+			try {
+				const pin = live.get(cid)!.byNumber.get(n)!;
+				pin.setState_NoConnected(value);
+				await pin.done();
+			}
+			catch (err) {
+				throw edaError(err, `Failed to apply no-connect on ${who} pin ${n}.`);
+			}
 		}
 	}
 
-	// Re-fetch the live component and its pins to confirm the STORED state. The
+	// Re-fetch each live component and its pins to confirm the STORED state. The
 	// just-mutated pin handle only proves the staged value, not that done() stuck.
-	let freshComponent: SchComponent | undefined;
-	try {
-		freshComponent = await eda.sch_PrimitiveComponent.get(cid);
+	const stored = new Map<string, boolean | null>();
+	for (const [cid, pins] of routed) {
+		const fresh = await readPins(cid, 'verify');
+		for (const n of pins) stored.set(n, fresh.byNumber.get(n)?.getState_NoConnected() ?? null);
 	}
-	catch (err) {
-		throw edaError(err, `Failed to verify component instance "${designator}".`);
-	}
-	if (!freshComponent) {
-		throw new ActionError(
-			ErrorCodes.EDA_CALL_FAILED,
-			`Could not re-fetch component instance "${designator}" (${cid}) for verification.`,
-		);
-	}
-	let freshPins;
-	try {
-		freshPins = await freshComponent.getAllPins();
-	}
-	catch (err) {
-		throw edaError(err, `Failed to verify pins of "${designator}".`);
-	}
-	const freshByNumber = new Map((freshPins ?? []).map(p => [p.getState_PinNumber(), p]));
-	const confirmed = wantPins.map(n => ({
-		pin: n,
-		noConnected: freshByNumber.get(n)?.getState_NoConnected() ?? null,
-	}));
+	const confirmed = wantPins.map(n => ({ pin: n, noConnected: stored.get(n) ?? null }));
 
 	const notApplied = confirmed.filter(c => c.noConnected !== value);
 	if (notApplied.length === wantPins.length) {
 		throw new ActionError(
 			ErrorCodes.EDA_CALL_FAILED,
-			`EasyEDA did not persist no-connect on ${designator} pin(s) ${wantPins.join(', ')} `
+			`EasyEDA did not persist no-connect on ${who} pin(s) ${wantPins.join(', ')} `
 			+ 'after pin.done() (verified by fresh component readback).',
 		);
 	}
 
+	const touched = [...routed.keys()];
 	return {
 		result: {
-			designator,
-			primitiveId: cid,
+			designator: who,
+			// One id when a single instance was written; `units` always lists them all.
+			...(touched.length === 1 ? { primitiveId: touched[0] } : {}),
+			units: touched.map(cid => ({ primitiveId: cid, pins: routed.get(cid) })),
 			noConnected: value,
 			pins: confirmed,
 			// Per-pin pass/fail so partial application (should a future build allow
@@ -7901,6 +8100,27 @@ const schematicTextList: Handler = async () => {
 	return { result: { count: items.length, scope: 'activePage', texts: items } };
 };
 
+// schematic.wire.list — read-only enumeration of every wire on the ACTIVE
+// schematic page: primitive id, the host's raw line geometry and net. Replaces
+// the debug.exec_js wire read the zone planners used, so a layout plan can be a
+// typed read with no write channel involved. The line is passed through as the
+// host encodes it (independent [x0,y0,x1,y1] records today); wires without an
+// id or a line are skipped, the same as the escape-hatch read they replace.
+const schematicWireList: Handler = async () => {
+	let wires;
+	try { wires = await eda.sch_PrimitiveWire.getAll(); }
+	catch (err) { throw edaError(err, 'Failed to list schematic wires.'); }
+	const items: Array<{ primitiveId: string; line: unknown[]; net: string }> = [];
+	for (const w of Array.isArray(wires) ? wires : []) {
+		let primitiveId = '', line: unknown = null, net = '';
+		try { primitiveId = String(w.getState_PrimitiveId?.() ?? ''); } catch { /* skipped below */ }
+		try { line = w.getState_Line?.(); } catch { /* skipped below */ }
+		try { const n = w.getState_Net?.(); if (typeof n === 'string') net = n; } catch { /* unnamed */ }
+		if (primitiveId && Array.isArray(line) && line.length >= 4) items.push({ primitiveId, line, net });
+	}
+	return { result: { count: items.length, scope: 'activePage', wires: items } };
+};
+
 // schematic.text.move — move free text primitives to absolute targets with the
 // official modify(id, {x, y}) and a fresh read-back per text. Replaces the
 // zone-move exec_js delete+recreate (#212): nothing is deleted, so a host that
@@ -9167,24 +9387,40 @@ export const schematicPinDisconnect: Handler = async (payload) => {
 	let pinX: number | undefined = payloadPinX;
 	let pinY: number | undefined = payloadPinY;
 	if (!hasCoord && designator && pinNumber) {
+		// Units of one multi-unit part share the designator (#389); the pin is
+		// routed to the single unit that owns it, anything else is refused.
+		const units: PinUnit[] = [];
+		const at = new Map<string, { x: number; y: number }>();
 		for (const c of components ?? []) {
 			if ((c.getState_Designator?.() ?? '') !== designator) continue;
+			const cid = c.getState_PrimitiveId();
 			let pins;
-			try { pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(c.getState_PrimitiveId()); }
-			catch { continue; }
+			try { pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(cid); }
+			catch (err) { throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `disconnect: pins of "${designator}" (${cid}) unreadable; no mutation: ${describeThrown(err)}`); }
+			const numbers: string[] = [];
 			for (const p of pins ?? []) {
-				if (String(p.getState_PinNumber?.() ?? '') === pinNumber) {
-					pinX = p.getState_X();
-					pinY = p.getState_Y();
-				}
+				const n = String(p.getState_PinNumber?.() ?? '');
+				numbers.push(n);
+				if (n === pinNumber) at.set(cid, { x: p.getState_X(), y: p.getState_Y() });
 			}
+			units.push({
+				primitiveId: cid,
+				uniqueId: String(c.getState_UniqueId?.() ?? ''),
+				subPartName: String(c.getState_SubPartName?.() ?? ''),
+				pinNumbers: numbers,
+			});
 		}
-		if (pinX === undefined || pinY === undefined) {
+		if (units.length === 0) {
 			throw new ActionError(
 				ErrorCodes.EDA_CALL_FAILED,
 				`Pin ${designator}:${pinNumber} not found on the current schematic.`,
 			);
 		}
+		let owner: string;
+		try { owner = [...routePinsToUnits(designator, units, [pinNumber]).keys()][0]; }
+		catch (err) { throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `disconnect: ${describeThrown(err)}`); }
+		pinX = at.get(owner)!.x;
+		pinY = at.get(owner)!.y;
 	}
 
 	// Match the physical contact classifier; nearby but separate wires are not stubs.
@@ -9825,16 +10061,119 @@ const STACKUP_LAYER_TYPE: Record<string, string> = {
 	power: 'PLANE', ground: 'PLANE', gnd: 'PLANE',
 };
 
+// The host's modifyLayer returns only a boolean, and current EasyEDA builds can
+// reject an inner-layer type change without any reason. Keep the classification
+// explicit instead of inventing a host message: the readback decides whether a
+// write was verified, rejected, or accepted-but-not-applied.
+const STACKUP_UPSTREAM_ISSUE = 'easyeda/easyeda-api-sdk#44';
+const INNER_LAYER_MIN = 15;
+const INNER_LAYER_MAX = 44; // EPCB_LayerId.INNER_30
+
+type StackupOpOutcome = 'verified' | 'already-matches' | 'host-rejected' | 'host-noop' | 'verification-failed';
+type StackupOp = {
+	field: 'type' | 'name';
+	requested: string;
+	before: string | null;
+	written: boolean | null;
+	actual?: string | null;
+	verified?: boolean;
+	outcome?: StackupOpOutcome;
+	reason?: string;
+	error?: string;
+};
+
+function stackupHostVersion(): string | null {
+	try {
+		const read = (eda as any).sys_Environment?.getEditorCurrentVersion;
+		const value = typeof read === 'function' ? read.call((eda as any).sys_Environment) : undefined;
+		return typeof value === 'string' && value.trim() ? value.trim() : null;
+	}
+	catch {
+		return null;
+	}
+}
+
+function stackupOpReason(outcome: StackupOpOutcome): string | undefined {
+	switch (outcome) {
+		case 'host-rejected': return 'HOST_MODIFY_LAYER_REJECTED';
+		case 'host-noop': return 'HOST_MODIFY_LAYER_TRUE_NOOP';
+		case 'verification-failed': return 'HOST_READBACK_UNVERIFIED';
+		default: return undefined;
+	}
+}
+
 export const pcbStackupSet: Handler = async (payload) => {
 	const count = optionalNumber(payload, 'count');
-	const beforeLayers = await eda.pcb_Layer.getAllLayers();
+	const initialLayers = await eda.pcb_Layer.getAllLayers();
 	const beforeCount = await eda.pcb_Layer.getTheNumberOfCopperLayers();
+	const hostVersion = stackupHostVersion();
 	let setCount: boolean | null = null;
 	if (count != null) {
 		const allowed = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32];
 		if (!allowed.includes(count)) {
 			throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `count must be an even number 2..32, got ${count}`);
 		}
+	}
+
+	// Validate every layers[] entry BEFORE the first write. A handler must not
+	// throw once the canvas has changed (#151: the daemon only autosaves an
+	// ok:true result), so everything that can be checked from the payload and
+	// the target layer count is refused here, while nothing has been written.
+	type StackupEntry = { id: number; ops: StackupOp[] };
+	const entries: StackupEntry[] = [];
+	const layers = payload.layers;
+	const targetCount = count ?? beforeCount;
+	const lastInner = INNER_LAYER_MIN + Math.max(0, Number(targetCount) - 2) - 1;
+	if (Array.isArray(layers)) {
+		for (const spec of layers) {
+			if (!spec || typeof spec !== 'object') {
+				continue;
+			}
+			const s = spec as Record<string, unknown>;
+			const id = (s.id ?? s.layer) as number;
+			if (typeof id !== 'number' || !Number.isInteger(id)) {
+				throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, 'each layers[] entry needs an integer numeric id/layer');
+			}
+			if (id < INNER_LAYER_MIN || id > INNER_LAYER_MAX) {
+				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is not an inner layer; only inner layers ${INNER_LAYER_MIN}..${INNER_LAYER_MAX} accept a type/name change`);
+			}
+			if (id > lastInner) {
+				throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `layer ${id} is not an inner layer of a ${targetCount}-layer stackup (inner layers ${INNER_LAYER_MIN}..${lastInner})`);
+			}
+			const ops: StackupOp[] = [];
+			if (typeof s.type === 'string') {
+				const mapped = STACKUP_LAYER_TYPE[s.type.trim().toLowerCase()];
+				if (!mapped) {
+					throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `layer type must be signal|plane, got "${String(s.type)}"`);
+				}
+				ops.push({ field: 'type', requested: mapped, before: null, written: null });
+			}
+			if (typeof s.name === 'string') {
+				ops.push({ field: 'name', requested: s.name, before: null, written: null });
+			}
+			if (ops.length === 0) {
+				throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `layer ${id} entry needs type and/or name`);
+			}
+			entries.push({ id, ops });
+		}
+	}
+	// With no count change, the layer table checks below also run before any
+	// write and may still refuse outright.
+	const layerIssue = (layerTable: Array<unknown>, id: number): string | null => {
+		const before = layerTable.find(layer => Number((layer as any).id) === id);
+		if (!before) return `layer ${id} is not present in the current stackup`;
+		if (Number((before as any).layerStatus) === 0) return `layer ${id} is not enabled in this stackup (layerStatus=0); enable the layer first`;
+		if ((before as any).locked === true) return `layer ${id} is locked; unlock it before changing its type or name`;
+		return null;
+	};
+	const countWillChange = count != null && beforeCount !== count;
+	if (!countWillChange) {
+		for (const entry of entries) {
+			const issue = layerIssue(initialLayers, entry.id);
+			if (issue) throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, issue);
+		}
+	}
+	if (count != null) {
 		try {
 			if (beforeCount !== count) {
 				setCount = await eda.pcb_Layer.setTheNumberOfCopperLayers(count as 2 | 4 | 6 | 8 | 10 | 12 | 14 | 16);
@@ -9845,43 +10184,48 @@ export const pcbStackupSet: Handler = async (payload) => {
 		}
 	}
 
-	// Optional per-inner-layer type/name changes. Each entry: {id|layer, type?, name?}.
+	// The count change can create or remove inner layers. Read the layer table
+	// again before touching per-layer properties so `before` and `changed` refer
+	// to the stackup the writes actually see, not the stale pre-count snapshot.
+	const workingLayers = count != null && beforeCount !== count
+		? await eda.pcb_Layer.getAllLayers()
+		: initialLayers;
+
+	// Per-inner-layer type/name changes. Type and name are separate host calls:
+	// a host that rejects the type change must not prevent an independent name
+	// change from being applied and reported. After a count change the layer
+	// table is new; an entry it cannot take is reported as refused, never thrown.
 	const modified: Array<Record<string, unknown>> = [];
-	const layers = payload.layers;
-	if (Array.isArray(layers)) {
-		for (const spec of layers) {
-			if (!spec || typeof spec !== 'object') {
+	for (const { id, ops } of entries) {
+		const before = workingLayers.find(layer => Number(layer.id) === id) ?? null;
+		const requested = {
+			...(ops.some(op => op.field === 'type') ? { type: ops.find(op => op.field === 'type')!.requested } : {}),
+			...(ops.some(op => op.field === 'name') ? { name: ops.find(op => op.field === 'name')!.requested } : {}),
+		};
+		const issue = layerIssue(workingLayers, id);
+		if (issue) {
+			modified.push({ layer: id, before, ...requested, requested, operations: [], refused: issue });
+			continue;
+		}
+		for (const op of ops) {
+			op.before = (before as any)?.[op.field] ?? null;
+			if (op.before === op.requested) {
+				op.outcome = 'already-matches';
 				continue;
 			}
-			const s = spec as Record<string, unknown>;
-			const id = (s.id ?? s.layer) as number;
-			if (typeof id !== 'number') {
-				throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, 'each layers[] entry needs a numeric id/layer');
-			}
-			const prop: { type?: string; name?: string } = {};
-			if (typeof s.type === 'string') {
-				const mapped = STACKUP_LAYER_TYPE[s.type.trim().toLowerCase()];
-				if (!mapped) {
-					throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, `layer type must be signal|plane, got "${String(s.type)}"`);
-				}
-				prop.type = mapped;
-			}
-			if (typeof s.name === 'string') {
-				prop.name = s.name;
-			}
-			const before = beforeLayers.find(layer => Number(layer.id) === id);
-			const alreadyMatches = (!prop.type || before?.type === prop.type) && (!prop.name || before?.name === prop.name);
-			let written: boolean | null = null;
 			try {
-				if (!alreadyMatches) {
-					written = await eda.pcb_Layer.modifyLayer(id as unknown as TPCB_LayersInTheSelectable, prop as { type?: TPCB_LayerTypesOfInnerLayer; name?: string });
-				}
+				op.written = await eda.pcb_Layer.modifyLayer(
+					id as unknown as TPCB_LayersInTheSelectable,
+					{ [op.field]: op.requested } as { type?: TPCB_LayerTypesOfInnerLayer; name?: string },
+				);
 			}
 			catch (err) {
-				throw edaError(err, `Failed to modify layer ${id} (only inner layers accept a type change).`);
+				op.error = describeThrown(err);
 			}
-			modified.push({ layer: id, before: before ?? null, written, ...prop });
 		}
+		// Keep the original top-level type/name fields for callers that read
+		// modified[] directly; `requested` and `operations` add the new detail.
+		modified.push({ layer: id, before, ...requested, requested, operations: ops });
 	}
 
 	const allLayers = await eda.pcb_Layer.getAllLayers();
@@ -9890,21 +10234,73 @@ export const pcbStackupSet: Handler = async (payload) => {
 	for (const item of modified) {
 		const actual = allLayers.find(layer => Number(layer.id) === item.layer) ?? null;
 		item.actual = actual;
-		item.verified = !!actual && (item.type == null || actual.type === item.type) && (item.name == null || actual.name === item.name);
-		item.changed = !!actual && !!item.before && (actual.type !== (item.before as any).type || actual.name !== (item.before as any).name);
+		if (typeof item.refused === 'string') {
+			Object.assign(item, { verified: false, changed: false, written: null, outcome: 'refused', reason: 'LAYER_REFUSED_AFTER_COUNT_CHANGE' });
+			continue;
+		}
+		const ops = item.operations as StackupOp[];
+		for (const op of ops) {
+			op.actual = actual ? (actual as any)[op.field] ?? null : null;
+			op.verified = !!actual && op.actual === op.requested;
+			if (op.outcome === 'already-matches') {
+				op.verified = true;
+			}
+			else if (op.error) {
+				op.outcome = 'verification-failed';
+			}
+			else if (op.written === false) {
+				op.outcome = op.verified ? 'already-matches' : 'host-rejected';
+			}
+			else if (op.written === true) {
+				op.outcome = op.verified ? 'verified' : 'host-noop';
+			}
+			else {
+				op.outcome = 'verification-failed';
+			}
+			op.reason = stackupOpReason(op.outcome);
+		}
+		item.verified = ops.every(op => op.verified === true);
+		item.changed = ops.some(op => op.before !== op.actual);
+		item.written = ops.some(op => op.written === false)
+			? false
+			: ops.some(op => op.written === true) ? true : null;
+		item.outcome = !item.verified
+			? (ops.find(op => op.outcome === 'host-rejected')?.outcome
+				?? ops.find(op => op.outcome === 'host-noop')?.outcome
+				?? 'verification-failed')
+			: item.changed ? 'verified' : 'already-matches';
+		item.reason = ops.find(op => op.reason)?.reason;
 	}
 	const layersVerified = modified.every(item => item.verified === true);
 	const verified = countVerified && layersVerified;
 	const changed = copperLayerCount !== beforeCount || modified.some(item => item.changed === true);
 	const partial = changed && !verified;
+	const typeOps = modified.flatMap(item => (item.operations as StackupOp[]).filter(op => op.field === 'type'));
+	const typeSupport = typeOps.some(op => op.outcome === 'host-rejected' || op.outcome === 'host-noop')
+		? 'unsupported'
+		: typeOps.some(op => op.outcome === 'verified') ? 'supported' : 'not-probed';
+	const reason = modified.map(item => item.reason).find((value): value is string => typeof value === 'string');
 	return {
 		result: {
-			before: { copperLayerCount: beforeCount, layers: beforeLayers },
+			before: { copperLayerCount: beforeCount, layers: initialLayers },
 			requested: { ...(count == null ? {} : { copperLayerCount: count }), ...(Array.isArray(layers) ? { layers } : {}) },
 			copperLayerCount, setCount, modified, layers: allLayers,
 			countVerified, layersVerified, changed, verified, partial,
+			hostVersion,
+			layerTypeChangeSupport: {
+				status: typeSupport,
+				hostVersion,
+				api: 'pcb_Layer.modifyLayer',
+				upstreamIssue: STACKUP_UPSTREAM_ISSUE,
+			},
+			...(reason ? { reason } : {}),
 		},
-		...(verified ? {} : { warnings: ['PCB stackup was not fully applied; inspect each layer written/actual field before continuing.'] }),
+		...(verified ? {} : { warnings: [
+			`PCB stackup was not fully applied${reason ? ` (${reason})` : ''}; inspect each layer outcome/actual field before continuing.`
+			+ (typeSupport === 'unsupported'
+				? ` Inner-layer type changes are rejected by this host (${hostVersion ?? 'unknown version'}); see ${STACKUP_UPSTREAM_ISSUE}.`
+				: ''),
+		] }),
 	};
 };
 
@@ -15109,6 +15505,86 @@ const pcbFillCreate: Handler = async (payload) => {
 	}
 };
 
+function footprintSourceFailure(err: unknown): { code: string; detail: string } {
+	return err instanceof FootprintSourceError
+		? { code: err.code, detail: err.message }
+		: { code: 'read-failed', detail: describeThrown(err) };
+}
+
+// pcb.footprint.holes reads, per distinct placed footprint, the official
+// footprint source (sys_FileManager.getFootprintFileByFootprintUuid accepts the
+// instance's footprint ref) and returns its local pads and Multi/Hole-layer
+// fills raw. The component API exposes pads only, so footprint NPTH holes
+// (#406) are otherwise invisible. Board placement is done by the CLI, which
+// checks the transform against the captured pads before trusting it.
+//
+// The library archive is requested as elibz2 (#448: system libraries may only
+// expose a V2 elibz when the format is left to the host). If that read or parse
+// fails, the current project's native V3 export is used as a read-only
+// fallback; a footprint with no fill then yields an explicit empty result
+// instead of degrading the whole board. The 5s + 10s budgets stay inside the
+// action's 20s dispatch timeout.
+const pcbFootprintHoles: Handler = async () => {
+	let components;
+	try {
+		components = await eda.pcb_PrimitiveComponent.getAll();
+	}
+	catch (err) {
+		throw edaError(err, 'Failed to list PCB components.');
+	}
+	const footprints = new Map<string, Record<string, unknown>>();
+	const placed: Array<Record<string, unknown>> = [];
+	let projectSource: Promise<string> | undefined;
+	const readProjectSource = (): Promise<string> => {
+		projectSource ??= (async () => {
+			if (typeof eda.sys_FileManager?.getProjectFile !== 'function') {
+				throw new Error('official project source export is unavailable');
+			}
+			const file = await withTimeout(eda.sys_FileManager.getProjectFile('easyeda-agent-footprint-holes.epro2', undefined, 'epro2'), 10000,
+				'footprint hole project source timed out after 10000ms');
+			if (!file) throw new Error('official project source export returned nothing');
+			return readProjectNativeSourceArchive(file);
+		})();
+		return projectSource;
+	};
+	for (const component of components ?? []) {
+		const ref = readDeviceFootprint({ footprint: component.getState_Footprint() });
+		const key = ref.uuid && ref.libraryUuid ? `${ref.uuid}|${ref.libraryUuid}` : '';
+		placed.push({ primitiveId: component.getState_PrimitiveId(), designator: component.getState_Designator(), footprintKey: key || null });
+		if (!key || footprints.has(key)) continue;
+		const entry: Record<string, unknown> = { key, uuid: ref.uuid, libraryUuid: ref.libraryUuid, name: ref.name || null };
+		footprints.set(key, entry);
+		let libraryFailure: unknown;
+		try {
+			const file = await withTimeout(eda.sys_FileManager.getFootprintFileByFootprintUuid(ref.uuid, ref.libraryUuid, 'elibz2'), 5000,
+				`getFootprintFileByFootprintUuid ${ref.uuid} (elibz2) timed out after 5000ms`);
+			if (!file) throw new Error('official footprint file read returned nothing');
+			const parsed = parseFootprintSourceHoles(await readFootprintLibrarySourceArchive(file), ref.uuid);
+			Object.assign(entry, { status: 'available', sourceKind: 'library', fileType: 'elibz2', pads: parsed.pads, fills: parsed.fills });
+		}
+		catch (err) {
+			libraryFailure = err;
+		}
+		if (entry.status === 'available') continue;
+		const library = footprintSourceFailure(libraryFailure);
+		try {
+			const parsed = parseFootprintSourceHoles(projectFootprintSourceByUuid(await readProjectSource(), ref.uuid), ref.uuid);
+			Object.assign(entry, {
+				status: 'available', sourceKind: 'project-epro2', fileType: 'epro2', pads: parsed.pads, fills: parsed.fills,
+				fallbackReasonCode: library.code, fallbackReason: library.detail,
+			});
+		}
+		catch (projectError) {
+			const project = footprintSourceFailure(projectError);
+			Object.assign(entry, {
+				status: 'unknown', reasonCode: library.code,
+				reason: `library ${library.code}: ${library.detail}; project ${project.code}: ${project.detail}`,
+			});
+		}
+	}
+	return { result: { components: placed, footprints: [...footprints.values()] } };
+};
+
 const pcbFillList: Handler = async (payload) => {
 	const layer = optionalNumber(payload, 'layer');
 	const net = optionalString(payload, 'net');
@@ -15179,9 +15655,48 @@ const pcbFillDelete: Handler = async (payload) => {
 // NEVER touches the board outline (layer 11) or locked primitives. clearRouting
 // is the native @alpha alternative (may be undefined on this build).
 
+// PCB primitive reads go through the SDK's display serialization, which
+// rounds via drill/outer diameters (24.02/12.01 -> 24/12) and track widths to
+// a 0.1 mil grid. #403 showed that writing one of those rounded objects back
+// corrupts persisted dimensions, and that `pcb dump` inherited the rounding.
+// The public `toAsync()` + `reset()` round-trip is the same exact-read path the
+// footprint aperture verification already uses; callers that need exact
+// geometry request it explicitly and get told when the host cannot provide it.
+type PcbPrecisePrimitive = {
+	getState_PrimitiveId?: () => string;
+	toAsync?: () => PcbPrecisePrimitive;
+	reset?: () => Promise<PcbPrecisePrimitive>;
+};
+
+async function precisePcbPrimitive<T extends PcbPrecisePrimitive>(primitive: T): Promise<T | null> {
+	const toAsync = primitive.toAsync;
+	if (typeof toAsync !== 'function') return null;
+	let asyncPrimitive: PcbPrecisePrimitive;
+	try { asyncPrimitive = toAsync.call(primitive); } catch { return null; }
+	const reset = asyncPrimitive?.reset;
+	if (typeof reset !== 'function') return null;
+	try {
+		const exact = (await reset.call(asyncPrimitive)) as T;
+		const beforeId = primitive.getState_PrimitiveId?.();
+		const afterId = exact.getState_PrimitiveId?.();
+		if (typeof beforeId === 'string' && typeof afterId === 'string' && beforeId !== afterId) return null;
+		return exact;
+	}
+	catch { return null; }
+}
+
+function pcbListPrecision(requested: boolean, fallbacks: Array<string>): Record<string, unknown> {
+	return {
+		precise: requested && fallbacks.length === 0,
+		precision: !requested ? 'display' : fallbacks.length === 0 ? 'exact' : 'mixed',
+		...(fallbacks.length > 0 ? { preciseFallbacks: fallbacks } : {}),
+	};
+}
+
 const pcbLineList: Handler = async (payload) => {
 	const net = optionalString(payload, 'net');
 	const layer = optionalNumber(payload, 'layer') as unknown as TPCB_LayersOfLine | undefined;
+	const precise = optionalBoolean(payload, 'precise') === true;
 	let lines;
 	try {
 		lines = await eda.pcb_PrimitiveLine.getAll(net, layer);
@@ -15200,34 +15715,51 @@ const pcbLineList: Handler = async (payload) => {
 		arcs = [];
 		arcsAvailable = false;
 	}
-	const list = (lines ?? []).map(l => ({
-		primitiveId: l.getState_PrimitiveId(),
-		net: l.getState_Net(),
-		layer: l.getState_Layer(),
-		startX: l.getState_StartX(),
-		startY: l.getState_StartY(),
-		endX: l.getState_EndX(),
-		endY: l.getState_EndY(),
-		lineWidth: l.getState_LineWidth(),
-		locked: l.getState_PrimitiveLock(),
-	}));
-	const arcList = (arcs ?? []).map(a => ({
-		primitiveId: a.getState_PrimitiveId(),
-		net: a.getState_Net(),
-		layer: a.getState_Layer(),
-		startX: a.getState_StartX(),
-		startY: a.getState_StartY(),
-		endX: a.getState_EndX(),
-		endY: a.getState_EndY(),
-		arcAngle: a.getState_ArcAngle(),
-		lineWidth: a.getState_LineWidth(),
-		locked: a.getState_PrimitiveLock(),
-	}));
-	return { result: { lines: list, arcs: arcList, arcsAvailable, count: list.length, arcCount: arcList.length } };
+	const preciseFallbacks: Array<string> = [];
+	const read = async <T extends PcbPrecisePrimitive & { getState_PrimitiveId: () => string }>(p: T): Promise<T> => {
+		if (!precise) return p;
+		const exact = await precisePcbPrimitive(p);
+		if (exact) return exact;
+		preciseFallbacks.push(p.getState_PrimitiveId());
+		return p;
+	};
+	const list = [];
+	for (const l of lines ?? []) {
+		const r = await read(l);
+		list.push({
+			primitiveId: r.getState_PrimitiveId(),
+			net: r.getState_Net(),
+			layer: r.getState_Layer(),
+			startX: r.getState_StartX(),
+			startY: r.getState_StartY(),
+			endX: r.getState_EndX(),
+			endY: r.getState_EndY(),
+			lineWidth: r.getState_LineWidth(),
+			locked: r.getState_PrimitiveLock(),
+		});
+	}
+	const arcList = [];
+	for (const a of arcs ?? []) {
+		const r = await read(a);
+		arcList.push({
+			primitiveId: r.getState_PrimitiveId(),
+			net: r.getState_Net(),
+			layer: r.getState_Layer(),
+			startX: r.getState_StartX(),
+			startY: r.getState_StartY(),
+			endX: r.getState_EndX(),
+			endY: r.getState_EndY(),
+			arcAngle: r.getState_ArcAngle(),
+			lineWidth: r.getState_LineWidth(),
+			locked: r.getState_PrimitiveLock(),
+		});
+	}
+	return { result: { lines: list, arcs: arcList, arcsAvailable, count: list.length, arcCount: arcList.length, ...pcbListPrecision(precise, preciseFallbacks) } };
 };
 
 const pcbViaList: Handler = async (payload) => {
 	const net = optionalString(payload, 'net');
+	const precise = optionalBoolean(payload, 'precise') === true;
 	let vias;
 	try {
 		vias = await eda.pcb_PrimitiveVia.getAll(net);
@@ -15235,23 +15767,322 @@ const pcbViaList: Handler = async (payload) => {
 	catch (err) {
 		throw edaError(err, 'Failed to list PCB vias.');
 	}
-	const list = (vias ?? []).map(v => ({
-		primitiveId: v.getState_PrimitiveId(),
-		net: v.getState_Net(),
-		x: v.getState_X(),
-		y: v.getState_Y(),
-		holeDiameter: v.getState_HoleDiameter(),
-		diameter: v.getState_Diameter(),
-		locked: v.getState_PrimitiveLock(),
-	}));
-	return { result: { vias: list, count: list.length } };
+	const preciseFallbacks: Array<string> = [];
+	const list = [];
+	for (const v of vias ?? []) {
+		let r = v;
+		if (precise) {
+			const exact = await precisePcbPrimitive(v);
+			if (exact) r = exact;
+			else preciseFallbacks.push(v.getState_PrimitiveId());
+		}
+		list.push({
+			primitiveId: r.getState_PrimitiveId(),
+			net: r.getState_Net(),
+			x: r.getState_X(),
+			y: r.getState_Y(),
+			holeDiameter: r.getState_HoleDiameter(),
+			diameter: r.getState_Diameter(),
+			locked: r.getState_PrimitiveLock(),
+		});
+	}
+	return { result: { vias: list, count: list.length, ...pcbListPrecision(precise, preciseFallbacks) } };
 };
 
-// ─── pcb.track.lock (issue #127) ─────────────────────────────────────
+// ─── pcb.via.modify (issue #403 repair path) ─────────────────────────
+// The host's pcb_PrimitiveVia.modify rounds unspecified geometry to the same
+// 0.1 mil display grid as the bulk read. Supplying the exact fields explicitly
+// is what restores (and proves) 24.0199/12.01 after a lock write; the fresh
+// precise readback keeps a partial write from looking like success.
+const pcbViaModify: Handler = async (payload) => {
+	const primitiveId = requireString(payload, 'primitiveId');
+	const requested: Record<string, unknown> = {};
+	for (const key of ['x', 'y', 'holeDiameter', 'diameter'] as const) {
+		if (payload[key] === undefined) continue;
+		if (typeof payload[key] !== 'number' || !Number.isFinite(payload[key])) {
+			throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `"${key}" must be a finite number.`);
+		}
+		requested[key] = payload[key];
+	}
+	const net = optionalString(payload, 'net');
+	if (net !== undefined) requested.net = net;
+	if (payload.viaType !== undefined) requested.viaType = payload.viaType;
+	if (payload.designRuleBlindViaName !== undefined) requested.designRuleBlindViaName = payload.designRuleBlindViaName;
+	if (payload.solderMaskExpansion !== undefined) requested.solderMaskExpansion = payload.solderMaskExpansion;
+	if (payload.primitiveLock !== undefined) requested.primitiveLock = optionalBoolean(payload, 'primitiveLock');
+	if (Object.keys(requested).length === 0) {
+		throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, 'Provide at least one of primitiveId+net/x/y/holeDiameter/diameter/viaType/designRuleBlindViaName/solderMaskExpansion/primitiveLock.');
+	}
+
+	// Read the exact current state first: the host rounds any field that the
+	// modify patch leaves unspecified (#403 live), so a --lock-only request must
+	// still carry the exact geometry. Refuse when no precise read is available.
+	let current;
+	try {
+		current = await eda.pcb_PrimitiveVia.get(primitiveId);
+	}
+	catch (err) {
+		throw edaError(err, 'Failed to read the PCB via before modify.');
+	}
+	if (!current) throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `PCB via primitive ID not found: ${primitiveId}.`);
+	const currentExact = await precisePcbPrimitive(current);
+	if (!currentExact) {
+		throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, 'Precise via readback is unavailable; refusing to modify because the host would round unspecified geometry (#403).');
+	}
+	const property: Record<string, unknown> = { ...requested };
+	const fill = (key: string, getter: (() => unknown) | undefined) => {
+		if (property[key] !== undefined || typeof getter !== 'function') return;
+		try {
+			const value = getter.call(currentExact);
+			if (value !== undefined) property[key] = value;
+		}
+		catch { /* leave it unspecified; the post-read below reports the result */ }
+	};
+	fill('net', currentExact.getState_Net);
+	fill('x', currentExact.getState_X);
+	fill('y', currentExact.getState_Y);
+	fill('holeDiameter', currentExact.getState_HoleDiameter);
+	fill('diameter', currentExact.getState_Diameter);
+	fill('viaType', currentExact.getState_ViaType);
+	fill('designRuleBlindViaName', currentExact.getState_DesignRuleBlindViaName);
+	fill('solderMaskExpansion', currentExact.getState_SolderMaskExpansion);
+	fill('primitiveLock', currentExact.getState_PrimitiveLock);
+
+	let updated;
+	try {
+		updated = await eda.pcb_PrimitiveVia.modify(primitiveId, property as Parameters<typeof eda.pcb_PrimitiveVia.modify>[1]);
+	}
+	catch (err) {
+		throw edaError(err, 'Failed to modify PCB via.');
+	}
+	if (!updated) throw new ActionError(ErrorCodes.EDA_CALL_FAILED, `Failed to modify PCB via "${primitiveId}".`);
+
+	const exact = await precisePcbPrimitive(updated);
+	const read = exact ?? updated;
+	const applied: Array<string> = [];
+	const notApplied: Array<Record<string, unknown>> = [];
+	// Verify the user's requested fields plus the precision-critical safety
+	// fields we auto-filled. Mask/blind-via defaults can normalize on the host
+	// (-1 follow-rule came back as -0.1 on live 4.1.105), so only verify those
+	// when the caller explicitly asked for them.
+	const verify = new Set<string>([
+		...Object.keys(requested),
+		'x', 'y', 'holeDiameter', 'diameter', 'net', 'primitiveLock',
+	].filter(key => property[key] !== undefined));
+	const followsRule = (value: unknown): boolean => {
+		if (!value || typeof value !== 'object') return false;
+		const values = Object.values(value as Record<string, unknown>);
+		return values.length > 0 && values.every(v => typeof v === 'number' && v < 0);
+	};
+	const compare = (field: string, expected: unknown, actual: unknown) => {
+		let ok = false;
+		if (actual !== undefined) {
+			if (typeof expected === 'number' && typeof actual === 'number') ok = Math.abs(expected - actual) <= 1e-6;
+			else if (typeof expected === 'string' || typeof expected === 'boolean' || expected === null) ok = expected === actual;
+			else if (field === 'solderMaskExpansion' && followsRule(expected) && followsRule(actual)) ok = true;
+			else ok = JSON.stringify(expected) === JSON.stringify(actual);
+		}
+		if (ok) applied.push(field);
+		else notApplied.push({ field, expected, actual });
+	};
+	for (const key of ['x', 'y', 'holeDiameter', 'diameter'] as const) {
+		if (!verify.has(key)) continue;
+		const getter = (read as unknown as Record<string, unknown>)[`getState_${key[0].toUpperCase()}${key.slice(1)}`];
+		compare(key, property[key], typeof getter === 'function' ? (getter as () => unknown).call(read) : undefined);
+	}
+	if (verify.has('net')) compare('net', property.net, read.getState_Net());
+	if (verify.has('primitiveLock')) compare('primitiveLock', property.primitiveLock, read.getState_PrimitiveLock());
+	const optionalRead = read as unknown as Record<string, (() => unknown) | undefined>;
+	if (verify.has('viaType')) compare('viaType', property.viaType, optionalRead.getState_ViaType?.());
+	if (verify.has('designRuleBlindViaName')) compare('designRuleBlindViaName', property.designRuleBlindViaName, optionalRead.getState_DesignRuleBlindViaName?.());
+	if (verify.has('solderMaskExpansion')) compare('solderMaskExpansion', property.solderMaskExpansion, optionalRead.getState_SolderMaskExpansion?.());
+
+	return { result: {
+		via: {
+			primitiveId: read.getState_PrimitiveId(),
+			net: read.getState_Net(),
+			x: read.getState_X(),
+			y: read.getState_Y(),
+			holeDiameter: read.getState_HoleDiameter(),
+			diameter: read.getState_Diameter(),
+			locked: read.getState_PrimitiveLock(),
+		},
+		applied, notApplied,
+		verified: notApplied.length === 0,
+		precision: exact ? 'exact' : 'display',
+	} };
+};
+
+// ─── pcb.track.lock (issue #127, #403) ───────────────────────────────
 // Lock (or unlock) copper routing primitives — tracks, arcs, vias — by net
 // and/or explicit primitiveIds. The P7.0 critical-net flow routes power +
 // diff pairs FIRST and locks them so a later auto-route / rip-up pass cannot
 // destroy the hand-guaranteed copper (rip_up already skips locked primitives).
+//
+// #403: the old path called setState_PrimitiveLock() + done(), which flushes the
+// WHOLE primitive. `getAll()` hands us display-rounded values (via 24.02/12.01
+// reads as 24/12), so locking six vias persisted 24/12 while the untouched
+// vias kept their exact sizes. Live #403 also showed the host rounds any field
+// a modify() patch leaves unspecified, so a lock-only modify rewrote
+// 24.0199/12.01 as 24/12. Locking now reads the exact primitive via
+// toAsync()+reset(), sends every geometry field back explicitly with
+// primitiveLock, and verifies the lock + geometry against a FRESH precise
+// readback. Without a precise pre-read it refuses the write. We never call
+// done() here.
+type PcbLockKind = 'lines' | 'arcs' | 'vias' | 'fills';
+
+type PcbLockPrimitive = {
+	getState_PrimitiveId: () => string;
+	getState_Net: () => string | undefined;
+	getState_PrimitiveLock: () => boolean;
+	getState_StartX?: () => number;
+	getState_StartY?: () => number;
+	getState_EndX?: () => number;
+	getState_EndY?: () => number;
+	getState_ArcAngle?: () => number;
+	getState_LineWidth?: () => number;
+	getState_X?: () => number;
+	getState_Y?: () => number;
+	getState_HoleDiameter?: () => number;
+	getState_Diameter?: () => number;
+	getState_Layer?: () => number;
+	getState_ViaType?: () => number;
+	getState_DesignRuleBlindViaName?: () => string | null;
+	getState_SolderMaskExpansion?: () => unknown;
+	getState_FillMode?: () => unknown;
+	getState_ComplexPolygon?: () => unknown;
+	toAsync?: () => PcbLockPrimitive;
+	reset?: () => Promise<PcbLockPrimitive>;
+};
+
+type PcbLockGeometry = Record<string, number | string>;
+
+const pcbLockApi = (kind: PcbLockKind): {
+	modify: (primitiveId: string, property: Record<string, unknown>) => Promise<unknown>;
+	get: (primitiveId: string) => Promise<PcbLockPrimitive | undefined>;
+} => {
+	switch (kind) {
+		case 'lines':
+			return {
+				modify: (id, property) => eda.pcb_PrimitiveLine.modify(id, property as Parameters<typeof eda.pcb_PrimitiveLine.modify>[1]),
+				get: id => eda.pcb_PrimitiveLine.get(id),
+			};
+		case 'arcs':
+			return {
+				modify: (id, property) => eda.pcb_PrimitiveArc.modify(id, property as Parameters<typeof eda.pcb_PrimitiveArc.modify>[1]),
+				get: id => eda.pcb_PrimitiveArc.get(id),
+			};
+		case 'vias':
+			return {
+				modify: (id, property) => eda.pcb_PrimitiveVia.modify(id, property as Parameters<typeof eda.pcb_PrimitiveVia.modify>[1]),
+				get: id => eda.pcb_PrimitiveVia.get(id),
+			};
+		case 'fills':
+			return {
+				modify: (id, property) => eda.pcb_PrimitiveFill.modify(id, property as Parameters<typeof eda.pcb_PrimitiveFill.modify>[1]),
+				get: id => eda.pcb_PrimitiveFill.get(id),
+			};
+	}
+};
+
+function pcbLockGeometry(kind: PcbLockKind, p: PcbLockPrimitive): PcbLockGeometry | null {
+	const field = (getter: (() => unknown) | undefined): number | string | null => {
+		if (typeof getter !== 'function') return null;
+		try {
+			const value = getter.call(p);
+			if (typeof value === 'number' && Number.isFinite(value)) return value;
+			if (typeof value === 'string') return value;
+			if (value && typeof value === 'object') return JSON.stringify(value);
+			return null;
+		}
+		catch { return null; }
+	};
+	const fields: Array<[string, (() => unknown) | undefined]> = kind === 'lines'
+		? [
+			['startX', p.getState_StartX], ['startY', p.getState_StartY],
+			['endX', p.getState_EndX], ['endY', p.getState_EndY],
+			['lineWidth', p.getState_LineWidth],
+		]
+		: kind === 'arcs'
+			? [
+				['startX', p.getState_StartX], ['startY', p.getState_StartY],
+				['endX', p.getState_EndX], ['endY', p.getState_EndY],
+				['arcAngle', p.getState_ArcAngle], ['lineWidth', p.getState_LineWidth],
+			]
+			: kind === 'vias'
+				? [
+					['x', p.getState_X], ['y', p.getState_Y],
+					['holeDiameter', p.getState_HoleDiameter], ['diameter', p.getState_Diameter],
+				]
+				// Fill polygons come back in host-specific equivalent encodings, so a
+				// structural JSON comparison can false-positive. Verify the numeric
+				// line width; the minimal modify does not touch the polygon.
+				: [['lineWidth', p.getState_LineWidth]];
+	const out: PcbLockGeometry = {};
+	for (const [name, getter] of fields) {
+		const value = field(getter);
+		if (value === null) return null;
+		out[name] = value;
+	}
+	return out;
+}
+
+/**
+ * Build the modify patch from the EXACT primitive, not just `{primitiveLock}`.
+ * The live host (#403, EasyEDA 4.1.105) rounds any field the patch leaves
+ * unspecified to the 0.1 mil display grid, so a lock-only modify rewrote a
+ * 24.0199/12.01 via as 24/12. Sending the precise geometry back explicitly is
+ * what keeps the lock write dimension-preserving.
+ */
+function pcbLockPatch(kind: PcbLockKind, p: PcbLockPrimitive, locked: boolean): Record<string, unknown> {
+	const patch: Record<string, unknown> = { primitiveLock: locked };
+	const put = (key: string, value: unknown) => { if (value !== undefined) patch[key] = value; };
+	const call = (getter: (() => unknown) | undefined): unknown => {
+		if (typeof getter !== 'function') return undefined;
+		try { return getter.call(p); } catch { return undefined; }
+	};
+	put('net', call(p.getState_Net));
+	if (kind === 'vias') {
+		put('x', call(p.getState_X));
+		put('y', call(p.getState_Y));
+		put('holeDiameter', call(p.getState_HoleDiameter));
+		put('diameter', call(p.getState_Diameter));
+		put('viaType', call(p.getState_ViaType));
+		put('designRuleBlindViaName', call(p.getState_DesignRuleBlindViaName));
+		put('solderMaskExpansion', call(p.getState_SolderMaskExpansion));
+		return patch;
+	}
+	put('layer', call(p.getState_Layer));
+	if (kind === 'lines' || kind === 'arcs') {
+		put('startX', call(p.getState_StartX));
+		put('startY', call(p.getState_StartY));
+		put('endX', call(p.getState_EndX));
+		put('endY', call(p.getState_EndY));
+		put('lineWidth', call(p.getState_LineWidth));
+		if (kind === 'arcs') put('arcAngle', call(p.getState_ArcAngle));
+		return patch;
+	}
+	put('complexPolygon', call(p.getState_ComplexPolygon));
+	put('fillMode', call(p.getState_FillMode));
+	put('lineWidth', call(p.getState_LineWidth));
+	return patch;
+}
+
+function pcbGeometryDiff(before: PcbLockGeometry, after: PcbLockGeometry): Array<string> {
+	const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+	const out: Array<string> = [];
+	for (const key of keys) {
+		const a = before[key], b = after[key];
+		if (typeof a === 'number' && typeof b === 'number') {
+			if (Math.abs(a - b) > 1e-6) out.push(`${key} ${a} → ${b}`);
+		}
+		else if (a !== b) {
+			out.push(`${key} ${JSON.stringify(a)} → ${JSON.stringify(b)}`);
+		}
+	}
+	return out;
+}
+
 const pcbTrackLock: Handler = async (payload) => {
 	const locked = optionalBoolean(payload, 'locked') ?? true;
 	const all = optionalBoolean(payload, 'all') === true;
@@ -15289,27 +16120,62 @@ const pcbTrackLock: Handler = async (payload) => {
 	};
 	const counts = { lines: 0, arcs: 0, vias: 0, fills: 0 };
 	const failures: Array<string> = [];
-	const apply = async (prims: Array<{ getState_PrimitiveId: () => string; getState_Net: () => string; getState_PrimitiveLock: () => boolean; setState_PrimitiveLock: (v: boolean) => unknown; done: () => Promise<unknown> }> | undefined, kind: 'lines' | 'arcs' | 'vias' | 'fills') => {
+	const geometryChanged: Array<string> = [];
+	const unverified: Array<string> = [];
+	const apply = async (kind: PcbLockKind, prims: Array<PcbLockPrimitive> | undefined) => {
+		const api = pcbLockApi(kind);
 		for (const p of prims ?? []) {
 			let pid = '';
 			try {
 				pid = p.getState_PrimitiveId();
 				if (!matches(String(p.getState_Net() ?? ''), pid)) continue;
 				if (p.getState_PrimitiveLock() === locked) { counts[kind]++; continue; } // already in the desired state
-				p.setState_PrimitiveLock(locked);
-				await p.done(); // pending state does not hit the canvas without done() (the #134 lesson)
+				// The host rounds unspecified fields on modify() (#403 live: a lock-only
+				// patch rewrote 24.0199/12.01 as 24/12). Require an exact pre-read and
+				// send every geometry field back explicitly; without it, refuse rather
+				// than risk corrupting persisted dimensions.
+				const before = await precisePcbPrimitive(p);
+				if (!before) {
+					failures.push(`${kind} ${pid}: precise geometry readback unavailable; refusing the lock write because the host would round it`);
+					continue;
+				}
+				const beforeGeometry = pcbLockGeometry(kind, before);
+				if (!beforeGeometry) {
+					failures.push(`${kind} ${pid}: geometry is unreadable; refusing the lock write`);
+					continue;
+				}
+				await api.modify(pid, pcbLockPatch(kind, before, locked));
+				const fresh = await api.get(pid);
+				if (!fresh || fresh.getState_PrimitiveId() !== pid || fresh.getState_PrimitiveLock() !== locked) {
+					failures.push(`${kind} ${pid}: host did not apply the lock write`);
+					continue;
+				}
+				const after = await precisePcbPrimitive(fresh);
+				const afterGeometry = after ? pcbLockGeometry(kind, after) : null;
+				if (!afterGeometry) {
+					unverified.push(`${kind} ${pid}: precise geometry readback unavailable after the lock write`);
+				}
+				else {
+					const diff = pcbGeometryDiff(beforeGeometry, afterGeometry);
+					if (diff.length > 0) geometryChanged.push(`${kind} ${pid}: ${diff.join('; ')}`);
+				}
 				counts[kind]++;
 			}
-			catch {
-				failures.push(pid || kind);
+			catch (err) {
+				failures.push(`${kind} ${pid || '?'}: ${describeThrown(err)}`);
 			}
 		}
 	};
-	await apply(lines as never, 'lines');
-	await apply(arcs as never, 'arcs');
-	await apply(vias as never, 'vias');
-	await apply(fills as never, 'fills');
-	return { result: { locked, counts, total: counts.lines + counts.arcs + counts.vias + counts.fills, failures } };
+	await apply('lines', lines as unknown as Array<PcbLockPrimitive>);
+	await apply('arcs', arcs as unknown as Array<PcbLockPrimitive>);
+	await apply('vias', vias as unknown as Array<PcbLockPrimitive>);
+	await apply('fills', fills as unknown as Array<PcbLockPrimitive>);
+	return { result: {
+		locked, counts, total: counts.lines + counts.arcs + counts.vias + counts.fills,
+		failures, geometryChanged, unverified,
+		verified: failures.length === 0 && geometryChanged.length === 0,
+		geometryVerified: geometryChanged.length === 0 && unverified.length === 0,
+	} };
 };
 
 export const pcbRouteRipUp: Handler = async (payload) => {
@@ -16161,7 +17027,8 @@ const pcbOutlineSet: Handler = async (payload) => {
 
 /** Read the current board outline: the polyline (类型=板框) + its bounding box,
  * plus any legacy line/arc segments for backward compatibility. */
-const pcbOutlineGet: Handler = async () => {
+const pcbOutlineGet: Handler = async (payload) => {
+	const includeSources = (payload as { includeSources?: unknown } | undefined)?.includeSources === true;
 	let polylines, lines;
 	try {
 		polylines = await eda.pcb_PrimitivePolyline.getAll(undefined, BOARD_OUTLINE_LAYER);
@@ -16211,22 +17078,37 @@ const pcbOutlineGet: Handler = async () => {
 	let locked: boolean | null = null;
 	let sourceSegments: number | null = null;
 	let sourceArcs: number | null = null;
+	// Diagnostics only (includeSources): the raw polygon source of every outline polyline, so a
+	// layout the parser does not decode yet can be read from a real board before it is supported.
+	let rawSources: unknown[] | null = null;
 	if (polylines.length > 0) {
 		try {
 			const sources = polylines.map(p => p.getState_Polygon()?.getSource());
+			if (includeSources) rawSources = sources.map(src => Array.isArray(src) ? src.slice(0, 4000) : src ?? null);
 			const selected = selectBoardOutlineSource(sources);
 			points = selected.points;
 			outlineFormat = selected.format;
-			if (points && selected.index >= 0) {
+			if (points) {
 				centerlineBBox = centerlineBounds(points);
 				width = centerlineBBox.maxX - centerlineBBox.minX;
 				height = centerlineBBox.maxY - centerlineBBox.minY;
-				radius = roundedRectRadius(sources[selected.index]);
+			}
+			if (points && selected.index >= 0) {
+				const source = sources[selected.index] as Array<string | number>;
+				if (source[0] === 'R') {
+					const r = Number(source[6]);
+					radius = Number.isFinite(r) && r > 0 ? Math.min(r, width! / 2, height! / 2) : null;
+					sourceSegments = 4;
+					sourceArcs = radius ? 4 : 0;
+				}
+				else {
+					radius = roundedRectRadius(source);
+					const sourceCounts = outlineSourceCounts(source);
+					sourceSegments = sourceCounts.segments;
+					sourceArcs = sourceCounts.arcs;
+				}
 				lineWidth = polylines[selected.index].getState_LineWidth();
 				locked = polylines[selected.index].getState_PrimitiveLock();
-				const sourceCounts = outlineSourceCounts(sources[selected.index] as Array<string | number>);
-				sourceSegments = sourceCounts.segments;
-				sourceArcs = sourceCounts.arcs;
 			}
 		}
 		catch { /* best-effort: callers fall back to the bbox */ }
@@ -16238,6 +17120,7 @@ const pcbOutlineGet: Handler = async () => {
 		outline: polylines.length, segments: lines.length, arcs: arcCount, legacyArcs: arcCount,
 		sourceSegments, sourceArcs, nativeArcs: sourceArcs, bbox,
 		points, outlineFormat, centerlineBBox, width, height, radius, lineWidth, locked,
+		...(includeSources ? { sources: rawSources } : {}),
 	} };
 };
 
@@ -16258,7 +17141,58 @@ const pcbOutlineGet: Handler = async () => {
  * edge remains a native curved path.
  */
 export function polygonSourceToPoints(src: unknown): { points: Array<[number, number]> | null; format: string | null } {
+	if (Array.isArray(src) && src[0] === 'R') return roundedRectSourceToPoints(src);
 	if (!Array.isArray(src) || src.length < 6) return { points: null, format: 'empty' };
+	const path = polygonSourceToPath(src);
+	if (!path.points) return path;
+	const pts = path.points;
+	// A closed ring repeats its first point last; drop the duplicate so consumers
+	// can treat the list as a plain ring without special-casing it.
+	if (pts.length > 2) {
+		const [fx, fy] = pts[0];
+		const [lx, ly] = pts[pts.length - 1];
+		if (Math.abs(fx - lx) < 1e-6 && Math.abs(fy - ly) < 1e-6) pts.pop();
+	}
+	if (pts.length < 3) return { points: null, format: 'degenerate' };
+	return { points: pts, format: path.format };
+}
+
+/**
+ * `R` is EasyEDA's rectangle source: `['R', left, top, width, height, rotation, cornerRadius]`
+ * (verified on a live board, 5341704A: `['R', 0, 2165.3543, 3346.4567, 2165.3543, 0, 118.1102]`
+ * against its rendered bbox, which is the same rectangle grown by half the 10 mil line width).
+ * Corners are sampled like ARC (<=2 degrees). A rotated rectangle stays fail-closed until a
+ * real sample shows the rotation centre.
+ */
+function roundedRectSourceToPoints(src: unknown[]): { points: Array<[number, number]> | null; format: string | null } {
+	const [, left, top, w, h, rotation, radius] = src;
+	const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+	if (src.length < 5 || !finite(left) || !finite(top) || !finite(w) || !finite(h) || w <= 0 || h <= 0) return { points: null, format: 'malformed-R' };
+	if (rotation !== undefined && (!finite(rotation) || Math.abs(rotation % 360) > 1e-9)) return { points: null, format: 'unsupported-command:R-rotated' };
+	const r = Math.min(finite(radius) && radius > 0 ? radius : 0, w / 2, h / 2);
+	const right = left + w, bottom = top - h;
+	if (r <= 1e-9) return { points: [[left, top], [right, top], [right, bottom], [left, bottom]], format: 'rect' };
+	const pts: Array<[number, number]> = [];
+	const corner = (cx: number, cy: number, from: number) => {
+		for (let step = 0; step <= 45; step++) {
+			const a = (from + 90 * step / 45) * Math.PI / 180;
+			pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+		}
+	};
+	corner(right - r, top - r, 0);
+	corner(left + r, top - r, 90);
+	corner(left + r, bottom + r, 180);
+	corner(right - r, bottom + r, 270);
+	return { points: pts, format: 'rounded-rect' };
+}
+
+/**
+ * The points of one source read as an open path (start point, then L runs and ARC/CARC arcs),
+ * without closing it: the building block for one closed ring or for a ring chained from
+ * several outline primitives.
+ */
+function polygonSourceToPath(src: unknown): { points: Array<[number, number]> | null; format: string | null } {
+	if (!Array.isArray(src) || src.length < 5) return { points: null, format: 'empty' };
 	const pts: Array<[number, number]> = [];
 	let i = 0;
 	if (typeof src[0] !== 'number' || !Number.isFinite(src[0]) || typeof src[1] !== 'number' || !Number.isFinite(src[1])) {
@@ -16285,7 +17219,9 @@ export function polygonSourceToPoints(src: unknown): { points: Array<[number, nu
 			if (consumed === 0) return { points: null, format: 'malformed-L' };
 			continue;
 		}
-		if (tok !== 'ARC') return { points: null, format: `unsupported-command:${tok}` };
+		// CARC carries the same [signedSweep, endX, endY] as ARC (verified on 11 live arcs of a
+		// C3 board outline: every one matches one centre within the sweep tolerance below).
+		if (tok !== 'ARC' && tok !== 'CARC') return { points: null, format: `unsupported-command:${tok}` };
 		if (i + 3 >= src.length || typeof src[i + 1] !== 'number' || !Number.isFinite(src[i + 1])
 			|| typeof src[i + 2] !== 'number' || !Number.isFinite(src[i + 2])
 			|| typeof src[i + 3] !== 'number' || !Number.isFinite(src[i + 3])) {
@@ -16333,15 +17269,55 @@ export function polygonSourceToPoints(src: unknown): { points: Array<[number, nu
 		hasArc = true;
 		i += 4;
 	}
-	// A closed ring repeats its first point last; drop the duplicate so consumers
-	// can treat the list as a plain ring without special-casing it.
-	if (pts.length > 2) {
-		const [fx, fy] = pts[0];
-		const [lx, ly] = pts[pts.length - 1];
-		if (Math.abs(fx - lx) < 1e-6 && Math.abs(fy - ly) < 1e-6) pts.pop();
-	}
-	if (pts.length < 3) return { points: null, format: 'degenerate' };
+	if (pts.length < 2) return { points: null, format: 'degenerate' };
 	return { points: pts, format: hasArc ? 'arc-polyline' : 'polyline' };
+}
+
+const CHAIN_TOLERANCE = 0.05; // mil: ends of separately drawn outline primitives that meet
+
+/**
+ * Chain open outline primitives (a board drawn as separate lines and arcs) into closed rings.
+ * Only a clean result counts: every end must meet exactly one other end, so each connected
+ * piece is one loop. A dangling end, a T or a crossing (marks, V-cut strips, panels) gives null.
+ */
+export function chainOutlinePaths(sources: unknown[]): Array<Array<[number, number]>> | null {
+	const paths: Array<Array<[number, number]>> = [];
+	for (const src of sources) {
+		const path = polygonSourceToPath(src);
+		if (!path.points) return null;
+		paths.push(path.points);
+	}
+	const nodes: Array<[number, number]> = [];
+	const node = (p: [number, number]) => {
+		const k = nodes.findIndex(q => Math.hypot(p[0] - q[0], p[1] - q[1]) <= CHAIN_TOLERANCE);
+		if (k >= 0) return k;
+		nodes.push(p);
+		return nodes.length - 1;
+	};
+	const ends = paths.map(p => [node(p[0]), node(p[p.length - 1])] as const);
+	const touching = new Map<number, number[]>();
+	ends.forEach(([a, b], k) => { touching.set(a, [...touching.get(a) ?? [], k]); touching.set(b, [...touching.get(b) ?? [], k]); });
+	if ([...touching.values()].some(list => list.length !== 2)) return null;
+	const used = new Set<number>();
+	const rings: Array<Array<[number, number]>> = [];
+	for (let first = 0; first < paths.length; first++) {
+		if (used.has(first)) continue;
+		const ring: Array<[number, number]> = [];
+		let k = first, at = ends[first][0];
+		while (!used.has(k)) {
+			used.add(k);
+			const forward = ends[k][0] === at;
+			const pts = forward ? paths[k] : [...paths[k]].reverse();
+			ring.push(...(ring.length ? pts.slice(1) : pts));
+			at = forward ? ends[k][1] : ends[k][0];
+			k = touching.get(at)!.find(j => j !== k) ?? k;
+		}
+		if (at !== ends[first][0]) return null;
+		ring.pop(); // the closing point repeats the first
+		if (ring.length < 3) return null;
+		rings.push(ring);
+	}
+	return rings;
 }
 
 function polygonArea(points: Array<[number, number]>): number {
@@ -16389,6 +17365,48 @@ function ringStrictlyInside(candidate: Array<[number, number]>, outer: Array<[nu
 	return true;
 }
 
+/** True when a source's own start and end coincide, i.e. it is a ring, not a fragment. */
+function decodeOutlineSource(src: unknown): { points: Array<[number, number]> | null; format: string | null; closed: boolean } {
+	if (Array.isArray(src) && src[0] === 'R') {
+		const rect = roundedRectSourceToPoints(src);
+		return { ...rect, closed: rect.points !== null };
+	}
+	const path = polygonSourceToPath(src);
+	if (!path.points) return { ...path, closed: false };
+	const [fx, fy] = path.points[0];
+	const [lx, ly] = path.points[path.points.length - 1];
+	const closed = path.points.length >= 4 && Math.abs(fx - lx) <= 1e-6 && Math.abs(fy - ly) <= 1e-6;
+	return {
+		points: closed ? path.points.slice(0, -1) : path.points,
+		format: path.format,
+		closed,
+	};
+}
+
+/** Open outline fragments must stay inside or on the ring; touching the edge is legal. */
+function fragmentInsideOrOnRing(fragment: Array<[number, number]>, ring: Array<[number, number]>): boolean {
+	if (fragment.length < 2) return false;
+	if (!fragment.every(([x, y]) => pointOnRing(x, y, ring) || pointInPolygon(x, y, ring))) return false;
+	for (let i = 1; i < fragment.length; i++) {
+		if (segmentProperlyCrossesRing(fragment[i - 1], fragment[i], ring)) return false;
+	}
+	return true;
+}
+
+/** A proper crossing only: a fragment that runs along the boundary is not crossing it. */
+function segmentProperlyCrossesRing(a: [number, number], b: [number, number], ring: Array<[number, number]>): boolean {
+	const cross = (p: [number, number], q: [number, number], r: [number, number]) =>
+		(q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+	for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+		const c = ring[j], d = ring[i];
+		const abC = cross(a, b, c), abD = cross(a, b, d);
+		const cdA = cross(c, d, a), cdB = cross(c, d, b);
+		if (((abC > 1e-9 && abD < -1e-9) || (abC < -1e-9 && abD > 1e-9))
+			&& ((cdA > 1e-9 && cdB < -1e-9) || (cdA < -1e-9 && cdB > 1e-9))) return true;
+	}
+	return false;
+}
+
 type SelectedBoardOutlineSource = {
 	points: Array<[number, number]> | null;
 	format: string | null;
@@ -16398,10 +17416,36 @@ type SelectedBoardOutlineSource = {
 /** Select a proven outer ring and preserve its source index for primitive metadata. */
 function selectBoardOutlineSource(sources: unknown[]): SelectedBoardOutlineSource {
 	if (!Array.isArray(sources) || sources.length === 0) return { points: null, format: 'empty', index: -1 };
-	const parsed = sources.map(polygonSourceToPoints);
+
+	// A live board may keep one complete ring and leave small open construction
+	// fragments on or inside it (EasyDuck: 8 outline sources, one closed ARC/L loop).
+	// Vertex containment plus the absence of a proper edge crossing proves the
+	// fragments add no second boundary, so the unique closed ring is the outline.
+	// Decode fragments directly: a two-point fragment has five tokens and would be
+	// rejected by polygonSourceToPoints, whose ring contract needs three vertices.
+	const decoded = sources.map(decodeOutlineSource);
+	if (sources.length > 1 && decoded.every(result => result.points)) {
+		const ringIndices = decoded.map((result, index) => result.closed ? index : -1).filter(index => index >= 0);
+		if (ringIndices.length === 1) {
+			const ringIndex = ringIndices[0];
+			const ring = decoded[ringIndex].points!;
+			const fragmentsInside = decoded.every((result, index) =>
+				index === ringIndex || fragmentInsideOrOnRing(result.points!, ring));
+			if (!fragmentsInside) return { points: null, format: `ambiguous:${sources.length}-polylines`, index: -1 };
+			return { points: ring, format: `${decoded[ringIndex].format};ring-among-open:${decoded.length}`, index: ringIndex };
+		}
+	}
+
+	let parsed = sources.map(polygonSourceToPoints);
 	const failed = parsed.find(result => !result.points);
 	if (failed) {
-		return { points: null, format: sources.length === 1 ? failed.format : `ambiguous:${sources.length}-polylines:${failed.format}`, index: -1 };
+		// A board drawn as separate lines/arcs: accept it only when they close into clean rings.
+		const chained = sources.length > 1 ? chainOutlinePaths(sources) : null;
+		if (!chained) return { points: null, format: sources.length === 1 ? failed.format : `ambiguous:${sources.length}-polylines:${failed.format}`, index: -1 };
+		const hasArc = sources.some(src => Array.isArray(src) && src.some(t => t === 'ARC' || t === 'CARC'));
+		const format = `${hasArc ? 'arc-polyline' : 'polyline'};chained-from:${sources.length}`;
+		if (chained.length === 1) return { points: chained[0], format, index: -1 };
+		parsed = chained.map(points => ({ points, format }));
 	}
 	if (parsed.length === 1) return { ...parsed[0], index: 0 };
 
@@ -16417,7 +17461,7 @@ function selectBoardOutlineSource(sources: unknown[]): SelectedBoardOutlineSourc
 	// the outer boundary before claiming a proven containing ring.
 	const containsEveryOtherRing = ranked.slice(1).every(candidate => ringStrictlyInside(candidate.points!, outer));
 	if (!containsEveryOtherRing) return { points: null, format: `ambiguous:${sources.length}-polylines`, index: -1 };
-	return { points: outer, format: `${ranked[0].format};outer-of:${sources.length}`, index: ranked[0].index };
+	return { points: outer, format: `${ranked[0].format};outer-of:${parsed.length}`, index: parsed.length === sources.length ? ranked[0].index : -1 };
 }
 
 /** Select a proven outer ring from one or more outline-layer polygon sources. */
@@ -16771,6 +17815,7 @@ const HANDLERS: Record<string, Handler> = {
 	'schematic.component.replace': schematicComponentReplace,
 	'schematic.component.resolve_lcsc': schematicComponentResolveLcsc,
 	'schematic.text.list': schematicTextList,
+	'schematic.wire.list': schematicWireList,
 	'schematic.text.create': createSchematicText,
 	'schematic.text.move': schematicTextMove,
 	'schematic.visible_text.bboxes': schematicVisibleTextBBoxes,
@@ -16836,6 +17881,7 @@ const HANDLERS: Record<string, Handler> = {
 	'pcb.net.color.set': pcbNetColorSet,
 	'pcb.line.create': pcbLineCreate,
 	'pcb.via.create': pcbViaCreate,
+	'pcb.via.modify': pcbViaModify,
 	'pcb.line.list': pcbLineList,
 	'pcb.via.list': pcbViaList,
 	'pcb.route.rip_up': pcbRouteRipUp,
@@ -16858,6 +17904,7 @@ const HANDLERS: Record<string, Handler> = {
 	'pcb.region.delete': pcbRegionDelete,
 	'pcb.fill.create': pcbFillCreate,
 	'pcb.fill.list': pcbFillList,
+	'pcb.footprint.holes': pcbFootprintHoles,
 	'pcb.fill.delete': pcbFillDelete,
 	'pcb.save': pcbSave,
 	'pcb.export.dsn': pcbExportDsn,

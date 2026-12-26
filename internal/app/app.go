@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
@@ -124,8 +125,29 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		newUpdateCmd(cfg, stdout, stderr),
 	)
 	installMissingSubcommandErrors(root)
+	root.SetFlagErrorFunc(jsonFlagHint)
 
 	return root
+}
+
+// acceptJSONFlag lets a command whose output is always the daemon's JSON take
+// `--json` too. Agents add it by habit; refusing it cost a red failed call and a
+// retry for the same read. Hidden and ignored: the output does not change.
+func acceptJSONFlag(c *cobra.Command) {
+	c.Flags().Bool("json", false, "accepted for compatibility; this command always prints JSON")
+	_ = c.Flags().MarkHidden("json")
+}
+
+// jsonFlagHint turns `unknown flag: --json` into the next step: the command's
+// own output (JSON or a table) without the flag.
+func jsonFlagHint(c *cobra.Command, err error) error {
+	if err != nil && strings.Contains(err.Error(), "unknown flag: --json") {
+		return fmt.Errorf("%w (`%s` has no --json flag; run it without --json, it prints its normal output)", err, c.CommandPath())
+	}
+	if err != nil {
+		return flagSuggestionHint(c, err)
+	}
+	return err
 }
 
 // Cobra treats an unhandled argument after a non-runnable command group as a
@@ -137,7 +159,7 @@ func installMissingSubcommandErrors(root *cobra.Command) {
 		if len(command.Commands()) > 0 && command.Run == nil && command.RunE == nil {
 			command.RunE = func(cmd *cobra.Command, args []string) error {
 				if len(args) > 0 {
-					return fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath())
+					return unknownCommandError(cmd, args[0])
 				}
 				return cmd.Help()
 			}
@@ -149,6 +171,15 @@ func installMissingSubcommandErrors(root *cobra.Command) {
 	for _, child := range root.Commands() {
 		visit(child)
 	}
+	// The root keeps cobra's own unknown-command check (it runs before RunE)
+	// but gains cross-group suggestions: `easyeda route` → `easyeda pcb route`.
+	root.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) > 0 {
+			return unknownCommandError(cmd, args[0])
+		}
+		return nil
+	}
+	root.RunE = func(cmd *cobra.Command, args []string) error { return cmd.Help() }
 }
 
 // ── version ───────────────────────────────────────────────────────────────

@@ -9,7 +9,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -21,16 +20,42 @@ import (
 	"github.com/zhoushoujianwork/easyeda-agent/internal/spec"
 )
 
-// runExternalRouter keeps the command-template interface while selecting the
-// native shell on each platform.  Using sh on Windows strips backslashes from
-// DSN/SES paths and makes Freerouting fail before it can read the input.
-func runExternalRouter(ctx context.Context, command string, stderr io.Writer) error {
-	var cmd *exec.Cmd
-	if runtime.GOOS == "windows" {
-		cmd = exec.CommandContext(ctx, "cmd.exe", "/C", command)
-	} else {
-		cmd = exec.CommandContext(ctx, "sh", "-c", command)
+// External router templates keep the documented `{in}` / `{out}` placeholders,
+// but the DSN/SES paths are never spliced into shell syntax: each placeholder
+// becomes a quoted environment-variable reference and the real paths travel in
+// the child environment. A project path with spaces or shell metacharacters is
+// therefore always one literal argument (CWE-78, easyeda-agent#510).
+const (
+	routerInEnv  = "EASYEDA_ROUTER_IN"
+	routerOutEnv = "EASYEDA_ROUTER_OUT"
+)
+
+// routerShellCommand turns a router template into the command string for the
+// platform shell. Placeholders a user already wrapped in quotes are unwrapped
+// first so the generated reference is not nested inside single quotes (which
+// sh would not expand) or doubled quotes.
+func routerShellCommand(tmpl, goos string) string {
+	ref := func(name string) string {
+		if goos == "windows" {
+			// Inside double quotes cmd.exe treats & | < > ^ literally, and a
+			// Windows file name cannot contain a double quote.
+			return `"%` + name + `%"`
+		}
+		return `"$` + name + `"`
 	}
+	in, out := ref(routerInEnv), ref(routerOutEnv)
+	return strings.NewReplacer(
+		`'{in}'`, in, `"{in}"`, in, `{in}`, in,
+		`'{out}'`, out, `"{out}"`, out, `{out}`, out,
+	).Replace(tmpl)
+}
+
+// runExternalRouter runs a router template with the native shell on each
+// platform. Using sh on Windows strips backslashes from DSN/SES paths and makes
+// Freerouting fail before it can read the input.
+func runExternalRouter(ctx context.Context, tmpl, inPath, outPath string, stderr io.Writer) error {
+	cmd := externalRouterCmd(ctx, routerShellCommand(tmpl, runtime.GOOS))
+	cmd.Env = append(os.Environ(), routerInEnv+"="+inPath, routerOutEnv+"="+outPath)
 	cmd.Stdout = stderr
 	cmd.Stderr = stderr
 	return cmd.Run()
@@ -40,17 +65,71 @@ func checkPcbStackupResponse(data []byte) error {
 	var response struct {
 		OK     bool `json:"ok"`
 		Result struct {
-			Verified bool `json:"verified"`
-			Partial  bool `json:"partial"`
+			Verified    bool   `json:"verified"`
+			Partial     bool   `json:"partial"`
+			HostVersion string `json:"hostVersion"`
+			Reason      string `json:"reason"`
+			Modified    []struct {
+				Layer   int    `json:"layer"`
+				Outcome string `json:"outcome"`
+				Reason  string `json:"reason"`
+				Refused string `json:"refused"`
+				Actual  struct {
+					Type string `json:"type"`
+					Name string `json:"name"`
+				} `json:"actual"`
+			} `json:"modified"`
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(data, &response); err != nil {
 		return fmt.Errorf("decode PCB stackup readback: %w", err)
 	}
-	if !response.OK || !response.Result.Verified || response.Result.Partial {
-		return fmt.Errorf("PCB stackup was not fully applied; inspect written and actual layer fields before retrying")
+	if response.OK && response.Result.Verified && !response.Result.Partial {
+		return nil
 	}
-	return nil
+	var details []string
+	for _, item := range response.Result.Modified {
+		if item.Outcome == "verified" || item.Outcome == "already-matches" {
+			continue
+		}
+		detail := fmt.Sprintf("layer %d: outcome=%s", item.Layer, item.Outcome)
+		if item.Reason != "" {
+			detail += " reason=" + item.Reason
+		}
+		if item.Refused != "" {
+			detail += " (" + item.Refused + ")"
+		}
+		if item.Actual.Type != "" {
+			detail += " actual.type=" + item.Actual.Type
+		}
+		if item.Actual.Name != "" {
+			detail += " actual.name=" + item.Actual.Name
+		}
+		details = append(details, detail)
+	}
+	reason := response.Result.Reason
+	if reason == "" {
+		for _, item := range response.Result.Modified {
+			if item.Reason != "" {
+				reason = item.Reason
+				break
+			}
+		}
+	}
+	message := "PCB stackup was not fully applied"
+	if reason != "" {
+		message += " (" + reason + ")"
+	}
+	if response.Result.HostVersion != "" {
+		message += " on host " + response.Result.HostVersion
+	}
+	if len(details) > 0 {
+		message += "; " + strings.Join(details, ", ")
+	}
+	if reason == "HOST_MODIFY_LAYER_REJECTED" || reason == "HOST_MODIFY_LAYER_TRUE_NOOP" {
+		message += "; the host rejected pcb_Layer.modifyLayer inner-layer type changes (easyeda-api-sdk#44) — use a signal-layer pour or upgrade the host"
+	}
+	return fmt.Errorf("%s", message)
 }
 
 // PCB DRC's native verdict is independent of a successful action round-trip.
@@ -319,6 +398,10 @@ func parseCopperAreaObstacles(fillsRaw, pouredRaw []any) ([]pcbCopperArea, error
 			if fillID == "" {
 				fillID = fmt.Sprintf("%s:%d", id, j)
 			}
+			filled, ok := fill["fill"].(bool)
+			if !ok || !filled {
+				return nil, fmt.Errorf("materialized poured %s fill %s is an unfilled stroke; the area-only board model requires filled copper", id, fillID)
+			}
 			contours, err := polygonSourceContours(fill["source"])
 			if err != nil {
 				return nil, fmt.Errorf("materialized poured %s fill %s geometry is unknown: %w", id, fillID, err)
@@ -502,7 +585,9 @@ piles another recompute onto the webview and makes it worse).
 
 Both output modes exit non-zero when the native verdict is false or unavailable,
 with the result preserved on stdout. --json also retains the original result in
-nativeResult so unrecognized native detail is not silently discarded. Action or
+nativeResult so unrecognized native detail is not silently discarded, and keeps
+the response context (projectUuid, documentUuid, windowId, createdAt) so the
+report alone identifies the board it judged. Action or
 response-shape failures preserve the original response instead of a flat report.`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb drc
@@ -526,7 +611,10 @@ response-shape failures preserve the original response instead of a flat report.
 					return drcTimeoutHint(err, stderr)
 				}
 				var envelope struct {
-					Result map[string]any `json:"result"`
+					Result    map[string]any `json:"result"`
+					Context   *actionContext `json:"context"`
+					WindowID  string         `json:"windowId"`
+					CreatedAt string         `json:"createdAt"`
 				}
 				if err := json.Unmarshal(response.Bytes(), &envelope); err != nil {
 					if flatJSON {
@@ -539,10 +627,15 @@ response-shape failures preserve the original response instead of a flat report.
 				if !flatJSON {
 					return pcbDrcVerdictError(envelope.Result)
 				}
+				// Keep the document identity so drc.json alone says which board
+				// it judged (#407).
 				report := struct {
+					Context   *actionContext `json:"context,omitempty"`
+					WindowID  string         `json:"windowId,omitempty"`
+					CreatedAt string         `json:"createdAt,omitempty"`
 					drcFlatReport
 					NativeResult map[string]any `json:"nativeResult"`
-				}{flattenDrcResult(envelope.Result), envelope.Result}
+				}{envelope.Context, envelope.WindowID, envelope.CreatedAt, flattenDrcResult(envelope.Result), envelope.Result}
 				out, err := json.MarshalIndent(report, "", "  ")
 				if err != nil {
 					return err
@@ -712,6 +805,7 @@ so in a single-design project you can just run 'easyeda pcb new-board'.`,
 		c.Flags().StringVar(&layer, "layer", "", "filter by layer (e.g. TOP, BOTTOM)")
 		c.Flags().BoolVar(&includeBBox, "include-bbox", false, "attach each component's rendered extent {minX,minY,maxX,maxY} + center {x,y} (bbox geometric center, CLI-computed)")
 		c.Flags().BoolVar(&includePads, "include-pads", false, "attach each component's pads (net-by-name surface)")
+		acceptJSONFlag(c)
 		pcb.AddCommand(c)
 	}
 
@@ -1434,14 +1528,27 @@ the placement priorities in pcb-layout-conventions.md (easyeda-agent) afterward.
 	}
 
 	// ── outline-get / outline-set / outline-clear (板框) ───────────────────
-	pcb.AddCommand(&cobra.Command{
-		Use:   "outline-get",
-		Short: "Read the board outline, including true center-line dimensions and rendered bbox",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return dispatch(cfg, "pcb.outline.get", window, nil, stdout, stderr)
-		},
-	})
+	{
+		var withSources bool
+		c := &cobra.Command{
+			Use:   "outline-get",
+			Short: "Read the board outline, including true center-line dimensions and rendered bbox",
+			Long: `Read the board outline, including true center-line dimensions and rendered bbox.
+
+--sources also prints the raw polygon source of every outline polyline: use it to
+see why an outline degrades to its bbox (outlineFormat) on a real board.`,
+			Args: cobra.NoArgs,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				var payload map[string]any
+				if withSources {
+					payload = map[string]any{"includeSources": true}
+				}
+				return dispatch(cfg, "pcb.outline.get", window, payload, stdout, stderr)
+			},
+		}
+		c.Flags().BoolVar(&withSources, "sources", false, "also print the raw polygon source of every outline polyline (diagnostics)")
+		pcb.AddCommand(c)
+	}
 	{
 		var pointsJSON string
 		var lineWidth float64
@@ -1784,6 +1891,69 @@ pours reflow under the new clearance.`,
 		c.Flags().StringVar(&net, "net", "", "net name to bind the via to")
 		pcb.AddCommand(c)
 	}
+	{
+		var id, net string
+		var x, y, hole, diameter float64
+		var lock, unlock bool
+		c := &cobra.Command{
+			Use:   "via-modify",
+			Short: "Modify one via by primitiveId (exact sizes, net or lock) with precise readback",
+			Long: `Modify one via by primitiveId and verify the requested fields against a fresh
+toAsync()+reset() readback.
+
+The host rounds unspecified via geometry to a 0.1 mil display grid when it
+applies modify(), so a lock-only write can turn 24.0199/12.01 into 24/12
+(#403). Pass the exact --hole/--diameter values to restore them; this command
+is also the repair path for a via that was already rounded by an older lock.`,
+			Args: cobra.NoArgs,
+			Example: `  easyeda pcb via-modify --id <pid> --hole 12.01 --diameter 24.0199
+  easyeda pcb via-modify --id <pid> --lock
+  easyeda pcb via-modify --id <pid> --unlock`,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if id == "" {
+					return fmt.Errorf("--id is required")
+				}
+				if lock && unlock {
+					return fmt.Errorf("--lock and --unlock are mutually exclusive")
+				}
+				payload := map[string]any{"primitiveId": id}
+				if cmd.Flags().Changed("x") {
+					payload["x"] = x
+				}
+				if cmd.Flags().Changed("y") {
+					payload["y"] = y
+				}
+				if cmd.Flags().Changed("hole") {
+					payload["holeDiameter"] = hole
+				}
+				if cmd.Flags().Changed("diameter") {
+					payload["diameter"] = diameter
+				}
+				if net != "" {
+					payload["net"] = net
+				}
+				if lock {
+					payload["primitiveLock"] = true
+				}
+				if unlock {
+					payload["primitiveLock"] = false
+				}
+				if len(payload) == 1 {
+					return fmt.Errorf("provide at least one of --net/--x/--y/--hole/--diameter/--lock/--unlock")
+				}
+				return dispatch(cfg, "pcb.via.modify", window, payload, stdout, stderr)
+			},
+		}
+		c.Flags().StringVar(&id, "id", "", "via primitiveId (required)")
+		c.Flags().Float64Var(&x, "x", 0, "via center X (mil)")
+		c.Flags().Float64Var(&y, "y", 0, "via center Y (mil)")
+		c.Flags().Float64Var(&hole, "hole", 0, "exact hole (drill) diameter (mil)")
+		c.Flags().Float64Var(&diameter, "diameter", 0, "exact outer diameter (mil)")
+		c.Flags().StringVar(&net, "net", "", "net name to bind")
+		c.Flags().BoolVar(&lock, "lock", false, "set the primitive lock")
+		c.Flags().BoolVar(&unlock, "unlock", false, "clear the primitive lock")
+		pcb.AddCommand(c)
+	}
 
 	// ── save ───────────────────────────────────────────────────────────────
 	// pcb.save — PCB counterpart to `sch save`. PCB edits are in-memory until
@@ -1801,11 +1971,13 @@ pours reflow under the new clearance.`,
 	{
 		var net string
 		var layer int
+		var precise bool
 		c := &cobra.Command{
-			Use:     "track-list",
-			Short:   "List copper tracks (导线), optionally by net/layer",
-			Args:    cobra.NoArgs,
-			Example: `  easyeda pcb track-list --net GND`,
+			Use:   "track-list",
+			Short: "List copper tracks (导线), optionally by net/layer",
+			Args:  cobra.NoArgs,
+			Example: `  easyeda pcb track-list --net GND
+  easyeda pcb track-list --net RF --precise   # exact width/endpoints (slower)`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				payload := map[string]any{}
 				if net != "" {
@@ -1814,29 +1986,44 @@ pours reflow under the new clearance.`,
 				if cmd.Flags().Changed("layer") {
 					payload["layer"] = layer
 				}
+				if precise {
+					payload["precise"] = true
+				}
 				return dispatch(cfg, "pcb.line.list", window, payload, stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "", "filter by net name")
 		c.Flags().IntVar(&layer, "layer", 0, "filter by copper layer id (TOP=1, BOTTOM=2)")
+		c.Flags().BoolVar(&precise, "precise", false, "read exact width/endpoints per primitive (slower; default sizes are display-rounded to 0.1 mil)")
 		pcb.AddCommand(c)
 	}
 	{
 		var net string
+		var fast bool
 		c := &cobra.Command{
-			Use:     "via-list",
-			Short:   "List vias (过孔), optionally by net",
-			Args:    cobra.NoArgs,
-			Example: `  easyeda pcb via-list --net GND`,
+			Use:   "via-list",
+			Short: "List vias (过孔) with exact drill/outer diameters, optionally by net",
+			Long: `List vias (过孔) with exact drill/outer diameters.
+
+The SDK's bulk read rounds via sizes to a 0.1 mil display grid (24.02/12.01
+reads as 24/12), so each via is refreshed with toAsync()+reset() by default.
+Pass --fast for a plain bulk read when IDs are all you need.`,
+			Args: cobra.NoArgs,
+			Example: `  easyeda pcb via-list --net GND
+  easyeda pcb via-list --net GND --fast   # display-rounded 0.1 mil sizes`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				payload := map[string]any{}
 				if net != "" {
 					payload["net"] = net
 				}
+				if !fast {
+					payload["precise"] = true
+				}
 				return dispatch(cfg, "pcb.via.list", window, payload, stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "", "filter by net name")
+		c.Flags().BoolVar(&fast, "fast", false, "plain bulk read (sizes display-rounded to 0.1 mil)")
 		pcb.AddCommand(c)
 	}
 
@@ -2987,14 +3174,23 @@ external router (Freerouting) would route under the antenna. The result reports
 		pcb.AddCommand(c)
 	}
 	{
-		var format string
+		var format, userRequested string
 		c := &cobra.Command{
 			Use:   "import-autoroute <file>",
-			Short: "Import a routed result (Specctra .ses / autoroute .json) into the active PCB",
-			Args:  cobra.ExactArgs(1),
-			Example: `  easyeda pcb import-autoroute design.ses
-  easyeda pcb import-autoroute route.json --format json`,
+			Short: "Import a routed result (Specctra .ses / autoroute .json) into the active PCB — only when the user explicitly asked for autorouting",
+			Long: `Import an autorouter result into the active PCB.
+
+Off by default: routing is done by the agent (pcb route-critical, pcb route solve,
+pcb fanout, pcb track/via; GND by pour + stitching vias). Pass --user-requested
+with the user's own words only when the user explicitly asked for autorouting
+in this conversation; without it the command refuses before touching the board.`,
+			Args: cobra.ExactArgs(1),
+			Example: `  easyeda pcb import-autoroute design.ses --user-requested "用户：这块板可以用自动布线"
+  easyeda pcb import-autoroute route.json --format json --user-requested "<用户原话>"`,
 			RunE: func(cmd *cobra.Command, args []string) error {
+				if err := requireAutorouteConsent("pcb import-autoroute", userRequested); err != nil {
+					return err
+				}
 				data, err := os.ReadFile(args[0])
 				if err != nil {
 					return fmt.Errorf("read routed file: %w", err)
@@ -3011,10 +3207,11 @@ external router (Freerouting) would route under the antenna. The result reports
 					"format":     format,
 					"fileName":   filepath.Base(args[0]),
 				}
-				return dispatch(cfg, "pcb.import_autoroute", window, payload, stdout, stderr)
+				return dispatch(cfg, "pcb.import_autoroute", window, withAutorouteConsent(payload, userRequested), stdout, stderr)
 			},
 		}
 		c.Flags().StringVar(&format, "format", "", "ses | json (default: inferred from extension)")
+		c.Flags().StringVar(&userRequested, "user-requested", "", "required: the user's own words explicitly asking for autorouting in this conversation")
 		pcb.AddCommand(c)
 	}
 	{
@@ -3091,6 +3288,8 @@ external router (Freerouting) would route under the antenna. The result reports
 	pcb.AddCommand(newPcbModuleOwnedCmd(stdout, stderr))
 	// ── refine: 打分驱动的精修环（默认 dry-run，按步回滚）──────────────────────
 	pcb.AddCommand(newPcbRefineCmd(cfg, &window, stdout, stderr))
+	// ── tidy: 一键整理布局（推开重叠、留焊接间距、收紧；默认 dry-run）────────────
+	pcb.AddCommand(newPcbTidyCmd(cfg, &window, stdout, stderr))
 	// ── autoroute: the official router by default; an external engine on request ─
 	// Default: eda.pcb_Document.autoRouting (pcb.route.auto), existing copper kept.
 	// With --router / FREEROUTING_CMD: export DSN → external engine → import SES → DRC.
@@ -3102,11 +3301,20 @@ external router (Freerouting) would route under the antenna. The result reports
 		var corner, optimize string
 		var routeTimeout time.Duration
 		var jobID string
-		var forceReason, forceUnsafeReason string
+		var forceReason, forceUnsafeReason, userRequested string
 		c := &cobra.Command{
 			Use:   "autoroute",
-			Short: "Auto-route the active PCB with the official EasyEDA router (or an external engine via --router)",
-			Long: `Default: run the official router — the same engine as the native
+			Short: "Auto-route with the official EasyEDA router — off by default, only when the user explicitly asked",
+			Long: `Off by default. Routing is done by the agent: pcb escape-plan/fanout, then
+pcb route-critical for power and differential pairs, then pcb route solve per net
+(written as tracks/vias), pcb track/via for the rest, GND by pcb power-pour plus
+stitching vias. On crowded boards the official router mostly fails and each run
+waits 1–3 minutes. Pass --user-requested with the user's own words only when the
+user explicitly asked for autorouting in this conversation; without it the
+command refuses before touching the board. Following or cancelling a running job
+(--job) needs no consent.
+
+When allowed, it runs the official router — the same engine as the native
 布线 → 自动布线 dialog, with no popup. On EasyEDA >= 4.1.79 it runs as a native
 job (startAutoRouting): progress (host-reported state/progress, elapsed) is
 printed every 5s, and --timeout or Ctrl-C cancels the job and waits up to 10s
@@ -3119,19 +3327,26 @@ fails if any locked primitive disappears. Exclude nets you will pour (GND) or ha
 already routed with --ignore-net. The result lists the router's per-net report
 and the created copper. Afterwards: pcb save → doc reload → pcb drc / pcb check.
 
-  easyeda pcb autoroute --layers 1,2 --ignore-net GND --ignore-net XTAL_P
+  easyeda pcb autoroute --net USB_DP,USB_DM --layers 1,2 --ignore-net GND \
+    --user-requested "用户：USB 这两根可以用自动布线"
 
 External engine (fallback): --router '<dsn→ses command> {in} {out}' (or
 FREEROUTING_CMD) exports a Specctra DSN, runs it, imports the SES and runs DRC.
 getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`,
 			Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error {
+				if jobID == "" {
+					if err := requireAutorouteConsent("pcb autoroute", userRequested); err != nil {
+						return err
+					}
+					fmt.Fprintf(stderr, "autoroute allowed by user request: %q\n", strings.TrimSpace(userRequested))
+				}
 				tmpl := routerCmd
 				if tmpl == "" {
 					tmpl = os.Getenv("FREEROUTING_CMD")
 				}
 				if tmpl == "" {
-					return runOfficialAutoroute(cfg, window, nets, ignoreNets, layers, corner, optimize, routeTimeout, jobID, stdout, stderr)
+					return runOfficialAutoroute(cfg, window, nets, ignoreNets, layers, corner, optimize, routeTimeout, jobID, userRequested, stdout, stderr)
 				}
 				// Workflow stage state is historical diagnostic data only. Autoroute
 				// proceeds from the live board and its factual preflights below.
@@ -3154,11 +3369,10 @@ getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`
 
 				// 2. Run the external router: {in}=DSN, {out}=SES.
 				sesPath := strings.TrimSuffix(dsnPath, ".dsn") + ".ses"
-				runStr := strings.NewReplacer("{in}", dsnPath, "{out}", sesPath).Replace(tmpl)
-				fmt.Fprintf(stderr, "routing: %s\n", runStr)
+				fmt.Fprintf(stderr, "routing: %s ({in}=%s {out}=%s)\n", tmpl, dsnPath, sesPath)
 				routerCtx, cancelRouter := context.WithTimeout(context.Background(), 10*time.Minute)
 				defer cancelRouter()
-				if err := runExternalRouter(routerCtx, runStr, stderr); err != nil {
+				if err := runExternalRouter(routerCtx, tmpl, dsnPath, sesPath, stderr); err != nil {
 					if routerCtx.Err() != nil {
 						return fmt.Errorf("external router timed out after 10m: %w", routerCtx.Err())
 					}
@@ -3177,11 +3391,11 @@ getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`
 					return fmt.Errorf("read SES: %w", err)
 				}
 				fmt.Fprintf(stderr, "importing SES (%d bytes) → tracks/vias\n", len(data))
-				if err := dispatch(cfg, "pcb.import_autoroute", window, map[string]any{
+				if err := dispatch(cfg, "pcb.import_autoroute", window, withAutorouteConsent(map[string]any{
 					"fileBase64": base64.StdEncoding.EncodeToString(data),
 					"format":     "ses",
 					"fileName":   filepath.Base(sesPath),
-				}, stdout, stderr); err != nil {
+				}, userRequested), stdout, stderr); err != nil {
 					return err
 				}
 
@@ -3202,6 +3416,7 @@ getDsnFile drops keep-out regions, so verify the DSN before trusting that path.`
 		c.Flags().StringVar(&corner, "corner", "45", "official router: corner style 45|90")
 		c.Flags().StringVar(&optimize, "optimize", "completion", "official router: completion (布通率) | faster (速度)")
 		c.Flags().DurationVar(&routeTimeout, "timeout", 10*time.Minute, "official router: run budget; on expiry the job is cancelled on the host (blocking fallback: only the CLI wait ends)")
+		c.Flags().StringVar(&userRequested, "user-requested", "", "required to start a run: the user's own words explicitly asking for autorouting in this conversation (not needed with --job)")
 		c.Flags().StringVar(&jobID, "job", "", "official router: follow (and on --timeout/Ctrl-C cancel) an already started job id instead of starting one")
 		c.Flags().StringVar(&forceReason, "force", "", "deprecated compatibility option; workflow stages no longer gate routing")
 		c.Flags().StringVar(&forceUnsafeReason, "force-unsafe", "", "deprecated compatibility option; workflow stages no longer gate routing")
@@ -4221,7 +4436,10 @@ so it can gate the flow. Arcs are out of scope for v1 (line/via/pad only).`,
 inner layer. A PLANE (内电层) inner layer is a solid negative plane, the clean way
 to distribute GND + power on 4+ layer boards: each gets a dedicated plane instead
 of two power nets fighting over one layer (the 2-layer pour conflict). Read the
-current stackup with 'pcb layers' (copperLayerCount + each layer's type).`,
+current stackup with 'pcb layers' (copperLayerCount + each layer's type).
+Some EasyEDA hosts reject pcb_Layer.modifyLayer type changes (4.1.100 is tracked
+in easyeda-api-sdk#44); the result then reports the per-layer outcome/reason and
+leaves the layer unchanged — use a signal-layer pour instead of retrying.`,
 		}
 		{
 			c := &cobra.Command{
@@ -4289,7 +4507,7 @@ current stackup with 'pcb layers' (copperLayerCount + each layer's type).`,
 	// ceshi: DRC No-Connection → 0. Core in pcb_powerplanes.go.
 	{
 		var gndLayer, powerLayer int
-		var dryRun, gndPlane, allowStackupChange bool
+		var dryRun, gndPlane, allowSignalFallback, allowStackupChange bool
 		c := &cobra.Command{
 			Use:   "power-planes",
 			Short: "4-layer power distribution: GND 内电层 + power inner plane + via-stitch (fixes 2-layer pour conflict)",
@@ -4305,11 +4523,15 @@ stranded 5 of ceshi's 3V3 pads). This:
   4. pours each net on its inner layer,
   5. flips the GND inner layer to 内电层/PLANE (--gnd-plane, default on), then rebuilds.
 
-Step 5 uses the verified pour-while-SIGNAL → flip-type → rebuild recipe: the net-bound
-GND fill survives the flip and DRC stays clean (0 Plane-Zone/via clashes). The power
-layer stays 信号层 so its net pour is an ordinary positive plane — matching the common
-customer stackup (GND=内电层, VCC/3V3=信号层). Pass --gnd-plane=false to keep GND as a
-plain signal-layer pour.
+Step 5 uses the pour-while-SIGNAL → flip-type → rebuild recipe when the host actually
+applies the type change: the net-bound GND fill survives the flip and DRC stays clean
+(0 Plane-Zone/via clashes). The power layer stays 信号层 so its net pour is an ordinary
+positive plane — matching the common customer stackup (GND=内电层, VCC/3V3=信号层).
+Hosts whose pcb_Layer.modifyLayer rejects the type change (e.g. 4.1.100, tracked in
+easyeda-api-sdk#44) leave GND on a signal layer. The command fails by default.
+Use --gnd-plane=false to choose a signal layer up front. With --allow-signal-fallback,
+success requires a fresh readback of the SIGNAL layer and the GND pours made by
+this run. In every mode the host must report rebuilding all pours it listed.
 
 Validated on ceshi: DRC 31 → 0, No-Connection → 0. Run AFTER auto-place + outline-fit
 + route-short (signals). Two power nets sharing one plane layer re-create the conflict
@@ -4320,14 +4542,19 @@ current/target layer counts without mutation. Missing layer evidence always refu
 			Example: `  easyeda pcb power-planes
   easyeda pcb power-planes --gnd-layer 15 --power-layer 16
   easyeda pcb power-planes --gnd-plane=false   # keep GND as a signal-layer pour
+  easyeda pcb power-planes --allow-signal-fallback  # explicit degraded result if the host rejects PLANE
   easyeda pcb power-planes --dry-run`,
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return runPowerPlanes(cfg, window, gndLayer, powerLayer, gndPlane, dryRun, allowStackupChange, stdout, stderr)
+				return runPowerPlanes(cfg, window, gndLayer, powerLayer, gndPlane, allowSignalFallback, dryRun, allowStackupChange, stdout, stderr)
 			},
 		}
 		c.Flags().IntVar(&gndLayer, "gnd-layer", 15, "inner layer id for the GND plane (15=Inner1)")
 		c.Flags().IntVar(&powerLayer, "power-layer", 16, "inner layer id for the power plane (16=Inner2)")
 		c.Flags().BoolVar(&gndPlane, "gnd-plane", true, "flip the GND inner layer to 内电层/PLANE after pouring (customer-stackup correct)")
+		c.Flags().BoolVar(&allowSignalFallback, "allow-signal-fallback", false,
+			"accept a host that rejects the PLANE type change after verifying the SIGNAL layer, GND pours and rebuild. "+
+				"Returns degraded=true on verified fallback. Use --gnd-plane=false to choose a signal layer up front. "+
+				"Tracked host limitation: easyeda-api-sdk#44")
 		c.Flags().BoolVar(&dryRun, "dry-run", false, "print the plan (nets→layers, pad counts) without mutating")
 		c.Flags().BoolVar(&allowStackupChange, "allow-stackup-change", false,
 			"permit step 1 to CHANGE the board's copper layer count (pcb stackup set --layers 4). "+

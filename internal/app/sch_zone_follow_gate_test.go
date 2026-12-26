@@ -361,8 +361,9 @@ func TestZfSide_TallBodyMarkersHangSideways(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if legConv.FrameW != 175 || legConv.FrameH != 907 {
-		t.Fatalf("变异对照该产出 175×907(与真机 244×863 同型),得到 %.0f×%.0f",
+	// 186.5(原 175):横放旗的名字按实测竖排在旗端外(sideFlagTextBand,2026-12-17)。
+	if legConv.FrameW != 186.5 || legConv.FrameH != 907 {
+		t.Fatalf("变异对照该产出 186.5×907(与真机 244×863 同型),得到 %v×%v",
 			legConv.FrameW, legConv.FrameH)
 	}
 	if dom.fitRank(legConv.FrameW, legConv.FrameH) != 0 {

@@ -65,6 +65,10 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 
 验收：参照不能调用生产 `Solve`，并用可人工审查的独立路径集合或独立几何判定避免同源缺陷；只有完整穷举才能标模型内最优/无解。受限的预定义路径集合只证明该集合，超时保持未知。用参照核对生产候选的合法性和质量差距，已知可行但当前漏解的案例单列为挑战集，不能伪造生产通过断言。默认四包测试无需外部求解器；可选离线实验若用其他语言/求解器，依赖和复现入口另列。
 
+**已落地的统一评价入口（离线，`offline-verified`）**：`pcb layout eval --cases <目录> --out <报告.json>`（`make pcb-solver-eval`）逐例输出 solve 状态、生产 `pcbsolve.Check` 结论、不调用生产求解器的 witness 判定、质量向量与状态/耗时/内存；`pkg/pcbsolve/evalcheck` 仅覆盖单层零过孔的独立几何判定，多层/过孔/平面/差分等明确列为 `unsupported` 且不记为通过。这只是一个可比较入口，不代替下面的有限穷举参照，也不把离线通过写成现场验收。
+
+**已落地的有限精确参照（`offline-verified`）**：[finite_oracle_test.go](../pkg/pcbsolve/finite_oracle_test.go) 声明有限的位姿与手写路径集合，自带点/线段/矩形/过孔跨度与净距判定，独立于 `pcbsolve.Solve`、`pcbsolve.Check` 与 `pcblayout`/`pcbrouting` 的生成与检查函数。当前覆盖 2～4 个移动组的直连、同层替代路径、二层换层/双过孔、独立无解判定和预算耗尽；完整枚举才输出 `optimal`/`infeasible`，超出叶节点预算一律 `unknown` 且不保留最优声明。测试同时用参照核对生产候选的刚性投影、路径/过孔合法性与目标向量，达标才断言相等，未达只用 `t.Errorf` 记录具体差距。挑战集固定记录“两层板窄间隙需同层替代路径、生产每个允许层只求一条路线因而无候选”的最小案例，只打印 `CHALLENGE`，不写成生产通过。边界仍为二层信号层、无区域/平面、无组内铜，四层与非法过孔跨度按 A4 另行 fail-closed。
+
 ## A2：同层多候选路线与搜索预算改进
 
 **建议 Issue 标题**：`feat(pcb): explore bounded alternative routes on the same copper layer`
@@ -96,6 +100,8 @@ go test ./pkg/pcbrouting ./pkg/pcbsolve -run '^$' -bench . -benchmem -count=3
 每个阶段的验收包含正例、未知层用途/非法换层/中间层障碍/平面缺测负例，以及独立重建候选和二层兼容回归。用相同预算比较增加层选择带来的搜索代价；四层及六层分别报告，几何寻路、平面/回流检查和现场持久化分别标注覆盖范围。
 
 四信号层案例仅验证分层搜索，不是推荐的生产层叠。增加 SIGNAL/GND/GND/SIGNAL 与 SIGNAL/GND/PWR/SIGNAL 对照时，分别声明参考层和回流条件；后者不能因为层名齐全就自动通过高速规则。先固定输入层叠，跨层叠/板层数与制造成本的优化另行立题。
+
+**已落地的模型负例（离线，`offline-verified`）**：[model_layers_test.go](../pkg/pcbmodel/model_layers_test.go) 固定四层与六层（含 GND/PWR 平面）层叠可作为模型描述；重复层 ID、未知或空层用途、平面层缺 `planeNet`、焊盘/走线/过孔使用未声明层、过孔不起止同层均按具体层号拒绝。[multilayer_negative_test.go](../pkg/pcbsolve/multilayer_negative_test.go) 要求 `pcbsolve.Solve`、`pcbsolve.Check` 和 `pcblayout.Generate` 对四层/六层板给出“声明层数 + 二层不支持”的明确诊断且不产生候选；四层板上的盲孔、埋孔、内层走线与内层铜区域必须 fail-closed，不能被忽略；二层板携带未声明内层铜同样拒绝。这些负例只证明当前拒绝行为，多层搜索、平面/回流约束与盲埋孔工艺仍是 `planned`。
 
 ## 社区启动条件与维护分工
 

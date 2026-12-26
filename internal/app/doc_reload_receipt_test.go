@@ -163,3 +163,26 @@ func TestReloadReceiptAcceptsBypassCurrentWithOrderedInventory(t *testing.T) {
 		t.Fatalf("bypass identity observation rejected: receipt=%+v err=%v", r, err)
 	}
 }
+
+// EdaDesk #116: a reload that fails at the ready stage keeps the reads it made.
+func TestReloadReceiptReadyFailureKeepsReadTrace(t *testing.T) {
+	fx, cfg := newReloadFixture(t, false)
+	fx.responseChange = func(action string, response map[string]any) {
+		if action == "pcb.components.list" {
+			response["ok"] = false
+			response["error"] = map[string]any{"code": "TIMEOUT", "message": "connector did not respond"}
+		}
+	}
+	r, err := reloadDocumentWithReceipt(cfg, "w1", "pcb-target", "pcb-target")
+	if err == nil || r.Status != "partial" || r.FailedStage != "ready" || !r.Saved || r.Readiness != nil {
+		t.Fatalf("receipt=%+v err=%v", r, err)
+	}
+	ready := r.Steps[len(r.Steps)-1]
+	if ready.Stage != "ready" || len(ready.Reads) == 0 || ready.Reads[len(ready.Reads)-1].Action != "pcb.components.list" || ready.Reads[len(ready.Reads)-1].Error == "" {
+		t.Fatalf("ready step: %+v", ready)
+	}
+	b, _ := json.Marshal(r)
+	if !strings.Contains(string(b), `"reads":[{"action":"document.current"`) || !strings.Contains(string(b), `"elapsedMs":`) {
+		t.Fatal(string(b))
+	}
+}

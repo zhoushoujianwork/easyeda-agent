@@ -62,15 +62,20 @@ USB：顶层、不换层、类差分成对；晶振：顶层、不打孔、短�
 每个需要的 GND 焊盘打 dog-bone 过孔：焊盘外、0/45/90° 短桩、24/12 mil（按规则），锁定。先布信号会把去耦 GND
 焊盘围死，现场只能拆线重来。
 
-## 7. 官方自动布线
+## 7. AI 逐网布线（默认）
+
+默认由 Agent 自己走线：`pcb route-critical` 先布电源与差分，其余逐网 `pcb route solve`（两层 `"maxVias": 2`）
+求解后写入，求解不出的按规划用 `pcb track` / `pcb via` 逐段写（见[AI 走线方法](pcb-routing.md#ai-走线为默认官方自动布线需用户明确要求)）。
+失败网：只拆诊断点名的挡路网后先布它；稠密扇出先近列后远列；信号换层 ≤ 2 孔。
+
+官方自动布线只在用户本次明确要求时用，CLI 须带用户原话，否则拒绝：
 
 ```bash
-easyeda pcb autoroute --project ceshi --doc PCB1 --layers 1,2 --ignore-net GND,XTAL_P,XTAL_N,RF_ANT
+easyeda pcb autoroute --project ceshi --doc PCB1 --net SDA,SCL --layers 1,2 --ignore-net GND \
+  --user-requested "<用户原话>"
 ```
 
-走官方 `autoRouting`（与「布线 → 自动布线」同一引擎，保留已有铜，报告锁定铜是否丢失），不走 Freerouting。
-失败网：拆掉同组后先布它；稠密扇出先近列后远列；仍不通参数化手布（信号换层 ≤ 2 孔）。
-`success:true` 或「1/1 布通」不代表每个连接都布了——逐个 `pcb net-path` + DRC，多引脚电源网常漏去耦直连。
+无论哪种方式，「布通」不代表每个连接都布了——逐个 `pcb net-path` + DRC，多引脚电源网常漏去耦直连。
 
 ## 8. 铺铜
 

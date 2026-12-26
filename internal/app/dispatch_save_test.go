@@ -49,8 +49,16 @@ func TestSaveCommandsRequireConfirmedSave(t *testing.T) {
 				if strings.TrimSpace(stdout.String()) != response {
 					t.Fatalf("original save evidence lost: %s", stdout.String())
 				}
+				// The save is sent exactly once and first; a confirmed sch save may
+				// then read the page (compaction-owed hint), which is not a retry.
 				gotCalls := calls.snapshot()
-				if len(gotCalls) != 1 || gotCalls[0].Action != wantAction {
+				saves := 0
+				for _, c := range gotCalls {
+					if c.Action == wantAction {
+						saves++
+					}
+				}
+				if len(gotCalls) == 0 || gotCalls[0].Action != wantAction || saves != 1 {
 					t.Fatalf("unexpected action/retry: %+v", gotCalls)
 				}
 			})

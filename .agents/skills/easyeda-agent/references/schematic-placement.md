@@ -75,10 +75,14 @@
   compose 计划后再处理源页。区内约束未变时复用完整合法候选，仅由纸张层平移；
   区内约束或测量变化才重新求解该区，再计算各页与紧凑模块框；
   不把整页所有电路并成一个虚拟组来消除分区冲突。全工程位号唯一且逐 pin/NC 对账。
-- 选择放大纸张：当前 CLI/官方 API 没有可靠的修改入口，请用户在编辑器将指定页改为约定尺寸
-  （例如 A3 横向）。不能通过 titleblock 的 Width/Height/Size 字段或改离线 sheet bbox 假装改纸。
-  用户修改后运行 sheet-geometry 读取实际边界、内边框与图签；非 A4 的 fallback-ratio 图签
-  只是近似，需实测或确认后重新规划，不能套用 A4 图签比例宣称通过。
+- 选择放大纸张：用 `easyeda sch sheet resize --size A3 --doc <页UUID>`（先加 `--dry-run` 看计划）。
+  它通过一次整页源码写入修改图框自己的 Width/Height，并把图框符号定位的属性随图签右移，写前记录
+  检查点、写后回读核对；只能放大，图框没有自己的宽高、被旋转或图签不在右下角时拒绝，此时仍请用户
+  在编辑器里改。A4→A3 已在真实页面上写入并保存重载回读（与编辑器手动切 A3 的结果逐行一致）；A2 及
+  以上的尺寸是按同样倍数推算的，尚未在真实页面上写过。官方接口仍没有改纸张的调用，不能通过
+  titleblock 的 Width/Height/Size 字段或改离线 sheet bbox 假装改纸。
+  换纸后执行 `doc reload`，再运行 sheet-geometry 读取实际边界、内边框与图签；非 A4 的 fallback-ratio
+  图签只是近似，需实测或确认后重新规划，不能套用 A4 图签比例宣称通过。
 
 分页或换纸均不免除局部文字避让。strict 门禁失败不得取消 strict 后继续作为修复完成；
 必须修目标几何并回读验证。缺失身份/引脚证据时不从旧失败输入补齐或清页，先恢复完整取证。
@@ -132,11 +136,16 @@ easyeda sch power-layout --from geometry.json --doc <page-uuid> \
 |---|---|
 | 整簇刚移 | `sch group-move --group <id> --dx … --dy …`；多个相关子组用 `--groups` 一次移动，携带局部线和标记 |
 | 组/区/页整理 | `sch group tidy`、`sch zone tidy/relayout/move`、`sch sheet tidy`；tidy/relayout 默认规划，`--apply` 执行 |
-| 已有功能区重新排布 | `sch zone-arrange --json`，A4 范围；`--apply` 会清扫并重建连接，须审阅计划 |
+| 已有功能区重新排布 | `sch zone-arrange --json`，A4 范围；`--pins` 固定指定区的位置；`--apply` 会清扫并重建连接，须审阅计划；`--apply --plan <json>` 只落地审阅过的那一份（页面版本或重算结果不一致即拒绝）。`--decouple-wires`：引脚同在一个区的直连保留为导线并按新位置重画（画不通的改端口，见方案 `wireFallbacks`），跨区的改网络端口；全部改端口用 `--decouple-all-wires` |
 | 按旧 spec 摆放未连线器件 | `sch autolayout --spec layout.json --dry-run`；只移动已存在器件，不创建设计缺件 |
 | 未连线散件填空 | `sch autoplace-free --dry-run`；`--designators` 限定器件，`--all` 重排整页，仅移动器件 |
 | 局部对齐 | `sch align/distribute` 只动器件；部分覆盖虚拟组会拒绝，不能借此拆散已接线 Lib |
 | 清理标记拥挤 | `sch destagger` 默认预览，`--apply` 携带桩线处理，不能只挪 flag |
+
+**原理图阶段末的紧凑整理**不另设一键写入命令：先用 `sch layout-lint`/`sch layout-score`
+找重叠、松散和留白过大的功能区，再回到源数据重算紧凑候选（`sch zone-arrange --auto-group --decouple-wires
+--out zone-plan.json` 审阅方案后，同参数加 `--apply --plan zone-plan.json` 只落地审阅过的那份），重载后回读对账。
+不带 `--auto-group` 时页面必须已有虚拟组或 zone 认领，Agent 直接画的页通常没有，会被拒绝。PCB 侧对应命令是 `pcb tidy`。
 
 `group` 是按页面持久化的虚拟组，不是平台原生分组。成员以位号登记，位号迁移通过
 `sch designators plan` 同步。`group list`/`zones status` 可查名称、成员和失效引用。
@@ -173,7 +182,10 @@ destagger。先从完整快照计算局部模块几何，经 compose 守卫重�
 `Drawed`。连接器必须核对真实父对象类型；不接受结构键、`@` 派生项或引脚属性。
 参数文件含 `projectUuid`、`documentUuid`、`primitiveId`、可选 `ownerType`、有限数值 `x/y` 和完整 `expected` 原状态；
 `expected` 直接来自新鲜 `schematic.components.list(includePagePrimitives:true)` 的单条原生属性记录，
-包括 `primitiveId` 和所有大写状态字段。公式值保留原文，不能用 SVG 渲染后的文字替换 `Value`。
+包括 `primitiveId` 和所有大写状态字段。整页属性常有上千条（含器件隐藏字段），不要整页读或逐个下标试；
+用 `easyeda sch list --attribute-id <id>[,<id>…]` 只取这几条完整记录（`result.pagePrimitives.attributes[]`，
+原样粘进 `expected`），或 `--attribute-parent <器件或纸张 primitiveId>` 取某个器件/图签的全部属性。
+找不到的 id 列在 `missing` 并以非零退出。`sch attribute-inspect` 只诊断可见性，不给完整记录。公式值保留原文，不能用 SVG 渲染后的文字替换 `Value`。
 目标坐标取自 `easyeda sch sheet-geometry --exact --json --doc <page-uuid>` 的
 `titleBlock.cells[]`：每格给出 raw Y 向上的 `bbox`、格内文字 `text` 和左邻格文字 `leftText`，
 例如「审阅」值格是 `leftText:"审阅"` 的那一格；不要从字段锚点推算行列。属性锚点与文字 bbox

@@ -333,3 +333,36 @@ func TestDocReadyCommandReportsOnlyInventoryReadiness(t *testing.T) {
 		t.Fatal("command skipped independent stable inventory samples")
 	}
 }
+
+// EdaDesk #116: a failed readiness keeps its error text and carries per-read
+// timing evidence; a successful one lists every read it made.
+func TestDocumentReadyRecordsReadTrace(t *testing.T) {
+	cfg, _, cleanup := newReadyTestFixture(t, func(action string, _, _ int, response map[string]any) {
+		if action == "schematic.components.list" {
+			response["ok"] = false
+			response["error"] = map[string]any{"code": "QUEUE_BLOCKED", "message": "synthetic queue still blocked"}
+		}
+	})
+	defer cleanup()
+	observation, err := verifyDocumentReady(cfg, "w1", readyTestUUID, time.Second)
+	if err == nil || observation != nil || !strings.HasPrefix(err.Error(), "document readiness schematic.components.list failed: ") {
+		t.Fatalf("failure text changed: %+v %v", observation, err)
+	}
+	reads := documentReadyReads(err)
+	if len(reads) != 2 || reads[0].Action != "document.current" || reads[0].Error != "" || reads[1].Action != "schematic.components.list" ||
+		reads[1].Error == "" || reads[1].TimeoutMs <= 0 || reads[1].TimeoutMs > 1000 || reads[1].ElapsedMs < 0 {
+		t.Fatalf("read trace: %+v", reads)
+	}
+
+	cfg, _, cleanup2 := newReadyTestFixture(t, nil)
+	defer cleanup2()
+	observation, err = verifyDocumentReady(cfg, "w1", readyTestUUID, 3*time.Second)
+	if err != nil || len(observation.Reads) < 5 || observation.Reads[0].Action != "document.current" {
+		t.Fatalf("success trace: %+v %v", observation, err)
+	}
+	for _, r := range observation.Reads {
+		if r.Error != "" || r.TimeoutMs <= 0 || r.TimeoutMs > 5000 {
+			t.Fatalf("read: %+v", r)
+		}
+	}
+}

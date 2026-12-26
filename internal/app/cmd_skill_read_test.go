@@ -102,3 +102,59 @@ func TestSkillReadRoutesAllStagesToExistingPublicChapters(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillReadIndexAndSections(t *testing.T) {
+	root := skillReadFixture(t)
+	chapter := "# Routing\nopening\n## 1 Width\n### 1.1 Power\npower text\n```\n## not a heading\n```\n### 1.2 Signal\nsignal text\n## 2 Vias\nvia text\n"
+	if err := os.WriteFile(filepath.Join(root, "references", "pcb-routing.md"), []byte(chapter), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) (skillStageRead, error) {
+		var out bytes.Buffer
+		cmd := newSkillCmd(&out, &out)
+		cmd.SetArgs(append([]string{"read", "--stage", "pcb-routing", "--skill-root", root}, args...))
+		var value skillStageRead
+		if err := cmd.Execute(); err != nil {
+			return value, err
+		}
+		return value, json.Unmarshal(out.Bytes(), &value)
+	}
+	full, err := run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := run("--index")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if index.Mode != "index" || index.StageSHA256 != full.SHA256 || index.SHA256 == full.SHA256 || len(index.Chapters) != 1 || index.Chapters[0] != full.Chapters[0] || len(index.Index) != 2 {
+		t.Fatalf("index %+v", index)
+	}
+	sections := index.Index[0].Sections
+	if index.Index[0].Path != "references/pcb-routing.md" || len(sections) != 5 || sections[1].Heading != "1 Width" || sections[1].Level != 2 || sections[3].Heading != "1.2 Signal" {
+		t.Fatalf("sections %+v", sections)
+	}
+	picked, err := run("--section", "references/pcb-routing.md#1", "--section", "references/pcb-routing.md#2 Vias", "--section", "references/pcb-routing.md#1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if picked.Mode != "sections" || picked.StageSHA256 != full.SHA256 || len(picked.Chapters) != 2 {
+		t.Fatalf("picked %+v", picked)
+	}
+	width := picked.Chapters[0]
+	if width.Section != "1 1 Width" || width.Content != "## 1 Width\n### 1.1 Power\npower text\n```\n## not a heading\n```\n### 1.2 Signal\nsignal text\n" || len(width.SHA256) != 64 {
+		t.Fatalf("level 2 section carries its subsections: %+v", width)
+	}
+	if picked.Chapters[1].Content != "## 2 Vias\nvia text\n" {
+		t.Fatalf("by heading %+v", picked.Chapters[1])
+	}
+	whole, err := run("--section", "references/pcb-design-rules.md")
+	if err != nil || len(whole.Chapters) != 1 || whole.Chapters[0].Content != full.Chapters[2].Content {
+		t.Fatalf("whole chapter %+v %v", whole, err)
+	}
+	for _, bad := range [][]string{{"--section", "references/pcb-routing.md#9"}, {"--section", "../SKILL.md"}, {"--section", "SKILL.md"}, {"--index", "--section", "references/pcb-routing.md"}} {
+		if _, err := run(bad...); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
+	}
+}

@@ -14,7 +14,9 @@
 处理；重复逻辑 pad number 的多个物理铜岛保留为障碍，但不能作为不唯一的 `REF.PAD` 端点。
 四层及更多层可由 `Stackup` 表达，但公共二层 solver 会明确拒绝，不能从单一层数推断内层用途。
 
-包只依赖 Go 标准库。验证：
+端点查找 `Board.Pad` 以 `strings.Cut` 在首个 `.` 切分 `REF.PAD`，不分配临时切片。
+
+只依赖 Go 标准库。验证：
 
 ```bash
 go test ./pkg/pcbmodel

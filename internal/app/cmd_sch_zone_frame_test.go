@@ -500,8 +500,8 @@ func zoneFramePlanE2E(t *testing.T, o zoneFrameE2EOpts) (partitionPlan, []autola
 			return autolayoutOK("page-a", `{"friendlyName":"zone-project"}`)
 		case "schematic.components.list":
 			return autolayoutOK("page-a", comps)
-		case "debug.exec_js":
-			return autolayoutOK("page-a", `{"value":{"wires":[{"id":"w1","line":[410,600,410,530]}]}}`)
+		case "schematic.wire.list":
+			return autolayoutOK("page-a", `{"count":1,"scope":"activePage","wires":[{"primitiveId":"w1","line":[410,600,410,530],"net":""}]}`)
 		case "schematic.text.list":
 			return autolayoutOK("page-a", `{"texts":[]}`)
 		default:

@@ -406,3 +406,29 @@ func TestMountingHolesComeFromDrillsNotDesignators(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanSaysWhenTheOutlineIsOnlyABoundingRectangle(t *testing.T) {
+	board := []Point{{0, 0}, {60, 0}, {60, 45}, {0, 45}}
+	parts := []PlanComponent{{Ref: "U1", Side: "top", BBox: [4]float64{12, 6, 18, 12}, ModelName: "SOIC-8_L5.3-W5.3-H1.9-LS7.9-P1.27"}}
+	o := DefaultPlanOptions()
+	o.Resolution = 0.2
+	approx := func(s *Spec) bool {
+		for _, w := range s.Warnings {
+			if strings.Contains(w, "not read as an exact polygon (outline format unexpected-start:R)") && strings.Contains(w, "bounding rectangle") {
+				return true
+			}
+		}
+		return false
+	}
+	s, err := Plan(PlanInput{Board: board, Components: parts, OutlineApprox: "outline format unexpected-start:R"}, o)
+	if err != nil || !approx(s) {
+		t.Fatalf("approximate outline not reported: %v %v", s.Warnings, err)
+	}
+	if s, err = Plan(PlanInput{Board: board, Components: parts}, o); err != nil || approx(s) {
+		t.Fatalf("exact outline reported as approximate: %v %v", s.Warnings, err)
+	}
+	o.Mode = "rect"
+	if s, err = Plan(PlanInput{Board: board, Components: parts, OutlineApprox: "x"}, o); err != nil || approx(s) {
+		t.Fatalf("rect mode asked for the rectangle: %v %v", s.Warnings, err)
+	}
+}

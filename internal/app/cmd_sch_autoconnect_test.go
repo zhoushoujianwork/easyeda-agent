@@ -155,8 +155,8 @@ func TestPredictedMarkerBBox_IncludesTextBandLikeSchCheck(t *testing.T) {
 				t.Errorf("%s: 文字带高 %v, want 12", dir, got)
 			}
 		}
-		if dir == "left" || dir == "right" {
-			if got, want := band.MaxX-band.MinX, 6*float64(len("GND")); got != want {
+		if dir == "left" || dir == "right" { // 横放旗的名字竖排(sideFlagTextBand)
+			if got, want := band.MaxY-band.MinY, 6*float64(len("GND")); got != want {
 				t.Errorf("%s: 文字带长 %v, want %v", dir, got, want)
 			}
 		}
@@ -452,6 +452,30 @@ func TestResolvePinCoord(t *testing.T) {
 	// malformed
 	if _, err := resolvePinCoord(scene, "U1"); err == nil {
 		t.Error("expected error for malformed ref")
+	}
+}
+
+// #389: units of one multi-unit part share a designator on the page; a pin
+// reference resolves through the unit that owns it. Unrelated parts sharing a
+// designator are refused even when the pin number happens to be unique.
+func TestResolvePinCoord_SharedDesignator(t *testing.T) {
+	pins := []acPin{
+		{X: 10, Y: 20, Designator: "U1", PinNumber: "66", PinName: "PA0"},
+		{X: 30, Y: 40, Designator: "U1", PinNumber: "120", PinName: "PB0"},
+	}
+	units := func(a, b string) acScene {
+		return acScene{Pins: pins, Components: []acComponent{
+			{Designator: "U1", UniqueId: a, HasPins: true},
+			{Designator: "U1", UniqueId: b, HasPins: true},
+		}}
+	}
+	if p, err := resolvePinCoord(units("gge1", "gge1"), "U1:120"); err != nil || p.X != 30 {
+		t.Fatalf("multi-unit U1:120 → %+v err=%v", p, err)
+	}
+	for _, sc := range []acScene{units("gge1", "gge2"), units("", ""), units("gge1", "")} {
+		if _, err := resolvePinCoord(sc, "U1:120"); err == nil || !strings.Contains(err.Error(), "not units of one multi-unit part") {
+			t.Fatalf("unrelated parts sharing U1 must be refused, got %v", err)
+		}
 	}
 }
 

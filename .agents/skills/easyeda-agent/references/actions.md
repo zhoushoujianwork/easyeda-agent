@@ -102,12 +102,12 @@ connector 在 handler 前后核对 project/doc/type 和可选 tab；漂移、缺
 | `web reload`，`system.page_reload` | 仅在用户明确要求刷新整个 Web 编辑器时使用。传精确 `--project <UUID> --doc <UUID>`；CLI 先保存并记录目标页组件 ID 基线，连接器在回执后刷新顶层页面。新 windowId 必须属于同工程；若宿主恢复另一文档，CLI 最多一次 typed `document.open` 恢复原文档。成功要求连续同 context 的 fresh 组件清单与基线 ID 一致、对象状态稳定、末次 `document.current` 核对；空基线需额外稳定采样，仅证明空页路由可读。超时、再次漂移或读失败均不能称重载完成。其他打开的文档须事先保存；不能用它自动兜底对象读取故障 |
 | `sch list`，`schematic.components.list` | `includeDeviceIdentity` 为重放解析真正库 UUID；`includePins/BBox/Wires` 取得几何基线。V4 `pins[].otherProperty` 保留引脚文本属性；字段缺失不能当空对象。非激活页可能是浅数据 |
 | `sch attribute-inspect --id <primitiveId>`，`schematic.attribute.inspect` | 只读诊断当前页指定属性的 `KeyVisible`/`ValueVisible`：分别记录全量枚举、按 ID 读取、按 ID 读取后 `toAsync().reset()` 的原值与类型，并核对前后文档身份及图元 ID。`undefined` 为不可读；诊断结果不补默认值，不放宽整页快照或清页守卫。仅调用官方读取接口，不调用 `done`/`modify`。|
-| `sch place`，`schematic.component.place` | 使用库 UUID；自动回填可确定的 C 号与空属性是 best-effort，须检查警告。没有 place 自定义属性输入契约；V4 复数 symbol/device/footprint association 在 canonical selector 完成前写前拒绝，不能取第一项 |
+| `sch place`，`schematic.component.place` | 使用库 UUID；自动回填可确定的 C 号与空属性是 best-effort，须检查警告。多单元器件逐个子件放置：`--sub-part <子件名>` 选子件（缺省放第一个），同一颗器件的所有子件给相同的 `--designator` 和相同的非空 `--unique-id`（放置后 `uniqueId` 默认为空，不给就不算同一颗）；`uniqueId` 回读不一致时命令失败。没有 place 自定义属性输入契约；V4 复数 symbol/device/footprint association 在 canonical selector 完成前写前拒绝，不能取第一项 |
 | `sch modify`，`schematic.component.modify` | `otherProperty`/`customAttributes` 二选一，合并保留原属性。`verified:false` 需要再回读，不能当已验证 |
 | `sch prim-delete/clear` | 删除后按 ID 或完整图元清单验证；默认保护 sheet。未知枚举或幸存图元不能报告清空 |
 | `sch connect/autoconnect`，`schematic.power.connect_pin` | 必须生成非零短线，flag 不能与 pin 重叠；connect 非幂等，autoconnect 可跳过已连接目标网 |
 | `sch disconnect`，`schematic.pin.disconnect` | 检查共享树的 `alsoDisconnectedPins` 和删除残留；逐个恢复受影响引脚 |
-| `sch no-connect` | 显式设置/清除 NC，不创建零长线，不推断缺失数据为 NC |
+| `sch no-connect` | 显式设置/清除 NC，不创建零长线，不推断缺失数据为 NC。同页放了同一器件的多个子件（同位号、同一非空 `uniqueId`）时仍可按 `--designator` 写，逐脚分派到所属子件；`uniqueId` 为空或不同、或同一脚号出现在两个子件时拒写，改用 `--id <primitiveId>` 指定实例。`sch connect --pin` / `sch disconnect --pin` 同此判据 |
 | `sch replace/rebind-symbol/rebind-footprint` | rebind 先回读 Device association，再创建并回读候选，之后才删除原件；恢复后逐字段核对设备/符号或封装绑定、`uniqueId`、位姿和属性。失败回执含 phase、原件/候选存在性和 rollback 事实。超时后禁止盲重试及 `pcb import-changes`，先新鲜回读。换器件另查看 pinDiff，按引脚差异重连和验收 |
 | `sch export-image` | 文档渲染 SVG/PNG/PDF；`--ids` 导局部，不依赖视口截图 |
 | `sch image create/list/modify`，`schematic.image.create/list/modify` | 非电气 PNG/JPEG/SVG；raw 单位、y-UP、源左上角 anchor；list 只读几何，modify 不替换内容，删除走 `schematic.primitives.delete`。历史现场验证仅参考图片，见 [原理图](schematic.md) |
@@ -157,7 +157,7 @@ connector 在 handler 前后核对 project/doc/type 和可选 tab；漂移、缺
 显示字段名可能生成图签表格以外的属性文字；写后必须用官方整页导出核对，不能仅凭值已写入验收图面。
 失败后的幂等回读要同时核对请求的文本、字段显隐及同次整体 `--show/--hide`，不能以相同文本掩盖未生效的可见性。
 空的 `--data` 拒绝执行；整体显示未知时不自动打开，只有明确 false 才沿用文本更新时打开图签的行为。
-明细表接口不能设置纸张尺寸；换图框是独立的器件替换工作，不能用 Width/Height 伪装。
+明细表接口不能设置纸张尺寸，不能用 Width/Height 伪装；放大纸张用 `sch sheet resize`（整页源码写入，只能放大，见[放置](schematic-placement.md)）。
 
 `page-new/rename/delete` 管单页，`sch rename` 管原理图文档。compose 不隐式删除源页；
 删页应先确认目标器件/网络已经迁移，平台无程序化 undo。
@@ -229,7 +229,15 @@ EasyEDA 交互界面兜底。能力边界与未来 typed 验收见 [project-impo
 - `pcb.document.delete` — 删除一份**未绑定**的 PCB 文档（**需确认**，无 undo）：按精确 `--uuid` + `--expected-name` 预检，仍被 Board 绑定则拒绝（改用 `board.delete`，或 `--keep-documents` 先解绑），删后回读确认不再列出；复用模块 PCB 连带删除的文档列在 `alsoDeleted`。CLI：`easyeda pcb doc-delete --uuid <pcbUuid> --expected-name <名称> [--dry-run] [--no-tree-refresh]`；工程树刷新同 `board.delete`。
 - `pcb.components.list` — PCB 上的封装/器件；`includePads:true` 回传 pad 的原始
   `shape` / `rotation` / `specialPad`，支持形状另带旋转后 bbox `width/height`
-- `pcb.line.list` — 铜线与圆弧；`arcsAvailable:true` 才能证明空 `arcs` 确实表示没有圆弧
+- `pcb.line.list` — 铜线与圆弧；`arcsAvailable:true` 才能证明空 `arcs` 确实表示没有圆弧；
+  `precise:true` 逐图元 `toAsync()+reset()` 精确回读线宽/端点，结果带 `precision: exact|mixed|display`
+- `pcb.via.list` — 过孔列表；SDK bulk 读取会把孔径/外径按 0.1 mil 显示取整（`24.02/12.01 → 24/12`），
+  `precise:true` 逐孔精确回读，`preciseFallbacks` 点名宿主无法精确读取的孔
+- `pcb.track.lock` — 锁定/解锁 tracks/arcs/vias/net-bound fills；先用 `toAsync()+reset()` 取精确几何，
+  再把精确字段与 `primitiveLock` 一起传给 `pcb_Primitive*.modify`。只传锁位会被宿主按 0.1 mil 写回
+  （现场 `24.0199/12.01 → 24/12`）；无精确预读时拒绝写锁。写后回读锁态并对比精确几何，不按整对象 `done()` 回写
+- `pcb.via.modify` — 按 primitiveId 精确修改过孔的孔径/外径/网络/锁，逐字段用精确回读验证；
+  用于修复已被旧锁定写坏的孔
 - `pcb net-path` — 用 fresh pads/tracks/arcs/vias 证明有序焊盘拓扑、层与过孔；长度累计实际
   经过的 track 子段和 arc 子弧，分叉落在图元中段时不把整图元或圆弧弦长计入结果。
 - `pcb.layers.list` — PCB 层列表 + 当前层 + 铜层数（会先激活 PCB tab 保证 `currentLayer` 可读回；无当前层时附带 `visibleLayers` 作为显示状态证据）→ `easyeda pcb layers`
@@ -247,7 +255,8 @@ EasyEDA 交互界面兜底。能力边界与未来 typed 验收见 [project-impo
   PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令；参考图片的回读不证明制造几何。
 - `pcb dump --include-copper --out board.json` — 生成自包含快照；焊盘保留原始 shape、旋转和
   specialPad，铜按 routing/vias/pours/poured/regions/fills 分别标记 available/unknown，
-  `semanticSha256` 排除采集时间与自身哈希后用于执行前 stale 检查。
+  `semanticSha256` 排除采集时间与自身哈希后用于执行前 stale 检查。tracks/vias 固定请求
+  `precise:true`；宿主无法精确回读时在 `notes` 标注显示取整，不能把 `24/12` 当真实落盘尺寸。
 - `pcb.poured.list` / `pcb poured-list` — 读取 `pour-rebuild` 后的实际铜岛，不等同于
   `pcb.pour.list` 的可编辑边界；complex polygon 的孔洞与已验证 ARC 原样保留，任一 fill
   几何读取失败则整个 action 失败。宿主 poured fill 的坐标和 `lineWidth` 为 0.1mil，typed

@@ -154,8 +154,14 @@ func enclosurePlanInput(boardPath, modelsPath string) (enclosure.PlanInput, erro
 	}
 	pts := snap.Outline.Points
 	if snap.Outline.Source != "polygon" || len(pts) < 3 {
+		// The plan says so in its warnings: an enclosure that silently ignores a rounded
+		// or notched edge looks right on screen and is wrong in the printer.
 		b := snap.Outline.BBox
 		pts = [][2]float64{{b.MinX, b.MinY}, {b.MaxX, b.MinY}, {b.MaxX, b.MaxY}, {b.MinX, b.MaxY}}
+		in.OutlineApprox = "outline format " + snap.Outline.Format
+		if snap.Outline.Format == "" {
+			in.OutlineApprox = "the connector returned no polygon"
+		}
 	}
 	for _, p := range pts {
 		in.Board = append(in.Board, enclosure.Point{p[0] * mmPerMil, p[1] * mmPerMil})

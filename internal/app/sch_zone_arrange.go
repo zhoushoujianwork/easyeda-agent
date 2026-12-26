@@ -67,7 +67,13 @@ type zaZone struct {
 	// Edge 是 S0 声明的归属边("W"/"E"/"N"/"S");空 = 按质心回退推断。
 	// 归属一经决定应写回声明(声明式沉淀),重排不重新推断。
 	Edge string
+	// Pin 是人在预览里固定的区框左下角(MinX, MinY)。固定的区不参与搜索,
+	// 原样作为障碍先落下;其余区围绕它求解。nil = 自由区。
+	Pin *[2]float64
 }
+
+// zaPinnedEdge 是固定区在 zaPlaced.Edge 上的标记(它不属于任何一条边)。
+const zaPinnedEdge = "pinned"
 
 // zaPlaced 是一个区的落位结果。
 type zaPlaced struct {
@@ -498,8 +504,33 @@ func zaOrderZones(zones []zaZone, sheet layoutBBox) []zaZoneCtx {
 // validatePartitions 同一口径,同一把尺 —— ∪ 已落位框,均再按 gutter 膨胀)无交
 // 即落位;链尽 → 回退到上一个区换候选;全部回退用尽(或预算耗尽)→ blocked。
 func zonesArrange(zones []zaZone, sheet layoutBBox, keepout *layoutBBox, opts partitionOpts) zaResult {
-	s := newZaSearch(zones, sheet, keepout, opts)
+	var free, pinned []zaZone
+	for _, z := range zones {
+		if z.Pin != nil {
+			pinned = append(pinned, z)
+		} else {
+			free = append(free, z)
+		}
+	}
+	s := newZaSearch(free, sheet, keepout, opts)
 	zs := s.zs
+	// 固定区先落:按区名全序逐个核对(纸面内、不压图签、不与先落的固定区相交),
+	// 任何一个不合法就 blocked 并点名 —— 不挪动人放下的位置去「凑」一个解。
+	sort.SliceStable(pinned, func(i, j int) bool { return tidyDesignatorLess(pinned[i].Name, pinned[j].Name) })
+	placedPins := make([]zaPlaced, 0, len(pinned))
+	for _, z := range pinned {
+		r := zaPinnedRect(z)
+		if ok, who := s.fits(r); !ok {
+			why := "固定位置越出纸面可用区"
+			if who != "" {
+				why = "固定位置与 " + who + " 重叠或间距不足"
+			}
+			return zaResult{OK: false, Blocked: z.Name, Tried: why}
+		}
+		s.obs = append(s.obs, zaObstacle{box: r, name: z.Name})
+		s.free -= z.W * z.H
+		placedPins = append(placedPins, zaPlaced{Name: z.Name, Rect: r, Edge: zaPinnedEdge})
+	}
 	if !s.solve(0) {
 		who := ""
 		if s.deepest >= 0 && s.deepest < len(zs) {
@@ -510,7 +541,8 @@ func zonesArrange(zones []zaZone, sheet layoutBBox, keepout *layoutBBox, opts pa
 		return zaResult{OK: false, Blocked: who, Tried: zaTriedText(s.probe),
 			Edges: s.probe, Exhausted: s.overrun}
 	}
-	out := make([]zaPlaced, 0, len(zs))
+	out := make([]zaPlaced, 0, len(zs)+len(placedPins))
+	out = append(out, placedPins...)
 	for i, c := range s.sol {
 		out = append(out, zaPlaced{Name: zs[i].Name, Rect: c.rect, Edge: c.edge,
 			Chain: zs[i].chain, Shelf: c.shelf, Steps: zs[i].landedStep})
@@ -518,6 +550,13 @@ func zonesArrange(zones []zaZone, sheet layoutBBox, keepout *layoutBBox, opts pa
 	// 输出按区名自然序 —— 序列化后可直接做确定性哈希比对。
 	sort.SliceStable(out, func(i, j int) bool { return tidyDesignatorLess(out[i].Name, out[j].Name) })
 	return zaResult{OK: true, Placed: out}
+}
+
+// zaPinnedRect 是固定区的落位框:左下角就是人放下的位置,尺寸不变。不取整 ——
+// 求解器自己的落位也不保证角点在 5 格上(贴上边时 MinY = T − H);器件坐标的
+// 5 格律由落地内核逐件 snap 保证。
+func zaPinnedRect(z zaZone) layoutBBox {
+	return layoutBBox{MinX: z.Pin[0], MinY: z.Pin[1], MaxX: z.Pin[0] + z.W, MaxY: z.Pin[1] + z.H}
 }
 
 // zaTriedText 把逐边归因折成一句能执行的解释:每条边的质心距离 + 卡在谁身上。

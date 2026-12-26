@@ -12,8 +12,10 @@
 - `pin`：所属器件、pin number、名称、方向和电气类型；明确 NC 为 `noConnected:true`，已知悬空为 `connectionState:"unconnected"`；
 - `net`：项目内稳定 `netId`、规范名称、作用域和角色；1.4 快照会把电源/地识别为
   `scope=global`（`role=power|ground`），普通信号识别为 `scope=local`、
-  `role=signal`。这是规划提示，不改变 `pin_net` 的权威性；未知命名仍保守归入
-  `local/signal`。
+  `role=signal`。挂有电源/地网络标识（`Power-*` / `Ground-*` / `AnalogGround-*` /
+  `ProtectGround-*` 符号）的网络按符号判定，优先于网络名；同一网络同时挂电源和地符号时
+  不采信符号，回到按名判定。这是规划提示，不改变 `pin_net` 的权威性；无符号且命名
+  未知时仍保守归入 `local/signal`。
 - `pin_net`：`{componentId,pinNumber,netId,connectionKind}`；
 - `edge`：真实 wire、端口、标签等图面证据；
 - `module`：可复用 Lib 的核心器件、外围器件、内部网和对外端口。

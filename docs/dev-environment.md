@@ -63,9 +63,9 @@ develop + regression-test the connector against a LIVE editor, hands-free:
    probe (the default regression is the [minimal blink board](test-case-esp32-blink.md);
    the four-layer `esp32MiniRequire.md` board is an extended case;
    the copy-a-golden-board harness is `training/copy-check.py`), file each gap as
-   a GitHub issue labeled `ready-for-agent`, let ClawFlow implement + open a PR,
-   then **you merge and live-verify** (the operator can't do runtime acceptance —
-   see the advisory-loop section at the bottom). The rolling gap/roadmap ledger is
+   a GitHub issue, fix it in an isolated worktree/PR, then **merge and
+   live-verify** (headless worktrees cannot do runtime acceptance — see the
+   headless-boundary section at the bottom). The rolling gap/roadmap ledger is
    [2026-07 历史探针记录](https://github.com/zhoushoujianwork/easyeda-agent/blob/3283c05f8e42cdf8694bedf58330b71b3f3c667c/docs/reviews/2026-07-esp32mini-findings.md).
 
 ## TL;DR loop
@@ -104,6 +104,8 @@ The daemon listens on `127.0.0.1:60832-60841` (`0xEDA0`-`0xEDA9`) and speaks the
 普通命令发现已运行 daemon 时，仅正式 release CLI 可自动替换较旧、且 health 未声明 `lifecycle` 的 legacy 实例。`-dev.N`、git-describe 与源码开发 CLI 不自动替换；任何 `lifecycle` 字段（包括未知、不完整或 null）以及不可读 health 均不作为自动替换依据。自动替换还要求 health 提供有效正整数 `pid`，并从停止前同一份完整 health 绑定 PID 与版本交给现有停止身份复核；这不构成原子停止协议。`EASYEDA_NO_AUTOSTART` 优先禁止隐式启动与替换；缺失 daemon 时既有 release / `-dev.N` 自动启动策略、显式 daemon 命令及人工 update 不变。
 
 旧版未声明 `lifecycle` 的 isolated 服务无法从 legacy 实例区分；隔离验收应显式设置 `EASYEDA_NO_AUTOSTART=1`，不能据此守卫宣称所有历史 isolated 实例均受保护。
+
+连接器 WebSocket（`/eda`）只接受嘉立创 EDA 网页源（`lceda.cn`、`easyeda.com` 及其子域）、专业版桌面端（Electron）的精确来源 `https://client`，或不带 `Origin` 的本机进程，其他网页发起的握手会被拒绝并写入 `daemon.log`（`connector accept failed ... origin=...`）。被拒的来源同时出现在 `/health` 的 `rejectedOrigins` 里，`easyeda health` 会在没有窗口连上时直接提示“来源被拒”，这种情况重装连接器无效。在其他宿主地址打开编辑器时，用 `EASYEDA_CONNECTOR_ORIGINS=host1,*.host2,https://exact-host` 追加允许的源（带 `scheme://` 的写法按协议+主机精确匹配）后重启 daemon；Windows PowerShell 用 `$env:EASYEDA_CONNECTOR_ORIGINS = "..."`，须在启动 daemon 的同一会话里设置。
 
 ## 2. Open a project (this step is manual)
 
@@ -364,34 +366,21 @@ labels and `connect_pin` passed save/reload checks. See the
 [B06 evidence](https://github.com/zhoushoujianwork/easyeda-agent/blob/3283c05f8e42cdf8694bedf58330b71b3f3c667c/docs/reviews/2026-09-24-v1.6.0-dev19-B06-repair.md); this does not
 change the historical V3 compatibility boundary or authorize GUI engineering.
 
-## Advisory loop: what the implement operator can and cannot do
+## Headless automation vs. live editor verification
 
-ClawFlow's implement operator runs `claude -p` in a **headless worktree** — it
-has the repo source but **no live EasyEDA editor, no connected connector, no
-running daemon with an attached window**. That draws a hard line:
+A headless worktree has the repository source but **no live EasyEDA editor, no
+connected connector, and no running daemon with an attached window**. That draws
+a hard line between what can be completed offline and what needs a live session:
 
-| Task type | Operator? | Examples |
+| Task type | Headless OK? | Examples |
 |---|---|---|
 | **Code / doc change** | ✅ yes | new `pcb check` rule, `sch rebind-*`, netlist cross-check |
 | **Runtime acceptance** | ❌ no | end-to-end board bring-up, any `pcb drc passed:true` gate |
 
-**Why runtime acceptance can't go through the operator**: its pass criteria
+**Why runtime acceptance requires a live editor**: its pass criteria
 (`pcb drc passed`, `pcb check` 0 ERROR, BOM saved) are **runtime products** that
 only exist by driving a live editor through the S0–S6 / P0–P10 flow. No source
-edit produces them, and the headless worktree shows `windows: []` — every flow
-command returns `NO_CONNECTOR`. A correct operator run on such an issue **fails
-and says so** (it must not fabricate a "DRC passed" PR — that violates the
-"never feed a pre-cooked answer" rule).
-
-**The advisory loop, done right:**
-- Code/doc issues → label `ready-for-agent` → operator evaluates, implements,
-  opens a PR, auto-merges → **you re-verify** with the editor loop (build + tests
-  for code correctness, then run the new command against a live board).
-- Runtime-acceptance issues (e.g. the ESP32 end-to-end regressions) → **do NOT**
-  label `ready-for-agent`. Mark them as interactive/manual and run them from a
-  session that has chrome-devtools MCP + a live daemon + a connected editor.
-
-Verified 2026-07-06: issues #44 (rebind actions) and #45 (netlist cross-check)
-went code → operator → PR → auto-merge → re-verified in an editor session; issue
-#42 (ESP32 end-to-end) was correctly `agent-failed` by the operator with a
-precise "no attached editor" explanation.
+edit produces them, and a headless worktree shows `windows: []` — every flow
+command returns `NO_CONNECTOR`. Keep runtime acceptance in an interactive
+session that has chrome-devtools MCP + a live daemon + a connected editor, and
+never fabricate a "DRC passed" result from offline tests alone.

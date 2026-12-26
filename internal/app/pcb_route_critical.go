@@ -372,7 +372,7 @@ with --spec stackup.layers refuses before routing; no default layer count is ass
 			} else {
 				if copper >= 4 {
 					out["power"] = fmt.Sprintf("power-planes (%d-layer, from %s)", copper, copperSrc)
-					if err := runPowerPlanes(cfg, *window, 15, 16, true, dryRun, allowStackupChange, stderr, stderr); err != nil {
+					if err := runPowerPlanes(cfg, *window, 15, 16, true, false, dryRun, allowStackupChange, stderr, stderr); err != nil {
 						return fmt.Errorf("power step (power-planes): %w", err)
 					}
 				} else {
@@ -503,6 +503,9 @@ with --spec stackup.layers refuses before routing; no default layer count is ass
 				if err != nil {
 					fmt.Fprintf(stderr, "warning: lock step failed: %v — lock by hand: pcb track-lock --net %s\n", err, strings.Join(dedupeStrings(lockNets), ","))
 					out["lock"] = "FAILED: " + err.Error()
+				} else if lerr := trackLockResultError("pcb.track.lock", lres.Result); lerr != nil {
+					fmt.Fprintf(stderr, "warning: lock step failed: %v — lock by hand: pcb track-lock --net %s\n", lerr, strings.Join(dedupeStrings(lockNets), ","))
+					out["lock"] = "FAILED: " + lerr.Error()
 				} else {
 					out["lock"] = lres.Result
 					out["lockedNets"] = dedupeStrings(lockNets)

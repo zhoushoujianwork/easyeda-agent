@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 3,
+  "version": "v1.25.0",
+  "result": "pass",
+  "independentReview": "pass",
+  "acceptanceScope": "cli-fixes",
+  "deferredScope": "full-design-e2e",
+  "deferredUntil": "follow-up",
+  "scopeDecision": {
+    "approvedBy": "user",
+    "version": "v1.25.0",
+    "date": "2026-12-06",
+    "summary": "用户在 EdaDesk DEV 上确认 #448 修复后要求“发布 easyeda-agent 新版本”。执行者说明 dev 自 v1.24.0 以来有三处连接器运行时改动（#448 封装源读取、sch page-new 保存并切回、sch page-rename 后台拒绝与心跳可见性），须按中版本 v1.25.0 发布并需要验收材料与独立复核，提出定向范围：全量自动测试；在 ceshi 上用 DEV 逐项现场核对 #448 Mark 点封装读取、page-new 保存并切回、page-rename 后台拒绝、reload 回执读取记录、端口与心跳改动，以及写前拒绝和保存重载回读；完整设计 E2E 照 v1.24.0 延期；独立复核由另起的子 Agent 只读完成。用户回复“按这个范围发”。"
+  },
+  "sha256": {
+    "test-report.md": "2dd963d78a0de9244046feb4939e4dfaa6133c28c5f0c1efceabe416b0c87003",
+    "baseline.md": "6bc8464f20b20e7aa8096d4d3e3940308dcc68ba71b192b8dfbff47b7d1b1847",
+    "test-cases.md": "567d65fa2daf2644db71710de33ff654afe03af760c143249220f8731aad7d8d"
+  }
+}

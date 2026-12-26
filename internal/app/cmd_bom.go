@@ -70,15 +70,8 @@ a warning is printed, but the export itself still succeeds.`,
 			if err != nil {
 				return err
 			}
-			if !enrich {
-				return nil
-			}
-
-			// Enrichment joins LCSC C-numbers into a TEXT BOM; xlsx is binary.
-			if fileType != "csv" {
-				fmt.Fprintf(stderr, "note: --enrich skipped — C-number enrichment is csv-only (got %s); use --type csv for an orderable BOM\n", fileType)
-				return nil
-			}
+			// An export that saved no file is a failure whatever --enrich says
+			// (#407: run on a PCB tab it reported success with no file).
 			bomPath := ""
 			for _, a := range res.Artifacts {
 				if a.Path != "" {
@@ -87,7 +80,15 @@ a warning is printed, but the export itself still succeeds.`,
 				}
 			}
 			if bomPath == "" {
-				fmt.Fprintln(stderr, "warning: --enrich skipped — export returned no file path")
+				return bomNoFileError(res.Context)
+			}
+			if !enrich {
+				return nil
+			}
+
+			// Enrichment joins LCSC C-numbers into a TEXT BOM; xlsx is binary.
+			if fileType != "csv" {
+				fmt.Fprintf(stderr, "note: --enrich skipped — C-number enrichment is csv-only (got %s); use --type csv for an orderable BOM\n", fileType)
 				return nil
 			}
 			// Best-effort: a missing python / script must NOT fail an
@@ -105,6 +106,15 @@ a warning is printed, but the export itself still succeeds.`,
 	c.Flags().StringVar(&partsPath, "parts", "", "path to standard-parts.json (auto-detected if omitted)")
 	c.Flags().StringVar(&scriptPath, "script", "", "path to bom-enrich.py (auto-detected if omitted)")
 	return c
+}
+
+// bomNoFileError explains an export that produced no file. BOM export reads
+// the schematic, so the usual cause is that the active document is not one.
+func bomNoFileError(ctx *actionContext) error {
+	if ctx != nil && ctx.DocumentType != "" && ctx.DocumentType != "schematic" {
+		return fmt.Errorf("BOM export produced no file: the active document is a %s (%s), but BOM export reads the schematic; switch to a schematic page (`easyeda doc ls`, `easyeda doc switch <uuid>`) and retry", ctx.DocumentType, ctx.DocumentUUID)
+	}
+	return fmt.Errorf("BOM export produced no file; check that a schematic page of the target project is active (`easyeda health`, `easyeda doc ls`) and retry")
 }
 
 // enrichBomFile rewrites a text BOM in place, joining LCSC C-numbers from

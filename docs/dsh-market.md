@@ -30,18 +30,18 @@ url: https://github.com/zhoushoujianwork/easyeda-agent
 name: zhoushoujianwork/easyeda-agent
 category: tools
 description:
-  en: 'EasyEDA Pro (JLC EDA) automation for DSH: an MCP bridge with 12 tools plus an agent skill that drives the local easyeda CLI through typed schematic, PCB, project and system actions - inspect before mutate, save/reload/check gates and native DRC. Requires the easyeda CLI and the EDA connector extension.'
-  zh: '给 DSH 的嘉立创 EDA 专业版（EasyEDA Pro）自动化：12 个工具的 MCP 桥接加一份 agent skill，经本地 easyeda CLI 执行类型化的原理图、PCB、工程与系统动作，先查后改，带保存/重载/检查门禁与原生 DRC。需先安装 easyeda CLI 与 EDA 连接器扩展。'
+  en: 'EasyEDA Pro (JLC EDA) automation for DSH: an MCP bridge with 15 tools plus an agent skill that drives the local easyeda CLI through typed schematic, PCB, project and system actions - inspect before mutate, save/reload/check gates and native DRC. Requires the easyeda CLI and the EDA connector extension.'
+  zh: '给 DSH 的嘉立创 EDA 专业版（EasyEDA Pro）自动化：15 个工具的 MCP 桥接加一份 agent skill，经本地 easyeda CLI 执行类型化的原理图、PCB、工程与系统动作，先查后改，带保存/重载/检查门禁与原生 DRC。需先安装 easyeda CLI 与 EDA 连接器扩展。'
 ```
 
-描述里的数字是可核对的事实（打包测试断言 12 个工具），审核会逐条对照代码；改动工具面时
+描述里的数字是可核对的事实（打包测试断言 15 个工具），审核会逐条对照代码；改动工具面时
 同一 PR 里改这一行描述即可，不要夸大。分类选 `tools`：插件暴露的是操作能力，不是 UI、
 模型或流程编排。
 
 ## 提交与核验
 
 1. Fork `awesome-dsh-plugin/awesome-dsh-plugin`，从 `main` 建分支，只加上面那一个文件。
-2. PR 标题 `Add zhoushoujianwork/easyeda-agent`，正文写：插件做什么、12 个工具与来源、
+2. PR 标题 `Add zhoushoujianwork/easyeda-agent`，正文写：插件做什么、15 个工具与来源、
    安装前置（`easyeda` CLI + 连接器）、以及本仓库已声明 `dsh.bundle` 且带 `dsh-plugin`
    topic。CI 只校验形式（manifest、仓库年龄 ≥1 天、YAML、README 重新生成），合并前维护者
    会读代码核对描述。
@@ -66,14 +66,18 @@ GitHub 源码安装可用，但用户要拉整棵仓库（约 30 MB）并本地�
   1.13.1 而 Release 已到 v1.19.0。发版准备用
   `python3 scripts/sync-dsh-version.py X.Y.Z` 一次对齐（当前已对齐最新 Release 1.19.0）。
 
-v1.20.0 起每个 Release 都带这个资产；目录条目已经指向它（条目 PR
-[#18440](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/18440)）：
+v1.20.0 起每个 Release 都带这个资产。目录条目最初固定到 v1.20.0（条目 PR
+[#18440](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/18440)），
+2026-11-28 提交 [#19638](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/pull/19638)
+改为 GitHub 的 latest 地址（待维护者合并）：
 
 ```yaml
-tarball: https://github.com/zhoushoujianwork/easyeda-agent/releases/download/v1.20.0/easyeda-agent-dsh.tgz
+tarball: https://github.com/zhoushoujianwork/easyeda-agent/releases/latest/download/easyeda-agent-dsh.tgz
 ```
 
-每个新版本只需把 URL 里的 tag 换成新 Release；资产文件名不变，`checksums.txt` 里有对应 SHA256。
+资产文件名不带版本号，这个地址总是跳到最新 Release 的 tarball，合并后发新版不必再提目录 PR。
+代价：目录的 release-manifest 探测只读固定 tag，条目不再显示版本号；Release 资产名一旦改变，
+这个地址就会失效。
 
 市场和店铺页会优先展示这个预构建 tarball，用户也可以直接
 `dsh plugin --profile web add <tarball 地址>`；GitHub 源码安装退为后备。

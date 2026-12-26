@@ -38,7 +38,7 @@ type Reservation struct {
 func reservations(board pcbmodel.Board, routes []pcbrouting.JointCandidate) []Reservation {
 	out := make([]Reservation, 0, len(routes))
 	for _, c := range routes {
-		r := Reservation{DemandID: c.DemandID, Clearance: board.Rules.Clearance, TrackClearance: max(board.Rules.Clearance, board.Rules.TrackTrack), Routes: make([]pcbrouting.LayerRoute, len(c.Routes)), Vias: append([]pcbrouting.RouteVia(nil), c.Vias...)}
+		r := Reservation{DemandID: c.DemandID, Clearance: board.Rules.Clearance, TrackClearance: trackSpacing(board.Rules), Routes: make([]pcbrouting.LayerRoute, len(c.Routes)), Vias: append([]pcbrouting.RouteVia(nil), c.Vias...)}
 		for i, path := range c.Routes {
 			r.Routes[i] = path
 			r.Routes[i].Points = append([]pcbmodel.Point(nil), path.Points...)
@@ -83,6 +83,16 @@ func conflictRefs(conflicts []Conflict, req Request) []string {
 // leaving the group. Equal net names or existing copper alone are not evidence
 // of connectivity. Explicit-offset legacy requests retain their declared scope.
 func validateExternalCoverage(board pcbmodel.Board, req Request) error {
+	needsCoverage := false
+	for _, g := range req.Layout.Groups {
+		if g.TranslationSearch != nil {
+			needsCoverage = true
+			break
+		}
+	}
+	if !needsCoverage {
+		return nil
+	}
 	byNet := map[string][]string{}
 	for _, c := range board.Components {
 		for _, p := range c.Pads {

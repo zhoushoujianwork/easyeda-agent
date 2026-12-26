@@ -181,6 +181,13 @@ func findFloatingTrackIslands(tracks []pcbTrack, vias []pcbViaP, pads []pcbPadP,
 			Message: fmt.Sprintf("island of %d connected track(s) anchors to NO pad — an entire floating copper group (dangling-end can't see it: members anchor each other); wire it to a pad or delete it (`pcb track-delete --ids …`)", len(idxs)),
 		})
 	}
-	sort.Slice(out, func(i, j int) bool { return len(out[i].Primitives) > len(out[j].Primitives) })
+	// Largest islands first; equal sizes by their smallest primitive id (ids are
+	// sorted), so the same board always lists islands in the same order.
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i].Primitives) != len(out[j].Primitives) {
+			return len(out[i].Primitives) > len(out[j].Primitives)
+		}
+		return out[i].Primitives[0] < out[j].Primitives[0]
+	})
 	return out
 }

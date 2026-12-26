@@ -55,3 +55,17 @@ test('netlist export waits for the RealTimeSync the host queues after export res
 	assert.ok(syncEndedAt > 0, 'returned while the post-export sync had not yet run');
 	assert.ok(Date.now() - syncEndedAt >= NETLIST_EXPORT_QUIET_MS - 5);
 });
+
+test('netlist export with a PCB in front says to switch to a schematic page, without exporting', async t => {
+	const globals = globalThis as any, old = { eda: globals.eda, window: globals.window, types: globals.EDMT_EditorDocumentType };
+	t.after(() => { globals.eda = old.eda; globals.window = old.window; globals.EDMT_EditorDocumentType = old.types; });
+	globals.EDMT_EditorDocumentType = { HOME: -1, BLANK: 0, SCHEMATIC_PAGE: 1, PCB: 3 };
+	let exported = false;
+	globals.window = { SCH: { docMemoryManager: { getActiveDoc: () => undefined }, app: { actionRunner: { running: false, currentAction: null } } } };
+	globals.eda = {
+		dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: 'pcb1', tabId: 'pcb1@project', documentType: 3 }) },
+		sch_ManufactureData: { getNetlistFile: async () => { exported = true; return { name: 'netlist.json' }; } },
+	};
+	await assert.rejects(getSchematicNetlistFile(), /needs an active schematic page, but the active document is pcb \(pcb1\).*easyeda doc switch/);
+	assert.equal(exported, false);
+});

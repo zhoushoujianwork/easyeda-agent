@@ -1,11 +1,21 @@
 /// <reference types="@jlceda/pro-api-types" />
 import { armDeadline } from './deadlines';
+import { pageVisibility } from './eda-context';
 import { ActionError, ErrorCodes } from './protocol';
 
 type Observation = { status: 'matched' | 'different' | 'missing' | 'ambiguous' | 'unavailable'; name?: string; error?: string };
 type PageInventory = Awaited<ReturnType<typeof eda.dmt_Schematic.getAllSchematicPagesInfo>>;
 type Recovery = { reason: 'host-refused-before-second-page-loaded'; opened: string[]; restored: string | null; error?: string };
 type Tab = { tabId: string; title?: string; documentType?: unknown };
+/**
+ * Known refusals the #55 page-loading recovery cannot address (#421): the host
+ * refuses every page rename while the editor page is hidden (live, 4.1.117)
+ * and accepts it once the editor is in the foreground; with two pages already
+ * open, loading another page is all the recovery would do.
+ */
+type Refusal =
+	| { reason: 'host-refused-while-editor-hidden'; pageVisibility: 'hidden' }
+	| { reason: 'host-refused-with-schematic-pages-open'; openPages: string[] };
 /**
  * Redacted host state captured at each known refusal, so a rejection that the
  * recovery did not cure can be compared with one it did. Fields the official
@@ -14,6 +24,7 @@ type Tab = { tabId: string; title?: string; documentType?: unknown };
 type HostState = {
 	stage: 'first-refusal' | 'after-recovery';
 	msSinceConnectorLoad: number;
+	pageVisibility: string | { unavailable: string };
 	foreground: { uuid?: string; documentType?: unknown; isTarget: boolean; inTargetSchematic: boolean } | { unavailable: string };
 	openTabs: Array<Tab & { isTarget: boolean; inTargetSchematic: boolean }> | { unavailable: string };
 	target: { parentSchematicUuid?: string; schematicPageCount: number } | { unavailable: string };
@@ -84,6 +95,7 @@ async function captureHostState(stage: HostState['stage'], pageUuid: string, pag
 	};
 	const state: HostState = {
 		stage, msSinceConnectorLoad: Date.now() - CONNECTOR_LOADED_AT,
+		pageVisibility: pageVisibility() ?? { unavailable: 'document.visibilityState is not readable' },
 		foreground: { unavailable: 'not read' }, openTabs: { unavailable: 'not read' },
 		target: target ? { parentSchematicUuid: target.parentSchematicUuid, schematicPageCount: schematicPages.size } : { unavailable: 'target page not in the last inventory' },
 		unsaved: { unavailable: 'no official API reports unsaved document state' },
@@ -145,6 +157,16 @@ async function loadPagesForRename(pageUuid: string, pages: PageInventory): Promi
 }
 
 /**
+ * Pages of the target schematic already open in the window. Two of them mean
+ * this runtime has loaded a second page, which is all the #55 recovery would
+ * achieve, so a refusal in that state has another cause (#421).
+ */
+function openSchematicPages(state: HostState): string[] {
+	if (!Array.isArray(state.openTabs)) return [];
+	return [...new Set(state.openTabs.filter(tab => tab.inTargetSchematic).map(tab => tab.tabId.split('@')[0]))];
+}
+
+/**
  * No retry of an unknown outcome and no unrelated write to refresh host
  * metadata. The one second call happens only after a known refusal (host said
  * false and the fresh name is unchanged) and after loading the pages the host
@@ -154,6 +176,7 @@ export async function renameSchematicPage(pageUuid: string, name: string) {
 	let hostAccepted: unknown;
 	let callError: string | undefined;
 	let recovery: Recovery | undefined;
+	let refusal: Refusal | undefined;
 	const hostStates: HostState[] = [];
 	// Leave a pending mutation attached to the transport queue guard: ending our
 	// own wait early would incorrectly allow another write while it still runs.
@@ -161,8 +184,12 @@ export async function renameSchematicPage(pageUuid: string, name: string) {
 	catch (error) { callError = String(error); }
 	let observed = await observePage(pageUuid, name);
 	if (callError === undefined && hostAccepted === false && observed.status === 'different' && lastInventory) {
-		hostStates.push(await captureHostState('first-refusal', pageUuid, lastInventory));
-		recovery = await loadPagesForRename(pageUuid, lastInventory);
+		const firstRefusal = await captureHostState('first-refusal', pageUuid, lastInventory);
+		hostStates.push(firstRefusal);
+		const openPages = openSchematicPages(firstRefusal);
+		if (firstRefusal.pageVisibility === 'hidden') refusal = { reason: 'host-refused-while-editor-hidden', pageVisibility: 'hidden' };
+		else if (openPages.length >= 2) refusal = { reason: 'host-refused-with-schematic-pages-open', openPages };
+		else recovery = await loadPagesForRename(pageUuid, lastInventory);
 		if (recovery && !recovery.error) {
 			try { hostAccepted = await eda.dmt_Schematic.modifySchematicPageName(pageUuid, name); }
 			catch (error) { callError = String(error); }
@@ -174,10 +201,12 @@ export async function renameSchematicPage(pageUuid: string, name: string) {
 	const fail = (message: string): never => {
 		throw new ActionError(ErrorCodes.EDA_CALL_FAILED, message, JSON.stringify({
 			pageUuid, requestedName: name, hostAccepted: hostAccepted ?? null, callError,
-			verified: false, observation: observed, ...(recovery ? { recovery } : {}), ...diagnostics,
+			verified: false, observation: observed, ...(recovery ? { recovery } : {}), ...(refusal ? { refusal } : {}), ...diagnostics,
 		}));
 	};
 	if (callError !== undefined) fail('Schematic page rename call failed; write outcome is unknown. Inspect fresh state before any retry.');
+	if (refusal?.reason === 'host-refused-while-editor-hidden') fail('Host refused the schematic page rename while the EasyEDA editor page is in the background (document.visibilityState=hidden); it renames pages once the editor is in the foreground. Bring the editor tab/window to the foreground and rename again. The call was not retried; the page keeps its name.');
+	if (refusal?.reason === 'host-refused-with-schematic-pages-open') fail(`Host refused the schematic page rename although ${refusal.openPages.length} pages of this schematic are already open, so loading another page cannot help and the call was not retried. Inspect the returned host state; the page keeps its name.`);
 	if (hostAccepted !== true) fail('Host did not confirm schematic page rename. No mutation was retried; inspect the returned readback.');
 	for (const delay of [0, 120, 250, 500]) {
 		if (delay > 0) {

@@ -195,6 +195,11 @@ func TestScoreProtectionDecapAgreesWithFindDecapTooFar(t *testing.T) {
 		// C5: 两脚都是信号网（耦合电容） → 不是去耦，两边都必须豁免。
 		{Designator: "C5", Number: "1", Net: "AUDIO_L", Layer: pcbSideTop, X: 3000, Y: 600},
 		{Designator: "C5", Number: "2", Net: "AUDIO_R", Layer: pcbSideTop, X: 3040, Y: 600},
+		// C6: 降压输出储能电容，贴着同轨电感 L1 → 两边都必须豁免（#405）。
+		{Designator: "L1", Number: "1", Net: "SW", Layer: pcbSideTop, X: 3000, Y: 900},
+		{Designator: "L1", Number: "2", Net: "3V3", Layer: pcbSideTop, X: 3100, Y: 900},
+		{Designator: "C6", Number: "1", Net: "3V3", Layer: pcbSideTop, X: 3160, Y: 900},
+		{Designator: "C6", Number: "2", Net: "GND", Layer: pcbSideTop, X: 3220, Y: 900},
 	}
 
 	over := map[string]bool{}

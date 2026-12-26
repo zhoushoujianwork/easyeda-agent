@@ -73,13 +73,20 @@ test('geometry read rejects missing geometry and malformed wires instead of a pa
 	await assert.rejects(schematicGeometryRead({}), /Wire inventory is unavailable/);
 });
 
-test('NC lookup refuses ambiguous or off-page designators before fetching or mutating a component', async t => {
+test('NC lookup refuses ambiguous or off-page designators before mutating a component', async t => {
 	const { api } = geometryStub(t);
 	api.sch_PrimitiveComponent.getAllPrimitiveId = async () => ['part-1', 'part-2'];
 	api.sch_PrimitiveAttribute.getAll = async () => ['part-1', 'part-2'].map(id => ({
 		getState_Key: () => 'Designator', getState_Value: () => 'U1', getState_ParentPrimitiveId: () => id,
 	}));
+	// Telling units of one part from unrelated parts needs a read; never a write.
+	let staged = 0;
+	(api.sch_PrimitiveComponent as any).get = async () => ({
+		getState_UniqueId: () => '',
+		getAllPins: async () => [{ getState_PinNumber: () => '1', setState_NoConnected: () => { staged++; }, done: async () => { staged++; } }],
+	});
 	await assert.rejects(schematicPinSetNoConnect({ designator: 'U1', pins: ['1'] }), /found 2/);
+	assert.equal(staged, 0);
 	api.sch_PrimitiveComponent.getAllPrimitiveId = async () => ['other-page-part'];
 	await assert.rejects(schematicPinSetNoConnect({ designator: 'U1', pins: ['1'] }), /found 0/);
 });

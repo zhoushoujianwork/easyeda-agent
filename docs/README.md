@@ -1,5 +1,19 @@
 # 文档导航与信息归属
 
+## 新用户从这里开始
+
+| 我想… | 看这里 |
+|---|---|
+| 看看 Agent 实际能做出什么板子 | [实测案例：一段需求 → 一块板](showcase-boards.md) |
+| 安装 CLI、Skill 和连接器，跑通第一次 | [快速开始](quick-start.md) |
+| 不配环境，直接用桌面工作台 | [EdaDesk 桌面版](edadesk-desktop.md) |
+| 知道能做什么、不能做什么 | [功能清单](FEATURES.md) · [CLI Status](cli-STATUS.md) · [已知问题](cli-known-bugs.md) |
+| 查某条命令怎么用 | [CLI 索引](cli/README.md)：[原理图](cli/schematic.md) · [PCB](cli/pcb.md) |
+| 接入 MCP 客户端 | [MCP 接入](../mcp/README.md) |
+| 理解工作原理 | [架构](architecture.md) · [协议](protocol.md) · [概念表](concepts.md) |
+
+下面是面向贡献者和维护者的完整索引。
+
 按当前问题选择入口，不需要先读全部文档。操作电路使用公开设计 Skill；查询或维护源码可以
 使用[仓库协作 Skill](agent-collaboration.md)。规范、实现与历史报告发生差异时，应分别报告
 差异和版本，不能用旧验收记录覆盖当前契约。
@@ -8,7 +22,7 @@
 
 | 当前任务 | 先读 | 需要更多信息时 |
 |---|---|---|
-| 下载 EdaDesk、注册账号或反馈 Desktop 问题 | [EdaDesk 使用入口](../README.md#推荐体验edadesk-desktop) | [发行仓库与安装包](https://github.com/zhoushoujianwork/edadesk-release)、官网托管登录与个人中心 |
+| 下载 EdaDesk、注册账号或反馈 Desktop 问题 | [EdaDesk 桌面版](edadesk-desktop.md) | [发行仓库与安装包](https://github.com/zhoushoujianwork/edadesk-release)、官网托管登录与个人中心 |
 | CLI 现在能否日常使用、检查是否收尾 | [CLI Status](cli-STATUS.md) | 当前可用范围、已知限制和后续跟进 |
 | 安装、连接和升级 | [quick-start.md](quick-start.md) | [dev-environment.md](dev-environment.md) |
 | 上架或更新 DSH 插件市场条目 | [dsh-market.md](dsh-market.md) | [DSH 集成](dsh-integration.md)、npm 发布前置 |
@@ -29,6 +43,7 @@
 | 基于已有 PCB 做 3D 模型核对、修正和导出 | [PCB 3D 建模设计](pcb-3d-design.md) | [字段、动作与测试](pcb-3d-design-detail.md) |
 | 整板布线：扇出、官方自动布线与未通诊断 | [整板布线流水线](pcb-route-pipeline-design.md) | [命令与测试约定](pcb-route-pipeline-design-detail.md) |
 | 社区贡献 PCB 布局布线算法 | [PCB 求解社区设计](pcb-solver-community-design.md) | [数学模型与 PR 验收](pcb-solver-community-design-detail.md)、[概念表](concepts.md) |
+| 设计或优化离线 lane 规划、逃逸端口与分层车道分配 | [焊盘几何逃逸与分层车道路由设计](pad-escape-routing-design.md) | [pcbsolve 当前能力](../pkg/pcbsolve/README.md)、[lane 回归夹具](../pkg/pcbsolve/testdata/lane/README.md) |
 | 维护 Skill 和知识 | [skill-design.md](skill-design.md)、[编写约定](../.agents/skills/README.md) | [Agent 协作设计](agent-collaboration.md) |
 | 判断是否需要发布新版本 | [下一版本发布评估](releases/next-release.md) | 修复范围、版本建议和待补验收 |
 | 准备已获批准的版本发布 | [release-workflow.md](release-workflow.md) | [v1.8.0 发布准备](releases/release-1.8.md)、[仓库发布授权规则](../AGENTS.md) |
