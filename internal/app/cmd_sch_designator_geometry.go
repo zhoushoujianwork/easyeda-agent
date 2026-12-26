@@ -36,15 +36,24 @@ func parseSchDesignatorGeometryExport(value map[string]any, documentID string) (
 	if !ok || count != float64(len(rows)) {
 		return nil, fmt.Errorf("Designator measurement count missing or inconsistent with inventory")
 	}
-	seenID, seenParent, seenValue := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	seenID, seenParent := map[string]bool{}, map[string]bool{}
+	byValue := map[string][]schDesignatorGeometry{}
 	for _, row := range rows {
 		if row.Key != "Designator" || strings.TrimSpace(row.ID) == "" || strings.TrimSpace(row.ParentID) == "" || strings.TrimSpace(row.Value) == "" || row.Visible == nil || !*row.Visible || !schPositiveBBox(row.BBox) || row.Source != schDesignatorBBoxSource {
 			return nil, fmt.Errorf("Designator %q has missing/invalid identity, visibility, official bbox or measurement source", row.Value)
 		}
-		if seenID[row.ID] || seenParent[row.ParentID] || seenValue[row.Value] {
+		if seenID[row.ID] || seenParent[row.ParentID] {
 			return nil, fmt.Errorf("Designator %q has duplicate attribute, parent or value", row.Value)
 		}
-		seenID[row.ID], seenParent[row.ParentID], seenValue[row.Value] = true, true, true
+		seenID[row.ID], seenParent[row.ParentID] = true, true
+		byValue[row.Value] = append(byValue[row.Value], row)
+	}
+	// Units of one multi-unit device legitimately share a designator; keep
+	// failing closed on any other repeated value.
+	for value, group := range byValue {
+		if len(group) > 1 && !designatorRowsShareMultiUnitDevice(group) {
+			return nil, fmt.Errorf("Designator %q has duplicate attribute, parent or value", value)
+		}
 	}
 	return &schDesignatorGeometryExport{SchemaVersion: 1, DocumentID: actualDoc, Source: "official-current-page-attribute-bbox", Count: len(rows), Designators: rows}, nil
 }

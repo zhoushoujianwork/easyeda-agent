@@ -57,6 +57,71 @@ func TestDesignatorGeometryExportFailsClosed(t *testing.T) {
 	}
 }
 
+func multiUnitDesignatorExportFixture() map[string]any {
+	rows := []any{}
+	for i, unit := range []string{"1", "2", "3"} {
+		rows = append(rows, map[string]any{
+			"id": "attr-" + unit, "parentId": "part-" + unit, "key": "Designator", "value": "U201", "visible": true,
+			"bbox":   map[string]any{"minX": float64(10 + i*30), "minY": float64(20), "maxX": float64(16 + i*30), "maxY": float64(28)},
+			"source": schDesignatorBBoxSource, "uniqueId": "shared-u201", "subPartName": unit, "deviceName": "MOD_A",
+		})
+	}
+	return map[string]any{"documentId": "page-1", "count": float64(3), "designators": rows}
+}
+
+func TestDesignatorGeometryExportAcceptsProvenMultiUnitRows(t *testing.T) {
+	got, err := parseSchDesignatorGeometryExport(multiUnitDesignatorExportFixture(), "page-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 3 || got.Designators[0].Value != "U201" || got.Designators[2].SubPartName != "3" || got.Designators[0].UniqueID != "shared-u201" {
+		t.Fatalf("multi-unit proof not preserved: %+v", got)
+	}
+}
+
+func TestDesignatorGeometryExportRejectsUnprovenSharedValue(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"missing proof fields", func(v map[string]any) {
+			for _, row := range v["designators"].([]any) {
+				m := row.(map[string]any)
+				delete(m, "uniqueId")
+				delete(m, "subPartName")
+				delete(m, "deviceName")
+			}
+		}},
+		{"missing uniqueId", func(v map[string]any) { delete(v["designators"].([]any)[1].(map[string]any), "uniqueId") }},
+		{"different uniqueId", func(v map[string]any) {
+			v["designators"].([]any)[2].(map[string]any)["uniqueId"] = "other-u201"
+		}},
+		{"missing deviceName", func(v map[string]any) {
+			v["designators"].([]any)[0].(map[string]any)["deviceName"] = ""
+		}},
+		{"different deviceName", func(v map[string]any) {
+			v["designators"].([]any)[1].(map[string]any)["deviceName"] = "MOD_B"
+		}},
+		{"missing unit name", func(v map[string]any) {
+			v["designators"].([]any)[1].(map[string]any)["subPartName"] = ""
+		}},
+		{"repeated unit name", func(v map[string]any) {
+			v["designators"].([]any)[1].(map[string]any)["subPartName"] = "1"
+		}},
+		{"duplicate attribute id inside group", func(v map[string]any) {
+			v["designators"].([]any)[1].(map[string]any)["id"] = "attr-1"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := multiUnitDesignatorExportFixture()
+			tc.mutate(v)
+			if got, err := parseSchDesignatorGeometryExport(v, "page-1"); err == nil || got != nil {
+				t.Fatalf("unproven shared designator accepted: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestDesignatorGeometryCLIHelpAndRegistration(t *testing.T) {
 	var out bytes.Buffer
 	root := newSchCmd(nil, &out, &out)

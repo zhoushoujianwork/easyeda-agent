@@ -881,9 +881,12 @@ net ID、全量 verification、provenance 和复杂 PCB constraints；否则保�
 未占用数字，功能名称保留在 role。原生 `uniqueId` 保持不变，避免影响 PCB 关联。
 
 多单元器件（传统多单元符号）在图上每个单元是独立实例，共享同一位号和 `uniqueId`，
-以 `<器件>.<单元>` 形式的 `subPartName` 区分，PCB 上只有一个封装。位号唯一性按器件实例判定：
-同一位号的多个实例只有在 `uniqueId` 相同且非空、`subPartName` 互不相同且同属一个器件、
-Agent 组件绑定一致、已解析的器件 UUID 不冲突时，才视为同一器件；任一身份缺失或冲突都按重复位号拒绝。
+以 `subPartName` 区分，PCB 上只有一个封装。`subPartName` 可以是 `<器件>.<单元>` 形式，
+也可以是 EDA 读回的裸单元序号（如 `1`/`2`/`3`；`sch place --sub-part` 落图后即为裸序号）；
+同一组内两种形式不可混用，单元名必须非空且互不相同。位号唯一性按器件实例判定：
+同一位号的多个实例只有在 `uniqueId` 相同且非空、`subPartName` 互不相同且同属一个器件
+（器件名相同）、Agent 组件绑定一致、已解析的器件 UUID 不冲突时，才视为同一器件；
+任一身份缺失或冲突都按重复位号拒绝。
 连通性导出把这些单元合成一个 component：`subParts` 记录各单元名称、`primitiveId`、页面和摆放，
 `pins[].subPart` 记录引脚归属，component 自身不再有单一 `placement`。各单元引脚号必须互不重复。
 跨页单元同样合并。含 `subParts` 的 component 不能经 compose、materialize 或位号计划重新放置或改号，

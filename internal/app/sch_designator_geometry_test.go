@@ -137,6 +137,24 @@ func TestDesignatorGeometryContract(t *testing.T) {
 	}
 }
 
+func TestDesignatorFindingsAcceptsProvenMultiUnitDesignator(t *testing.T) {
+	v := true
+	s := schFrameSurvey{Rectangles: map[string]map[string]any{"zone": {"x": 0.0, "y": 100.0, "width": 100.0, "height": 100.0, "rotation": 0.0, "color": "#AA00AA"}}}
+	comps := []layoutComp{
+		{ID: "u1", Designator: "U201", ComponentType: "part", BBox: &layoutBBox{MinX: 10, MinY: 40, MaxX: 20, MaxY: 60}},
+		{ID: "u2", Designator: "U201", ComponentType: "part", BBox: &layoutBBox{MinX: 40, MinY: 40, MaxX: 50, MaxY: 60}},
+		{ID: "u3", Designator: "U201", ComponentType: "part", BBox: &layoutBBox{MinX: 70, MinY: 40, MaxX: 80, MaxY: 60}},
+	}
+	rows := []schDesignatorGeometry{
+		{ID: "a1", ParentID: "u1", Key: "Designator", Value: "U201", Visible: &v, BBox: &layoutBBox{MinX: 10, MinY: 61, MaxX: 20, MaxY: 63}, UniqueID: "shared-u201", SubPartName: "1", DeviceName: "MOD_A"},
+		{ID: "a2", ParentID: "u2", Key: "Designator", Value: "U201", Visible: &v, BBox: &layoutBBox{MinX: 40, MinY: 61, MaxX: 50, MaxY: 63}, UniqueID: "shared-u201", SubPartName: "2", DeviceName: "MOD_A"},
+		{ID: "a3", ParentID: "u3", Key: "Designator", Value: "U201", Visible: &v, BBox: &layoutBBox{MinX: 70, MinY: 61, MaxX: 80, MaxY: 63}, UniqueID: "shared-u201", SubPartName: "3", DeviceName: "MOD_A"},
+	}
+	if fs := schDesignatorFindings(s, rows, comps, nil); len(fs) != 0 {
+		t.Fatalf("proven multi-unit designators rejected: %+v", fs)
+	}
+}
+
 func TestDesignatorCollisionSurfaces(t *testing.T) {
 	s, c, d := designatorGeometryFixture()
 	c = append(c, layoutComp{ID: "port", ComponentType: "netport", BBox: d[0].BBox})

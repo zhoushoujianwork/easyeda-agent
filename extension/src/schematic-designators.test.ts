@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { schematicDesignatorsList } from './actions';
 
+type FixturePart = { id: string; ref: string; type?: string; uniqueId?: string; subPartName?: string; name?: string };
 type FixtureOptions = {
-	parts?: Array<{ id: string; ref: string; type?: string }>;
+	parts?: FixturePart[];
 	attrs?: Record<string, Array<{ id: string; parent?: string; key?: string; value?: string; visible?: boolean }>>;
 	bbox?: unknown;
 	changePage?: boolean;
@@ -21,7 +22,10 @@ function install(t: { after(fn: () => void): void }, options: FixtureOptions = {
 		dmt_SelectControl: { getCurrentDocumentInfo: async () => ({ uuid: options.changePage && ++docReads > 1 ? 'other-page' : 'page-1' }) },
 		sch_PrimitiveComponent: { getAll: async (_unused: unknown, allPages: boolean) => {
 			assert.equal(allPages, false, 'must never silently read all pages');
-			return parts.map(p => ({ getState_ComponentType: () => p.type ?? 'part', getState_PrimitiveId: () => p.id, getState_Designator: () => p.ref }));
+			return parts.map(p => ({ getState_ComponentType: () => p.type ?? 'part', getState_PrimitiveId: () => p.id, getState_Designator: () => p.ref,
+				...(p.uniqueId === undefined ? {} : { getState_UniqueId: () => p.uniqueId }),
+				...(p.subPartName === undefined ? {} : { getState_SubPartName: () => p.subPartName }),
+				...(p.name === undefined ? {} : { getState_Name: () => p.name }) }));
 		} },
 		sch_PrimitiveAttribute: { getAll: async (parent?: string) => {
 			queried.push(parent);
@@ -64,6 +68,65 @@ for (const [name, options] of Object.entries<FixtureOptions>({
 })) {
 	test(`Designator action fails closed on ${name}`, async t => {
 		install(t, options);
+		await assert.rejects(schematicDesignatorsList({}));
+	});
+}
+
+test('Designator action accepts proven units of one multi-unit device', async t => {
+	const parts: FixturePart[] = [
+		{ id: 'u1', ref: 'U201', uniqueId: 'shared-u201', subPartName: '1', name: 'MOD_A' },
+		{ id: 'u2', ref: 'U201', uniqueId: 'shared-u201', subPartName: '2', name: 'MOD_A' },
+		{ id: 'u3', ref: 'U201', uniqueId: 'shared-u201', subPartName: '3', name: 'MOD_A' },
+		{ id: 'r1', ref: 'R1', uniqueId: 'r1-uniq', subPartName: 'R1.1', name: 'RES' },
+	];
+	const attrs = Object.fromEntries(parts.map((p, i) => [p.id, [{ id: `a-${i}`, value: p.ref }]]));
+	install(t, { parts, attrs });
+	const result: any = await schematicDesignatorsList({});
+	assert.equal(result.result.count, 4);
+	const units = result.result.designators.filter((d: any) => d.value === 'U201');
+	assert.deepEqual(units.map((d: any) => d.parentId).sort(), ['u1', 'u2', 'u3']);
+	assert.deepEqual(units.map((d: any) => d.subPartName).sort(), ['1', '2', '3']);
+	for (const unit of units) {
+		assert.equal(unit.uniqueId, 'shared-u201');
+		assert.equal(unit.deviceName, 'MOD_A');
+	}
+	const single = result.result.designators.find((d: any) => d.value === 'R1');
+	assert.equal('uniqueId' in single, false, 'single-unit rows keep the original shape');
+});
+
+for (const [name, parts] of Object.entries<FixturePart[]>({
+	'shared designator without uniqueId': [
+		{ id: 'u1', ref: 'U201', subPartName: '1', name: 'MOD_A' },
+		{ id: 'u2', ref: 'U201', subPartName: '2', name: 'MOD_A' },
+	],
+	'shared designator with different uniqueId': [
+		{ id: 'u1', ref: 'U201', uniqueId: 'u201-a', subPartName: '1', name: 'MOD_A' },
+		{ id: 'u2', ref: 'U201', uniqueId: 'u201-b', subPartName: '2', name: 'MOD_A' },
+	],
+	'shared designator with repeated unit name': [
+		{ id: 'u1', ref: 'U201', uniqueId: 'shared-u201', subPartName: '1', name: 'MOD_A' },
+		{ id: 'u2', ref: 'U201', uniqueId: 'shared-u201', subPartName: '1', name: 'MOD_A' },
+	],
+	'shared designator without unit name': [
+		{ id: 'u1', ref: 'U201', uniqueId: 'shared-u201', name: 'MOD_A' },
+		{ id: 'u2', ref: 'U201', uniqueId: 'shared-u201', subPartName: '2', name: 'MOD_A' },
+	],
+	'shared designator with different device names': [
+		{ id: 'u1', ref: 'U201', uniqueId: 'shared-u201', subPartName: '1', name: 'MOD_A' },
+		{ id: 'u2', ref: 'U201', uniqueId: 'shared-u201', subPartName: '2', name: 'MOD_B' },
+	],
+	'shared designator without device name': [
+		{ id: 'u1', ref: 'U201', uniqueId: 'shared-u201', subPartName: '1' },
+		{ id: 'u2', ref: 'U201', uniqueId: 'shared-u201', subPartName: '2' },
+	],
+	'bare duplicate designator without identity': [
+		{ id: 'a', ref: 'R1' },
+		{ id: 'b', ref: 'R1' },
+	],
+})) {
+	test(`Designator action fails closed on ${name}`, async t => {
+		const attrs = Object.fromEntries(parts.map((p, i) => [p.id, [{ id: `a-${i}`, value: p.ref }]]));
+		install(t, { parts, attrs });
 		await assert.rejects(schematicDesignatorsList({}));
 	});
 }

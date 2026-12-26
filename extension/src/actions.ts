@@ -1357,7 +1357,17 @@ async function tagComponentPages(requireComplete = false): Promise<Map<string, {
 	return byId;
 }
 
-/** Fixed, read-only Designator geometry inventory for schematic source measurements. */
+/** Read-back identity proving that one placed primitive is a unit of a multi-unit device. */
+type DesignatorUnitIdentity = { parentId: string; uniqueId: string; subPartName: string; deviceName: string };
+
+/**
+ * Fixed, read-only Designator geometry inventory for schematic source measurements.
+ * A multi-unit device places one primitive per unit and every unit carries the same
+ * designator. Repeated designators are accepted only with read-back proof that the
+ * primitives are units of ONE physical device: one non-empty uniqueId, distinct
+ * non-empty unit names and one common non-empty device name. Those proof fields ride
+ * on the repeated-designator rows so downstream validation can check the same evidence.
+ */
 export const schematicDesignatorsList: Handler = async () => {
 	try {
 		const before = await eda.dmt_SelectControl.getCurrentDocumentInfo();
@@ -1368,15 +1378,48 @@ export const schematicDesignatorsList: Handler = async () => {
 		if (!Array.isArray(components)) throw new Error('current-page component inventory unavailable');
 		const parts = components.filter(c => String(c.getState_ComponentType()) === 'part');
 		const partIds = new Set<string>();
-		const refs = new Set<string>();
-		const attributeIds = new Set<string>();
-		const designators: Array<Record<string, unknown>> = [];
+		const unitByIdentity = new Map<string, DesignatorUnitIdentity>();
+		const groups = new Map<string, DesignatorUnitIdentity[]>();
 		for (const part of parts) {
 			const parentId = part.getState_PrimitiveId();
 			const ref = part.getState_Designator();
 			if (typeof parentId !== 'string' || !parentId.trim() || partIds.has(parentId)) throw new Error(`missing/duplicate part primitiveId: ${String(parentId)}`);
-			if (typeof ref !== 'string' || !ref.trim() || refs.has(ref)) throw new Error(`missing/duplicate part designator: ${String(ref)}`);
-			partIds.add(parentId); refs.add(ref);
+			if (typeof ref !== 'string' || !ref.trim()) throw new Error(`missing/duplicate part designator: ${String(ref)}`);
+			partIds.add(parentId);
+			const raw = (part.getState_Component?.() ?? {}) as { name?: unknown };
+			const readName = typeof part.getState_Name === 'function' ? part.getState_Name() : raw.name;
+			const readUniqueId = typeof part.getState_UniqueId === 'function' ? part.getState_UniqueId() : undefined;
+			const readSubPartName = typeof part.getState_SubPartName === 'function' ? part.getState_SubPartName() : undefined;
+			const identity: DesignatorUnitIdentity = {
+				parentId,
+				uniqueId: typeof readUniqueId === 'string' ? readUniqueId.trim() : '',
+				subPartName: typeof readSubPartName === 'string' ? readSubPartName.trim() : '',
+				deviceName: typeof readName === 'string' ? readName.trim() : '',
+			};
+			unitByIdentity.set(parentId, identity);
+			groups.set(ref, [...(groups.get(ref) ?? []), identity]);
+		}
+		const multiUnitRefs = new Set<string>();
+		for (const [ref, group] of groups) {
+			if (group.length === 1) continue;
+			const first = group[0];
+			const units = new Set<string>();
+			let proven = first.uniqueId !== '' && first.deviceName !== '';
+			for (const member of group) {
+				if (member.uniqueId !== first.uniqueId || member.deviceName !== first.deviceName || member.subPartName === '' || units.has(member.subPartName)) {
+					proven = false;
+					break;
+				}
+				units.add(member.subPartName);
+			}
+			if (!proven) throw new Error(`missing/duplicate part designator: ${ref}`);
+			multiUnitRefs.add(ref);
+		}
+		const attributeIds = new Set<string>();
+		const designators: Array<Record<string, unknown>> = [];
+		for (const part of parts) {
+			const parentId = part.getState_PrimitiveId() as string;
+			const ref = part.getState_Designator() as string;
 			const attrs = await eda.sch_PrimitiveAttribute.getAll(parentId);
 			if (!Array.isArray(attrs)) throw new Error(`Designator inventory unavailable for ${ref} (${parentId})`);
 			const candidates = attrs.filter(a => a.getState_Key() === 'Designator');
@@ -1397,9 +1440,16 @@ export const schematicDesignatorsList: Handler = async () => {
 				|| (bbox.maxX as number) <= (bbox.minX as number) || (bbox.maxY as number) <= (bbox.minY as number)) {
 				throw new Error(`${ref} Designator has missing or invalid official bbox`);
 			}
-			designators.push({ id, parentId, key: 'Designator', value, visible: true,
+			const row: Record<string, unknown> = { id, parentId, key: 'Designator', value, visible: true,
 				bbox: { minX: bbox.minX, minY: bbox.minY, maxX: bbox.maxX, maxY: bbox.maxY },
-				source: 'eda.sch_PrimitiveAttribute.getAll(parentId)+eda.sch_Primitive.getPrimitivesBBox([attributeId])' });
+				source: 'eda.sch_PrimitiveAttribute.getAll(parentId)+eda.sch_Primitive.getPrimitivesBBox([attributeId])' };
+			if (multiUnitRefs.has(ref)) {
+				const identity = unitByIdentity.get(parentId)!;
+				row.uniqueId = identity.uniqueId;
+				row.subPartName = identity.subPartName;
+				row.deviceName = identity.deviceName;
+			}
+			designators.push(row);
 		}
 		const after = await eda.dmt_SelectControl.getCurrentDocumentInfo();
 		if (after?.uuid !== before.uuid) throw new Error('active schematic page changed during Designator measurement');

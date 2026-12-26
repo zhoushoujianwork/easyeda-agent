@@ -20,10 +20,17 @@ type SubPart struct {
 
 // CheckMultiUnitParts decides whether raw part records that share a designator
 // are the sub-parts of ONE physical device. It accepts only read-back evidence:
-// every record must carry the same nonempty uniqueId, a distinct nonempty
-// "<base>.<unit>" subPartName with a common base, agreeing agent component
-// bindings and, where hydrated, the same 32-character device uuid. Anything
-// missing or conflicting is rejected so distinct parts are never merged.
+// every record must carry the same nonempty uniqueId, a distinct nonempty unit
+// name, agreeing agent component bindings and, where hydrated, the same
+// 32-character device uuid. Anything missing or conflicting is rejected so
+// distinct parts are never merged.
+//
+// Two unit-name forms prove the grouping:
+//   - "<device>.<unit>" (one common base, e.g. "BRIDGE.1"/"BRIDGE.2");
+//   - a bare unit token (no dot/whitespace, e.g. "1"/"2"/"3"). EasyEDA Pro
+//     stores this form for library parts whose sub-part names are "A"/"B"/"C"
+//     even when placed with --sub-part A; for this form the records must also
+//     share one nonempty device name (device.name or the record name).
 func CheckMultiUnitParts(ref string, records []map[string]any) error {
 	if len(records) < 2 {
 		return nil
@@ -32,16 +39,25 @@ func CheckMultiUnitParts(ref string, records []map[string]any) error {
 	if uniqueID == "" {
 		return fmt.Errorf("%s: instances carry no uniqueId; cannot prove they are sub-parts of one device", ref)
 	}
-	base, binding, device := "", "", ""
+	base, binding, device, deviceName := "", "", "", ""
 	names := map[string]bool{}
+	dotted := false
 	for i, r := range records {
 		if id := stringField(r, "uniqueId"); id != uniqueID {
 			return fmt.Errorf("%s: instances have different uniqueId (%q vs %q); distinct devices share the designator", ref, uniqueID, id)
 		}
-		name := stringField(r, "subPartName")
-		b, ok := subPartBase(name)
-		if !ok {
-			return fmt.Errorf("%s: instance subPartName %q is not a <device>.<unit> name; cannot prove a multi-unit device", ref, name)
+		name := strings.TrimSpace(stringField(r, "subPartName"))
+		b, isDotted := subPartBase(name)
+		if i == 0 {
+			dotted = isDotted
+		} else if isDotted != dotted {
+			return fmt.Errorf("%s: subPartName values mix %q with %q; cannot prove a multi-unit device", ref, records[0]["subPartName"], name)
+		}
+		if !isDotted && !bareUnitToken(name) {
+			if name == "" {
+				return fmt.Errorf("%s: instance subPartName is empty; cannot prove a multi-unit device", ref)
+			}
+			return fmt.Errorf("%s: instance subPartName %q is neither a <device>.<unit> name nor a bare unit token; cannot prove a multi-unit device", ref, name)
 		}
 		if names[name] {
 			return fmt.Errorf("%s: sub-part %q is placed more than once", ref, name)
@@ -61,8 +77,9 @@ func CheckMultiUnitParts(ref string, records []map[string]any) error {
 				dev = uuid
 			}
 		}
+		devName := recordDeviceName(r)
 		if i == 0 {
-			base, binding, device = b, bound, dev
+			base, binding, device, deviceName = b, bound, dev, devName
 			continue
 		}
 		if b != base {
@@ -77,8 +94,35 @@ func CheckMultiUnitParts(ref string, records []map[string]any) error {
 		if device == "" {
 			device = dev
 		}
+		if !dotted && devName != deviceName {
+			return fmt.Errorf("%s: bare unit names belong to different devices (%q vs %q)", ref, deviceName, devName)
+		}
+	}
+	if !dotted && deviceName == "" {
+		return fmt.Errorf("%s: bare unit subPartNames carry no common device name; cannot prove a multi-unit device", ref)
 	}
 	return nil
+}
+
+// bareUnitToken reports whether name is a bare unit token: nonempty, no dot
+// and no whitespace. EasyEDA Pro writes such values ("1","2","3") for the
+// units of a library part whose subPartNames are letters ("A","B","C").
+func bareUnitToken(name string) bool {
+	if name == "" || strings.Contains(name, ".") {
+		return false
+	}
+	return !strings.ContainsAny(name, " \t\r\n")
+}
+
+// recordDeviceName is the measured device name a bare-unit group shares:
+// device.name (hydrated identity) or the component record's own name.
+func recordDeviceName(r map[string]any) string {
+	if d, ok := r["device"].(map[string]any); ok {
+		if name := strings.TrimSpace(stringField(d, "name")); name != "" {
+			return name
+		}
+	}
+	return strings.TrimSpace(stringField(r, "name"))
 }
 
 func subPartBase(name string) (string, bool) {

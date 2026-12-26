@@ -18,6 +18,36 @@ type schDesignatorGeometry struct {
 	Visible  *bool       `json:"visible"`
 	BBox     *layoutBBox `json:"bbox"`
 	Source   string      `json:"source,omitempty"`
+	// Unit proof carried only on rows whose designator is shared by the placed
+	// primitives of one multi-unit device (see designatorRowsShareMultiUnitDevice).
+	UniqueID    string `json:"uniqueId,omitempty"`
+	SubPartName string `json:"subPartName,omitempty"`
+	DeviceName  string `json:"deviceName,omitempty"`
+}
+
+// designatorRowsShareMultiUnitDevice accepts rows sharing one designator only
+// when they are proven units of ONE physical device: one common non-empty
+// uniqueId, distinct non-empty unit names and one common non-empty device name.
+// It mirrors connectivity.CheckMultiUnitParts with the read-back evidence the
+// connector reports for multi-unit groups; anything missing or conflicting is
+// rejected so two different devices are never merged.
+func designatorRowsShareMultiUnitDevice(rows []schDesignatorGeometry) bool {
+	if len(rows) < 2 {
+		return false
+	}
+	uniqueID, deviceName := strings.TrimSpace(rows[0].UniqueID), strings.TrimSpace(rows[0].DeviceName)
+	if uniqueID == "" || deviceName == "" {
+		return false
+	}
+	units := map[string]bool{}
+	for _, r := range rows {
+		unit := strings.TrimSpace(r.SubPartName)
+		if strings.TrimSpace(r.UniqueID) != uniqueID || strings.TrimSpace(r.DeviceName) != deviceName || unit == "" || units[unit] {
+			return false
+		}
+		units[unit] = true
+	}
+	return true
 }
 
 func buildSchVisualSurveyJS(comps []layoutComp) string {
