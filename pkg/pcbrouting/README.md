@@ -1,5 +1,7 @@
 # pcbrouting
 
+双层板多网络协商、拥塞诊断、拆线重布和回流检查见 [negotiated](negotiated/README.md)。
+
 社区入口：[问题范围、可认领任务与离线验证](../../docs/pcb-solver-community-design.md)。
 
 板级联合求解 `SolveJoint` 先在共享预算内按声明顺序做一次单遍尝试（每个 demand 取第一个被
