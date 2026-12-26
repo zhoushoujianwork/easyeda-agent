@@ -69,6 +69,19 @@ func zaPinOutward(body layoutBBox, p layoutPin) string {
 	return zfPointSideOf(body, p.X, p.Y)
 }
 
+// 同一点可能位于不同导线树上。按物理连通分量去重，不按网名合并。
+func zaWireRootsAt(wires []schGroupWire, roots []int) func(float64, float64) map[int]bool {
+	return func(x, y float64) map[int]bool {
+		out := map[int]bool{}
+		for i, w := range wires {
+			if w.hasPoint(x, y, schGroupEps) {
+				out[roots[i]] = true
+			}
+		}
+		return out
+	}
+}
+
 // zaZoneWireTrees lists the page's wire trees that carry no marker and join pins
 // of two or more parts, all in one zone. Trees on a short symbol are left out
 // (the tie path needs a name on both its sides), and so are trees whose wires
@@ -105,15 +118,7 @@ func zaZoneWireTrees(zones map[string]*schZoneClaim, comps []layoutComp, wires [
 			t.net = n
 		}
 	}
-	at := func(x, y float64) map[int]bool {
-		out := map[int]bool{}
-		for i, w := range wires {
-			if w.hasPoint(x, y, schGroupEps) {
-				out[roots[i]] = true
-			}
-		}
-		return out
-	}
+	at := zaWireRootsAt(wires, roots)
 	for _, c := range comps {
 		if isSchMarker(c.ComponentType) && c.AnchorAvailable {
 			for r := range at(c.X, c.Y) {
