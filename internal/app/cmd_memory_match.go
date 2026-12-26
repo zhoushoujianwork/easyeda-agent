@@ -18,6 +18,7 @@ type memoryMatchQuery struct {
 	UnitKind                 string   `json:"unitKind,omitempty"`
 	RequestedStages          []string `json:"requestedStages,omitempty"`
 	RequireReplayable        bool     `json:"requireReplayable,omitempty"`
+	IncludeGuidance          bool     `json:"includeGuidance,omitempty"`
 }
 
 type memoryMatchCard struct {
@@ -40,6 +41,7 @@ type memoryMatchCard struct {
 	Warnings      []string          `json:"warnings,omitempty"`
 	Reasons       []string          `json:"reasons,omitempty"`
 	Stages        map[string]string `json:"stages,omitempty"`
+	GuidanceOnly  bool              `json:"guidanceOnly,omitempty"`
 }
 
 func memoryVerdictBaseScore(v designmemory.Verdict) float64 {
@@ -59,7 +61,7 @@ func memoryVerdictBaseScore(v designmemory.Verdict) float64 {
 
 func memoryRound3(f float64) float64 { return math.Round(f*1000) / 1000 }
 
-func memoryMatchCards(records []*memoryRecord, q *memoryRequirementsQuery, requested []designmemory.Stage, unitKind string, bindingsRaw any, bindingsProvided bool, requireReplayable bool) ([]memoryMatchCard, error) {
+func memoryMatchCards(records []*memoryRecord, q *memoryRequirementsQuery, requested []designmemory.Stage, unitKind string, bindingsRaw any, bindingsProvided bool, requireReplayable bool, includeGuidance bool) ([]memoryMatchCard, error) {
 	reqTags := memoryRequirementTagSet(q)
 	cards := []memoryMatchCard{}
 	for _, rec := range records {
@@ -92,7 +94,7 @@ func memoryMatchCards(records []*memoryRecord, q *memoryRequirementsQuery, reque
 			if err != nil {
 				return nil, err
 			}
-			if len(ev.Result.DeterministicScope) == 0 {
+			if len(ev.Result.DeterministicScope) == 0 && !includeGuidance {
 				continue
 			}
 			score := memoryVerdictBaseScore(ev.Result.Overall)
@@ -159,6 +161,7 @@ func memoryMatchCards(records []*memoryRecord, q *memoryRequirementsQuery, reque
 				Matched: memoryDedupeStrings(matched), Gaps: memoryDedupeStrings(gaps), Unknowns: memoryDedupeStrings(unknowns),
 				Adaptations: adaptations, ReuseLevels: copyStringMap(unit.ReuseLevels),
 				Guidance: guidance, Warnings: warnings, Reasons: memoryDedupeStrings(ev.Result.OverallReasons), Stages: stages,
+				GuidanceOnly: len(ev.Result.DeterministicScope) == 0,
 			})
 		}
 	}
@@ -204,7 +207,7 @@ func newMemoryMatchCmd(stdout io.Writer) *cobra.Command {
 	var requirementsPath, factsPath, connectivityPath, unitKind string
 	var stageArgs []string
 	var top int
-	var requireReplayable, exitCode bool
+	var requireReplayable, exitCode, includeGuidance bool
 	cmd := &cobra.Command{
 		Use:   "match",
 		Short: "Match reusable units against structured requirements and print explainable cards",
@@ -248,7 +251,7 @@ With --exit-code the command exits 2 when noMatch is true.`,
 				connectivitySHA = memorySHA256Hex(raw)
 			}
 			records := memoryLoadAllValidRecords(flags.libraries, flags.trustedLibraries, memoryDefaultEvidenceDir())
-			cards, err := memoryMatchCards(records, q, requested, unitKind, nil, false, requireReplayable)
+			cards, err := memoryMatchCards(records, q, requested, unitKind, nil, false, requireReplayable, includeGuidance)
 			if err != nil {
 				return err
 			}
@@ -286,6 +289,7 @@ With --exit-code the command exits 2 when noMatch is true.`,
 					"query": memoryMatchQuery{
 						RequirementsSha256: q.SHA256, TargetConnectivitySha256: connectivitySHA,
 						UnitKind: unitKind, RequestedStages: reqStageStrings, RequireReplayable: requireReplayable,
+						IncludeGuidance: includeGuidance,
 					},
 					"noMatch": noMatch,
 					"cards":   cards,
@@ -325,6 +329,7 @@ With --exit-code the command exits 2 when noMatch is true.`,
 	cmd.Flags().StringArrayVar(&stageArgs, "stage", nil, "requested deterministic stage scope (repeatable/comma-separated)")
 	cmd.Flags().IntVar(&top, "top", 3, "maximum number of match cards")
 	cmd.Flags().BoolVar(&requireReplayable, "require-replayable", false, "only include records with locally-replayable evidence")
+	cmd.Flags().BoolVar(&includeGuidance, "include-guidance", false, "include guidance-only units (no deterministic stage) as cards with guidanceOnly=true")
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "exit 2 when no compatible or compatible-with-adaptations candidate exists")
 	_ = cmd.MarkFlagRequired("requirements")
 	return cmd
