@@ -24,6 +24,12 @@ Go CLI 增加离线目录查询和按工具 ID 执行的类型化入口。输入
 
 目标绑定由适配器在业务参数外提供。入口拒绝未知字段、重复 key、越界数量。输出统一携带工具 ID、版本、状态和证据。部分成功逐项区分无结果、超时与数据缺失。禁止把不完整 JSON 当成功结果，超限时按项分页。只读重试只带失败项。
 
+## 当前页读取与检查
+
+`schematic_read` 和 `schematic_check` 只接受活动原理图页的 documentUuid。每次响应核对窗口、工程、页和文档类型。前者按 section 读取 components、nets、floatingPins，后者在两次电路读取之间执行 schematic.check。返回摘要及 findings，不替代原生 DRC 或保存回执。网表未知时不返回网络或悬空列表，不宣称检查通过。
+
+首屏默认 10 项，最多 25 项。续页沿用相同工具和分区，将 nextOffset、nextSnapshot 传给 offset、snapshot。结果变化则从头重读。检查首屏也可传前一次读取的 snapshot。该摘要覆盖工程、页、器件引脚、网络与悬空信息，检查续页额外核对检查结果。它无法证明页面全部几何或源文件不变，不可用作写入授权。
+
 ## 写入与验证
 
 后续 schematic_read 取得文档快照，schematic_plan 生成可审阅的差异，schematic_apply 仅接受与计划、目标及当前版本匹配的输入。执行前复核权限和目标。修改后用 design_verify 分别返回执行、保存、重载回读、设计检查的证据。重载等副作用按权限单独处理。板级结果绑定 semanticSha256。超时或断线先查实际状态，禁止盲重放。检查未运行、证据不足均返回 unknown。
