@@ -1,0 +1,31 @@
+{
+  "title": "EasyDuck 2-layer open board (referenceModel=adjacent-coplanar)",
+  "source": "../../../../pkg/pcbsolve/testdata/public-board-easyduck/source.json",
+  "provenance": "open-source EasyDuck board dump vendored for pcb solver tests; 2-layer, 291 tracks, 130 vias, GND pour boundaries + materialized fills; mode-specific baseline for referenceModel=adjacent-coplanar (coplanarMaxGapMil=20), human-confirmed by reviewer 85124 on 2026-12-26; default remains adjacent",
+  "reviewStatus": "human-confirmed",
+  "clearThresholdMil": 600,
+  "negativeControlRemoveFills": true,
+  "referenceModel": "adjacent-coplanar",
+  "coplanarMaxGapMil": 20,
+  "findings": [
+    {
+      "type": "return-path-risk",
+      "net": "DATA",
+      "layer": 1,
+      "maxUncoveredRunMil": 193.41,
+      "confidence": "high",
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 1 under adjacent-coplanar referenceModel (run 193.41mil, gapStart 1274.4,2190.8; same-layer coplanar GND fill within coplanarMaxGapMil=20 credited); true return-path gap after coplanar coverage; human review by 85124: approved as true-positive (mode-specific baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "TX_ENABLE",
+      "layer": 1,
+      "maxUncoveredRunMil": 100.1,
+      "confidence": "high",
+      "verdict": "true-positive",
+      "note": "materialized GND fill gap on layer 1 under adjacent-coplanar referenceModel (run 100.10mil, gapStart 435.6,518.5; same-layer coplanar GND fill within coplanarMaxGapMil=20 credited); true return-path gap after coplanar coverage; human review by 85124: approved as true-positive (mode-specific baseline, default remains adjacent)."
+    }
+  ],
+  "reviewer": "85124"
+}

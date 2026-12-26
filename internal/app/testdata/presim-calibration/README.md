@@ -82,32 +82,33 @@ checks both the geometric baseline and the human-review sidecar.
   benchmarks `adjacent`, `adjacent-coplanar` and `nearest-plane` per board:
   `go test ./internal/app -run '^$' -bench '^BenchmarkPresimReferenceModes' -benchtime=5x -benchmem`.
 
-## Mode-specific candidates (pending human review, not in this directory)
+## Mode-specific signed baselines (human-confirmed, reviewer `85124`)
 
-The default stays `adjacent` so the four signed baselines above (87 findings)
-are unchanged. Reviewable `pending-human` candidates for opt-in reference
-models live outside the repo at
-`D:\easyeda-presim-verify\candidates\reference-modes\`:
+The default stays `adjacent`; in addition to the four default-mode fixtures
+(87 findings), two mode-specific fixtures are signed and run by
+`TestPresimCalibrationFixtures`:
 
-- `easyduck-adjacent-coplanar.presim.json` — 2 high `return-path-risk`
-  findings (`DATA` layer1 193.41mil, `TX_ENABLE` layer1 100.10mil; adjacent
-  baseline 8); AI recommendation `true-positive`; source
-  `easyduck.source.json`; `clearThresholdMil=600`; negative-fill control on.
-- `openemg4-afe-nearest-plane.presim.json` — 27 high `return-path-risk`
-  findings (adjacent baseline 37; 10 removed, 24 runs shortened, none added);
-  AI recommendation `accepted-feature`; source `openemg4-afe.source.json`;
-  `clearThresholdMil=1100`; negative-fill control on.
+- `easyduck-adjacent-coplanar.presim.json` — same EasyDuck source as the default
+  fixture; `referenceModel=adjacent-coplanar`, `coplanarMaxGapMil=20`, 2 high
+  `return-path-risk` findings (`DATA` layer1 193.41mil, `TX_ENABLE` layer1
+  100.10mil; adjacent baseline 8), both `true-positive`;
+  `clearThresholdMil=600`; negative-fill control on.
+- `openemg4-afe-nearest-plane.presim.json` — same OpenEMG 4-layer AFE source;
+  `referenceModel=nearest-plane`, `coplanarMaxGapMil=20`, 27 high
+  `return-path-risk` findings (adjacent baseline 37; 10 removed, 24 runs
+  shortened, none added), all `accepted-feature`; `clearThresholdMil=1100`;
+  negative-fill control on.
 
-Each directory contains `.ai-review.md` notes and a `README.md`; both candidates
-were copied temporarily into this fixture directory and passed
-`TestPresimCalibrationFixtures` under their `referenceModel`, logging
-`HUMAN REVIEW PENDING`. A human must adjudicate every verdict, add `reviewer`
-and set `reviewStatus: human-confirmed` before treating either as a signed
-baseline; AI review notes are not a signature.
+Both mode fixtures were reviewed via the AI notes retained at
+`D:\easyeda-presim-verify\candidates\reference-modes\` and human-confirmed by
+reviewer `85124` on 2026-12-26; the AI notes are not the signature. Both pass
+exact baseline, clear-threshold and negative-fill checks under their mode
+config.
 
 ## Current fixtures (human-confirmed, reviewer `85124`)
 
-All four fixtures are signed (`reviewStatus: human-confirmed`, reviewer `85124`).
+All six fixtures are signed (`reviewStatus: human-confirmed`, reviewer `85124`):
+four default `adjacent` baselines plus the two mode-specific baselines above.
 
 - `easyduck.presim.json` — open-source EasyDuck 2-layer board; 8
   high-confidence materialized-GND gap hints (runs 100.10–532.95mil after the
@@ -138,7 +139,13 @@ All four fixtures are signed (`reviewStatus: human-confirmed`, reviewer `85124`)
   fresh live re-dump after hot-reloading the fixed connector; `routedLengthMil`
   and old-rule/live findings match exactly. `clearThresholdMil=1200`,
   negative-fill control enabled.
-- `REVIEW.md` records the 87 human-confirmed findings and review notes.
+- `easyduck-adjacent-coplanar.presim.json` — signed mode-specific baseline for
+  the opt-in coplanar model (2 high `true-positive` findings; see above).
+- `openemg4-afe-nearest-plane.presim.json` — signed mode-specific baseline for
+  the opt-in through-void model (27 high `accepted-feature` findings; see
+  above).
+- `REVIEW.md` records the 116 human-confirmed findings and review notes
+  (87 default + 29 mode-specific).
 
 ## Live verification evidence
 

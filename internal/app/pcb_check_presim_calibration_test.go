@@ -480,12 +480,34 @@ func TestPresimCalibrationFixtures(t *testing.T) {
 // without depending on machine-local D-drive artifacts.
 func BenchmarkPresimReferenceModes(b *testing.B) {
 	paths, fixtures := loadPresimCalibrationFixtures(b)
+	type benchBoard struct {
+		name    string
+		source  string
+		fixture presimCalFixture
+		base    bool
+	}
+	var boards []benchBoard
+	indexBySource := map[string]int{}
 	for i, fx := range fixtures {
+		source := filepath.Clean(presimCalFixtureSourcePath(paths[i], fx))
 		name := strings.TrimSuffix(filepath.Base(paths[i]), ".presim.json")
-		base := loadPresimBoardDump(b, presimCalFixtureSourcePath(paths[i], fx))
-		applyPresimCalFixtureConfig(&base, fx)
+		isBase := fx.ReferenceModel == "" && fx.CoplanarMaxGapMil == 0 && len(fx.ReferenceNets) == 0 && len(fx.NetReferenceDomains) == 0
+		if idx, ok := indexBySource[source]; ok {
+			if isBase && !boards[idx].base {
+				boards[idx].name = name
+				boards[idx].fixture = fx
+				boards[idx].base = true
+			}
+			continue
+		}
+		indexBySource[source] = len(boards)
+		boards = append(boards, benchBoard{name: name, source: source, fixture: fx, base: isBase})
+	}
+	for _, board := range boards {
+		base := loadPresimBoardDump(b, board.source)
+		applyPresimCalFixtureConfig(&base, board.fixture)
 		for _, mode := range []string{"adjacent", "adjacent-coplanar", "nearest-plane"} {
-			b.Run(name+"/"+mode, func(b *testing.B) {
+			b.Run(board.name+"/"+mode, func(b *testing.B) {
 				config := base.Config
 				config.ReferenceModel = mode
 				in := base

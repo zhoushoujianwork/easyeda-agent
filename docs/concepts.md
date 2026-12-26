@@ -728,7 +728,7 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   输出（`name-heuristic/low`），要求无同网铺铜/内电层可见。线宽预算优先级：声明 `trackWidthMil` >
   `currentA` IPC-2221（仅无显式宽度）> `highCurrentWidthScale × high-current 规范`；无铺铜清单时跳过。
 - **校准基线**：`internal/app/pcb_check_presim_calibration_test.go` 扫描
-  `internal/app/testdata/presim-calibration/*.presim.json`，现含四块真实板（共 87 条，均
+  `internal/app/testdata/presim-calibration/*.presim.json`，现含四块默认真实板基线 + 两块模式化基线（共 116 条，均
   `human-confirmed`、reviewer `85124`）：
   - EasyDuck 8 条 high `true-positive`（100.10–532.95mil；`minReferenceGapMil=600` 可清除；负对照启用）；
   - EasyEDA Pro 4.1.97 官方波形变换板 13 条 medium `accepted-feature`（GND 铺铜仅在 layer1，顶层走线无
@@ -738,9 +738,15 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
     `BIAS_DRV1` 伪值已被 5 偏移宽度判定消除；负对照启用）；
   - 原生 OpenEMG Strap FPC A 2 层弧线板 29 条 `accepted-feature`（17 条 high `return-path-risk` +
     12 条 medium 声明差分对 `critical-net-length`；42 条铜弧、186 过孔、545 走线，`declaredPairs`
-    含 6 对差分线；`clearThresholdMil=1200`；负对照启用）。
-  另在 `D:\easyeda-presim-verify\candidates\reference-modes\` 保留两条 `pending-human` 模式候选（不进入自动签字基线，默认仍为 `adjacent`）：EasyDuck `adjacent-coplanar` 2 条（`DATA` 193.41、`TX_ENABLE` 100.10，建议 `true-positive`）、OpenEMG4 AFE `nearest-plane` 27 条（建议 `accepted-feature`），均已临时拷入夹具目录通过 `TestPresimCalibrationFixtures` 的基线/clearThreshold/负对照校验，等待人工逐条复核签字；AI 不得代替人工修改 `human-confirmed`。
-  `BenchmarkPresimReferenceModes` 覆盖仓库四块夹具的真实 dump × 三参考模式；另含解析/回退/声明/精确几何单测。sidecar 严格校验：`human-confirmed` 必须 reviewer
+    含 6 对差分线；`clearThresholdMil=1200`；负对照启用）；
+  - 模式化基线（默认仍为 `adjacent`，以免改动四块默认基线的 87 条）：EasyDuck
+    `adjacent-coplanar` 2 条 high `true-positive`（`DATA` 193.41、`TX_ENABLE` 100.10；
+    `coplanarMaxGapMil=20`、`clearThresholdMil=600`、负对照启用）；OpenEMG4 AFE
+    `nearest-plane` 27 条 high `accepted-feature`（`coplanarMaxGapMil=20`、`clearThresholdMil=1100`、
+    负对照启用；相对默认相邻模式 37 条仅删减 10 条/缩短 24 条，无新增）。
+  两条模式化基线已由 reviewer `85124` 人工签字并纳入自动夹具；AI 复核表与签字前材料保留在
+  `D:\easyeda-presim-verify\candidates\reference-modes\`（不作为签字本身）。
+  `BenchmarkPresimReferenceModes` 覆盖仓库夹具的四块真实板 dump × 三参考模式；另含解析/回退/声明/精确几何单测。sidecar 严格校验：`human-confirmed` 必须 reviewer
   非空、每条 verdict 非 `pending`、note 非空且 confidence 为 high/medium/low；finding 可带 `type`
   （默认 `return-path-risk`，支持其余三个规则）、`classification` 以及非回流类型的可选匹配字段，
   `return-path-risk` 要求 layer/run 且按 net 唯一；fixture 可带 `declaredPairs` 注入声明差分对，也可带
@@ -766,7 +772,7 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   证据在 `D:\easyeda-presim-verify\artifacts\`。空间网格索引把实测构建时间降到 AgentPad ~54ms、
   OpenEMG 4 层 ~17ms、Strap FPC ~12ms（此前分别约 3.0s/1.03s/152ms）。
 - **暂不判断**：过孔密度簇；过孔/换层缝合（`pcb.via.list` 无层跨度，`return-via-far` 仅覆盖过孔到地孔
-  距离）；负片内电层空洞（API 未暴露负片 void）；默认 `adjacent` 不计同层共面 GND 参考（仅在 `adjacent-coplanar`/`nearest-plane` opt-in 模式计入，默认保持以维持 87 条已签字基线）；功率器件周围
+  距离）；负片内电层空洞（API 未暴露负片 void）；默认 `adjacent` 不计同层共面 GND 参考（仅在 `adjacent-coplanar`/`nearest-plane` opt-in 模式计入，默认保持以维持四块默认夹具 87 条已签字基线）；功率器件周围
   铜面积/散热过孔是否足够（缺可信电流/热模型，推迟）。
 
 配置：`--pre-sim-config <json>` 可覆盖阈值、`disabledRules`（上述四个规则名）、`includeNameHeuristics`
