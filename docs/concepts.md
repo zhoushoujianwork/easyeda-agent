@@ -731,7 +731,7 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   输出（`name-heuristic/low`），要求无同网铺铜/内电层可见。线宽预算优先级：声明 `trackWidthMil` >
   `currentA` IPC-2221（仅无显式宽度）> `highCurrentWidthScale × high-current 规范`；无铺铜清单时跳过。
 - **校准基线**：`internal/app/pcb_check_presim_calibration_test.go` 扫描
-  `internal/app/testdata/presim-calibration/*.presim.json`，现含四块默认真实板基线 + 两块模式化基线（共 116 条，均
+  `internal/app/testdata/presim-calibration/*.presim.json`，现含四块默认真实板基线 + 三块模式化基线（共 144 条，均
   `human-confirmed`、reviewer `85124`）：
   - EasyDuck 8 条 high `true-positive`（100.10–532.95mil；`minReferenceGapMil=600` 可清除；负对照启用）；
   - EasyEDA Pro 4.1.97 官方波形变换板 13 条 medium `accepted-feature`（GND 铺铜仅在 layer1，顶层走线无
@@ -746,9 +746,13 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
     `adjacent-coplanar` 2 条 high `true-positive`（`DATA` 193.41、`TX_ENABLE` 100.10；
     `coplanarMaxGapMil=20`、`clearThresholdMil=600`、负对照启用）；OpenEMG4 AFE
     `nearest-plane` 27 条 high `accepted-feature`（`coplanarMaxGapMil=20`、`clearThresholdMil=1100`、
-    负对照启用；相对默认相邻模式 37 条仅删减 10 条/缩短 24 条，无新增）。
-  两条模式化基线已由 reviewer `85124` 人工签字并纳入自动夹具；AI 复核表与签字前材料保留在
-  `D:\easyeda-presim-verify\candidates\reference-modes\`（不作为签字本身）。
+    负对照启用；相对默认相邻模式 37 条仅删减 10 条/缩短 24 条，无新增）；OpenEMG4 AFE
+    `nearest-plane` + `netReferenceDomains={"EL_CH*":["AGND"],"BIAS_DRV*":["AGND"]}` 28 条 high
+    `accepted-feature`（相对 nearest-plane 27 条新增 `EL_CH15_N` L16 132.24mil——此前仅靠 GND 覆盖，
+    其它 7 条 run 变化、无删除；`clearThresholdMil=1100`、负对照启用）。
+  三条模式化基线已由 reviewer `85124` 人工签字并纳入自动夹具；AI 复核表与签字前材料保留在
+  `D:\easyeda-presim-verify\candidates\reference-modes\`（不作为签字本身），
+  `netReferenceDomains` 对比见 `D:\easyeda-presim-verify\artifacts\net-reference-domains-comparison.md`。
   `BenchmarkPresimReferenceModes` 覆盖仓库夹具的四块真实板 dump × 三参考模式；另含解析/回退/声明/精确几何单测。sidecar 严格校验：`human-confirmed` 必须 reviewer
   非空、每条 verdict 非 `pending`、note 非空且 confidence 为 high/medium/low；finding 可带 `type`
   （默认 `return-path-risk`，支持其余三个规则）、`classification` 以及非回流类型的可选匹配字段，

@@ -88,7 +88,7 @@ checks both the geometric baseline and the human-review sidecar.
 ## Mode-specific signed baselines (human-confirmed, reviewer `85124`)
 
 The default stays `adjacent`; in addition to the four default-mode fixtures
-(87 findings), two mode-specific fixtures are signed and run by
+(87 findings), three mode-specific fixtures are signed and run by
 `TestPresimCalibrationFixtures`:
 
 - `easyduck-adjacent-coplanar.presim.json` — same EasyDuck source as the default
@@ -101,17 +101,24 @@ The default stays `adjacent`; in addition to the four default-mode fixtures
   `return-path-risk` findings (adjacent baseline 37; 10 removed, 24 runs
   shortened, none added), all `accepted-feature`; `clearThresholdMil=1100`;
   negative-fill control on.
+- `openemg4-afe-nearest-plane-agnd-domains.presim.json` — same OpenEMG 4-layer
+  AFE source; `referenceModel=nearest-plane`, `coplanarMaxGapMil=20`,
+  `netReferenceDomains={"EL_CH*":["AGND"],"BIAS_DRV*":["AGND"]}`; 28 high
+  `return-path-risk` findings (nearest baseline 27 plus `EL_CH15_N` layer16
+  132.24mil which was previously covered only by GND; 7 runs changed, none
+  removed), all `accepted-feature`; `clearThresholdMil=1100`; negative-fill
+  control on.
 
-Both mode fixtures were reviewed via the AI notes retained at
+All three mode fixtures were reviewed via the AI notes retained at
 `D:\easyeda-presim-verify\candidates\reference-modes\` and human-confirmed by
-reviewer `85124` on 2026-12-26; the AI notes are not the signature. Both pass
+reviewer `85124` on 2026-12-26; the AI notes are not the signature. All pass
 exact baseline, clear-threshold and negative-fill checks under their mode
 config.
 
 ## Current fixtures (human-confirmed, reviewer `85124`)
 
-All six fixtures are signed (`reviewStatus: human-confirmed`, reviewer `85124`):
-four default `adjacent` baselines plus the two mode-specific baselines above.
+All seven fixtures are signed (`reviewStatus: human-confirmed`, reviewer `85124`):
+four default `adjacent` baselines plus the three mode-specific baselines above.
 
 - `easyduck.presim.json` — open-source EasyDuck 2-layer board; 8
   high-confidence materialized-GND gap hints (runs 100.10–532.95mil after the
@@ -147,15 +154,18 @@ four default `adjacent` baselines plus the two mode-specific baselines above.
 - `openemg4-afe-nearest-plane.presim.json` — signed mode-specific baseline for
   the opt-in through-void model (27 high `accepted-feature` findings; see
   above).
-- `REVIEW.md` records the 116 human-confirmed findings and review notes
-  (87 default + 29 mode-specific).
+- `openemg4-afe-nearest-plane-agnd-domains.presim.json` — signed mode-specific
+  domain baseline (`EL_CH*`/`BIAS_DRV*` -> AGND; 28 high `accepted-feature`
+  findings; see above).
+- `REVIEW.md` records the 144 human-confirmed findings and review notes
+  (87 default + 57 mode-specific).
 
 - Real-board `netReferenceDomains` comparison (OpenEMG4 AFE, wildcard
   `EL_CH*`/`BIAS_DRV*` -> AGND) is recorded at
   `D:\easyeda-presim-verify\artifacts\net-reference-domains-comparison.md` /
-  `.json`; pending-human candidate remains
-  `candidates/reference-modes/openemg4-afe-nearest-plane-agnd-domains.presim.json`.
-  Default `adjacent` and all 116 signed findings are unchanged.
+  `.json`; the signed domain fixture above passed exact baseline,
+  clear-threshold and negative-fill checks. Default `adjacent` remains
+  unchanged; 144 signed findings total (87 default + 57 mode-specific).
 
 ## Live verification evidence
 
