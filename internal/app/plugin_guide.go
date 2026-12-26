@@ -3,10 +3,34 @@ package app
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"strings"
 )
+
+// Keep board setup advice local to the relevant skill indexes and command lookups.
+// This is guidance, never a write approval or a reason to reshape an existing board.
+const boardSetupGuide = "新板导入后先回读焊盘网络、层叠和规则，再为电源网着色（pcb config net-color --role power）。" +
+	"顺序：板框与圆角 → 按需安装孔 → 显示原点 → 器件布局 → 布线与铺铜。" +
+	"先 pcb outline-get。未指定外形的新矩形板优先用 pcb outline-round --rect x0,y0,x1,y1 --radius R --dry-run（mil），" +
+	"按板边接口、孔和排针净距选 R，核对后按授权去掉 --dry-run 写入。保留指定直角、异形和已有板框，不为圆角覆盖缺口或已布铜板框。" +
+	"用 pcb outline-get 核对中心线尺寸、原生圆弧（sourceArcs/nativeArcs）、线宽和锁定状态，不能用含描边的 bbox 推断尺寸。" +
+	"孔位确定后用 pcb origin set --x X --y Y 设显示原点（默认板框左下角），pcb origin get 回读。改框后复核孔、接口和原点。"
+
+func needsBoardSetup(parts []string) bool {
+	if len(parts) == 0 || parts[0] != "pcb" {
+		return false
+	}
+	if len(parts) == 1 {
+		return true
+	}
+	switch parts[1] {
+	case "import-changes", "outline", "outline-get", "outline-set", "outline-round", "outline-fit", "origin":
+		return true
+	}
+	return false
+}
 
 // Only walk registered commands. Never parse flags, run hooks or execute commands.
 func commandGuide(root *cobra.Command, input string) (pluginObject, error) {
@@ -16,11 +40,13 @@ func commandGuide(root *cobra.Command, input string) (pluginObject, error) {
 	}
 	items := []pluginObject{}
 	status := "ok"
+	boardSetup := false
 	for _, path := range body["commands"] {
 		parts := strings.Fields(path)
 		if len(parts) == 0 || len(parts) > 5 || len(path) > 100 {
 			return nil, fmt.Errorf("invalid command path")
 		}
+		boardSetup = boardSetup || needsBoardSetup(parts)
 		c := root
 		matched := true
 		for i, part := range parts {
@@ -65,6 +91,9 @@ func commandGuide(root *cobra.Command, input string) (pluginObject, error) {
 		items = append(items, row)
 	}
 	result := pluginObject{"status": status, "items": items}
+	if boardSetup {
+		result["guidance"] = boardSetupGuide
+	}
 	if b, err := json.Marshal(result); err != nil || len(b) > 60000 {
 		return nil, fmt.Errorf("guide too large, request fewer commands")
 	}
