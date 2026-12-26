@@ -26,6 +26,12 @@
 
 ### Routing (copper tracks + vias)
 
+### 双层板普通信号的批量补线（实验性，离线）
+
+多条普通信号互相挡路时，先取新鲜的 `pcb dump --include-copper`，再用 `easyeda pcb route batch --board board.json --net PA2 --net PA3 --width 6 --out candidate.json`。网络和线宽（mil）换成本板实测值。每个 `--net` 会在候选中替换整网。先固定其余铜；有明确可动范围才逐项加 `--movable PA1`。避开已锁定铜、差分对、晶振、电源与地。每次使用新的输出路径。
+
+核对 JSON 中的 `failed`、`lost`、`violations` 和 `planWritten`。不完整时回查阻挡或调整布局，不能套用上次的文件。只有完整候选可进入 `pcb plan-apply --dry-run`，另核对板版本、网络、线宽、过孔尺寸和回流，按当前授权写入。保存重载后复查原生 DRC、未布网络与既有铜。离线候选不代表工程通过。
+
 ### 离线寻路（单层或经过孔换层）与独立复验
 
 `easyeda pcb route solve --board board.json --from request.json --out plan.json`
@@ -141,7 +147,7 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 1. `pcb routability` 通过（`fail` 先回布局，`incomplete` 先补几何）。
 2. 有细间距器件时：`pcb escape-plan` → `pcb fanout`，先给信号留出线通道。
 3. `pcb route-critical`：电源与差分对先布并锁定（硬性顺序，见下节“电源与差分先行”）。
-4. 其余信号逐网 `pcb route solve`（`--ignore-net` 已布网络与 GND），按候选写入走线与过孔；官方 `pcb autoroute` 只在用户明确要求时用（见下节）。
+4. 其余普通信号按上述适用范围用 `pcb route batch`，单个端点对用 `pcb route solve`，按候选写入走线与过孔；官方 `pcb autoroute` 只在用户明确要求时用（见下节）。
 5. `pcb save` → `doc reload` → `pcb drc --json` → `pcb route-diagnose --drc`。
 6. 未通网络按诊断回到布局或扇出。
 
