@@ -236,14 +236,22 @@ func findReturnViaFar(vias []pcbViaP) []pcbCheckFinding {
 			continue
 		}
 		where := "the board has no ground via"
+		evidence := map[string]any{
+			"budgetMm": 1.0,
+			"viaId":    v.ID,
+		}
 		if !math.IsInf(nearest, 1) {
 			where = fmt.Sprintf("nearest ground via is %.2fmm away", nearest/mmToMil)
+			evidence["nearestGndViaMm"] = round2(nearest / mmToMil)
 		}
 		out = append(out, pcbCheckFinding{
-			Type: "return-via-far", Level: "INFO", Net: net,
+			Type: "return-via-far", Level: "INFO", Category: "return-path", Net: net,
 			Primitives: []string{v.ID}, At: &pcbXY{round2(v.X), round2(v.Y)},
+			Source: "geometry", Confidence: "high",
 			Message: fmt.Sprintf("signal via has no ground via within 1mm (%s) — add a return via beside it", where) +
 				docRule("4.3", "回流路径"),
+			Suggestion: fmt.Sprintf("在信号过孔 %s (%s, %.0f, %.0f) 1mm 内增加 GND 回流/缝合过孔，保证换层回流路径短而连续；放置前避开焊盘/异网铜并重跑 pcb drc", v.ID, net, v.X, v.Y),
+			Evidence:   evidence,
 		})
 	}
 	return out

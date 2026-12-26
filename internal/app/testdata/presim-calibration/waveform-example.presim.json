@@ -1,0 +1,128 @@
+{
+  "title": "EasyEDA Pro example: waveform conversion board (2-layer)",
+  "source": "waveform-example.source.json",
+  "provenance": "EasyEDA Pro 4.1.97.04b092ac official example project (??????), copied to D:/easyeda-presim-verify/project2.eprj2, saved + doc reload + fresh pcb dump --include-copper; 2-layer, 98 tracks, 1 GND pour with 74 materialized fills",
+  "reviewStatus": "human-confirmed",
+  "clearThresholdMil": 1500,
+  "negativeControlRemoveFills": false,
+  "findings": [
+    {
+      "type": "return-path-risk",
+      "net": "$1N10436",
+      "layer": 1,
+      "maxUncoveredRunMil": 1400.35,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 1400.35mil on layer 1 at 915.4,-1726.6); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N13327",
+      "layer": 1,
+      "maxUncoveredRunMil": 246.06,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 246.06mil on layer 1 at 1830.7,-984.3); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N13796",
+      "layer": 1,
+      "maxUncoveredRunMil": 314.95,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 314.95mil on layer 1 at 1988.2,-1555.1); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N14821",
+      "layer": 1,
+      "maxUncoveredRunMil": 708.71,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 708.71mil on layer 1 at 1988.2,-1968.5); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N15445",
+      "layer": 1,
+      "maxUncoveredRunMil": 716.17,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 716.17mil on layer 1 at 2490.2,-1515.8); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N15475",
+      "layer": 1,
+      "maxUncoveredRunMil": 698.68,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 698.68mil on layer 1 at 2322.8,-1397.6); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N15740",
+      "layer": 1,
+      "maxUncoveredRunMil": 514.27,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 514.27mil on layer 1 at 2746.1,-1134.0); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N22192",
+      "layer": 1,
+      "maxUncoveredRunMil": 1468.39,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 1468.39mil on layer 1 at 1499.2,-797.2); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N23204",
+      "layer": 1,
+      "maxUncoveredRunMil": 209.94,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 209.94mil on layer 1 at 1122.0,-1877.9); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N6954",
+      "layer": 1,
+      "maxUncoveredRunMil": 250,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 250mil on layer 1 at 540.2,-1458.3); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "$1N9962",
+      "layer": 1,
+      "maxUncoveredRunMil": 192.13,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 192.13mil on layer 1 at 1299.2,-1097.2); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "VO1",
+      "layer": 1,
+      "maxUncoveredRunMil": 1141.67,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 1141.67mil on layer 1 at 1830.7,-659.4); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    },
+    {
+      "type": "return-path-risk",
+      "net": "VO2",
+      "layer": 1,
+      "maxUncoveredRunMil": 501.91,
+      "verdict": "accepted-feature",
+      "note": "2-layer example board, GND pour only on layer 1; no adjacent layer-2 GND reference (run 501.91mil on layer 1 at 3070.9,-1515.8); accepted-feature; updated after 5-offset width + graph merge. human review by 85124: approved as accepted-feature (accepted after 5-offset width + graph merge recalibration).",
+      "confidence": "medium"
+    }
+  ],
+  "reviewer": "85124"
+}

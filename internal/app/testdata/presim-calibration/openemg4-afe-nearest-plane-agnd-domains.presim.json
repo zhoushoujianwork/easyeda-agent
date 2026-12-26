@@ -1,0 +1,273 @@
+{
+  "title": "OpenEMG 4-layer AFE board (referenceModel=nearest-plane, analog AGND domains)",
+  "source": "openemg4-afe.source.json",
+  "provenance": "makoshan/OpenEMG @ ac3a4a088102b794021170175038ea88257a282c (code MIT, hardware CERN-OHL-S-2.0), OpenEMG_v0.01_DualBoard.epro2 4-layer AFE board; imported into D:/easyeda-presim-verify, saved+reloaded, fresh pcb dump --include-copper; mode-specific domain baseline for referenceModel=nearest-plane (coplanarMaxGapMil=20), netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND, human-confirmed by reviewer 85124 on 2026-12-26; default remains adjacent",
+  "reviewStatus": "human-confirmed",
+  "reviewer": "85124",
+  "clearThresholdMil": 1100,
+  "negativeControlRemoveFills": true,
+  "referenceModel": "nearest-plane",
+  "coplanarMaxGapMil": 20,
+  "netReferenceDomains": {
+    "BIAS_DRV*": [
+      "AGND"
+    ],
+    "EL_CH*": [
+      "AGND"
+    ]
+  },
+  "findings": [
+    {
+      "type": "return-path-risk",
+      "net": "BIAS_DRV12",
+      "layer": 2,
+      "maxUncoveredRunMil": 132.01,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 132.01mil on layer 2 at gapStart 1189.0,-230.2 (routed 315.83mil, gndFillLayers=[1 2 15], domain key BIAS_DRV*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH10_N",
+      "layer": 2,
+      "maxUncoveredRunMil": 669.69,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 669.69mil on layer 2 at gapStart 397.6,-286.6 (routed 781.16mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH10_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 158.58,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 158.58mil on layer 16 at gapStart 457.8,-249.2 (routed 585.13mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH11_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 140.41,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 140.41mil on layer 16 at gapStart 811.0,-289.5 (routed 1102.27mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH11_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 422.56,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 422.56mil on layer 16 at gapStart 646.8,-135.0 (routed 975.58mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH12_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 119.9,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 119.90mil on layer 16 at gapStart 854.3,-324.9 (routed 1284.25mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH13_N",
+      "layer": 2,
+      "maxUncoveredRunMil": 132.45,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 132.45mil on layer 2 at gapStart 949.5,-400.3 (routed 737.50mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH13_P",
+      "layer": 2,
+      "maxUncoveredRunMil": 200.76,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 200.76mil on layer 2 at gapStart 797.1,-484.2 (routed 1259.01mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH14_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 265.65,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 265.65mil on layer 16 at gapStart 1388.2,-114.6 (routed 932.66mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH15_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 132.24,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 132.24mil on layer 16 at gapStart 1337.5,-255.1 (routed 710.91mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH15_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 643.66,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 643.66mil on layer 16 at gapStart 1039.4,-344.3 (routed 877.37mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH16_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 327.75,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 327.75mil on layer 16 at gapStart 1329.7,-184.1 (routed 523.62mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH16_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 411.58,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 411.58mil on layer 16 at gapStart 1119.3,-292.1 (routed 707.76mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH1_P",
+      "layer": 1,
+      "maxUncoveredRunMil": 121.68,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 121.68mil on layer 1 at gapStart 1110.0,-319.3 (routed 605.12mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH2_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 100.39,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 100.39mil on layer 15 at gapStart 1080.7,-500.0 (routed 721.58mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH2_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 180.49,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 180.49mil on layer 15 at gapStart 1203.6,-448.0 (routed 672.58mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH3_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 198.59,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 198.59mil on layer 16 at gapStart 1233.1,-448.0 (routed 681.60mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH3_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 181.74,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 181.74mil on layer 16 at gapStart 1203.6,-448.0 (routed 651.46mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH4_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 247.46,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 247.46mil on layer 15 at gapStart 915.4,-332.7 (routed 1425.19mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH4_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 353.78,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 353.78mil on layer 15 at gapStart 1375.3,-459.3 (routed 1341.02mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH5_N",
+      "layer": 1,
+      "maxUncoveredRunMil": 118.66,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 118.66mil on layer 1 at gapStart 848.2,-440.9 (routed 1014.47mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH5_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 192.27,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 192.27mil on layer 15 at gapStart 860.2,-354.3 (routed 1336.48mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH6_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 214.61,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 214.61mil on layer 16 at gapStart 615.5,-450.2 (routed 619.85mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH6_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 149.69,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 149.69mil on layer 15 at gapStart 815.0,-442.9 (routed 666.46mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH7_N",
+      "layer": 15,
+      "maxUncoveredRunMil": 152.19,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 152.19mil on layer 15 at gapStart 601.8,-450.2 (routed 680.33mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH8_P",
+      "layer": 15,
+      "maxUncoveredRunMil": 148.17,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 148.17mil on layer 15 at gapStart 539.8,-342.9 (routed 610.15mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH9_N",
+      "layer": 16,
+      "maxUncoveredRunMil": 136.09,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 136.09mil on layer 16 at gapStart 457.8,-213.7 (routed 569.91mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    },
+    {
+      "type": "return-path-risk",
+      "net": "EL_CH9_P",
+      "layer": 16,
+      "maxUncoveredRunMil": 126.16,
+      "confidence": "high",
+      "verdict": "accepted-feature",
+      "note": "OpenEMG 4-layer AFE analog/bias channel under nearest-plane referenceModel with netReferenceDomains EL_CH*/BIAS_DRV* -\u003e AGND: uncovered run 126.16mil on layer 16 at gapStart 465.6,-184.1 (routed 516.66mil, gndFillLayers=[1 2 15], domain key EL_CH*); low-frequency analog/bias channel over intentional AGND/GND partition and layer15/16 fragmentation; human review by 85124: approved as accepted-feature (mode-specific domain baseline, default remains adjacent)."
+    }
+  ]
+}

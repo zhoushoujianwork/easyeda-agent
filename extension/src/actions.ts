@@ -15740,7 +15740,16 @@ const pcbLineList: Handler = async (payload) => {
 	}
 	const arcList = [];
 	for (const a of arcs ?? []) {
+		// Host 4.1.97 quirk: after toAsync().reset(), getState_ArcAngle() returns
+		// the start polar angle in radians instead of the raw sweep angle in
+		// degrees. The display primitive's sweep is correct; use it for the
+		// angle while keeping exact reset() values for endpoints/width.
+		const rawArcAngle = a.getState_ArcAngle();
 		const r = await read(a);
+		let arcAngle = r.getState_ArcAngle();
+		if (typeof rawArcAngle === 'number' && Number.isFinite(rawArcAngle)) {
+			arcAngle = rawArcAngle;
+		}
 		arcList.push({
 			primitiveId: r.getState_PrimitiveId(),
 			net: r.getState_Net(),
@@ -15749,7 +15758,7 @@ const pcbLineList: Handler = async (payload) => {
 			startY: r.getState_StartY(),
 			endX: r.getState_EndX(),
 			endY: r.getState_EndY(),
-			arcAngle: r.getState_ArcAngle(),
+			arcAngle,
 			lineWidth: r.getState_LineWidth(),
 			locked: r.getState_PrimitiveLock(),
 		});

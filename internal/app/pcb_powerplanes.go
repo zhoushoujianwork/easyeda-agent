@@ -557,9 +557,12 @@ func padsToComps(pads []pcbPadP) []apComp {
 	return comps
 }
 
-// isGndNetName reports whether a net is a ground net (for plane assignment).
+// isGndNetName reports whether a net is a ground net (for plane assignment and
+// reference matching): GND-like names (containing "gnd") plus common VSS
+// aliases such as VSS, VSSA, VSSD, AVSS and DVSS.
 func isGndNetName(net string) bool {
-	return strings.Contains(strings.ToLower(net), "gnd")
+	n := strings.ToLower(strings.TrimSpace(net))
+	return strings.Contains(n, "gnd") || strings.Contains(n, "vss")
 }
 
 // outlineRect returns the board outline bbox inset by `inset` mil as [minX,minY,maxX,maxY].
