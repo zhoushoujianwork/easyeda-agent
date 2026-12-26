@@ -1,17 +1,36 @@
 # easyeda-agent MCP
 
-Local stdio MCP adapter over the existing `easyeda` CLI/daemon. It exposes 15
+Local stdio MCP adapter over the existing `easyeda` CLI/daemon. It exposes 15 legacy
 tools: connection health, action discovery, one tool for each of the seven safe
 action domains, circuit blocks, the guarded workflow state machine, project transfer,
 and three PCB layout/routing composites (`easyeda_pcb_layout_lint`, `easyeda_pcb_tidy`,
 `easyeda_pcb_autoroute`). The
 arbitrary-JavaScript debug domain is deliberately not exposed.
 
+With a CLI supporting `easyeda plugin catalog`, up to seven additional read tools
+are available. Pass an explicit window to `easyeda_project_context`,
+`easyeda_component_search` and `easyeda_component_resolve`. Use up to eight
+keyed items per batch, retry only failed items, and verify identity before
+placement. Missing pin data stays unknown.
+
+For the current schematic, pass window and documentUuid to
+`easyeda_schematic_read` (components, nets or floatingPins) or
+`easyeda_schematic_check` (electrical findings only, also run `sch check --json` for layout). Use `easyeda_command_guide` with up to eight command paths in `commands` for offline flag and subcommand discovery. For the next page pass nextOffset as
+offset and nextSnapshot as snapshot. The digest covers returned circuit data,
+not the full sheet source. Checks do not save, switch tabs or run native DRC.
+A missing netlist cannot establish unconnected pins or a passing check. See [tool examples](../docs/agent-plugin-detail.md).
+
 ```bash
 npm ci --ignore-scripts
 EASYEDA_BIN=/absolute/path/to/easyeda npm test
 EASYEDA_BIN=/absolute/path/to/easyeda npm start
 ```
+
+Use `easyeda_schematic_plan` for a read-only placement preflight and
+`easyeda_design_verify` to compare placements with the active sheet.
+Both accept window, documentUuid and placements (1–8 entries with uuid,
+libraryUuid, designator, x and y). The plan is data only. Hosts must authorize
+and version-check any subsequent write separately.
 
 Codex registration:
 
@@ -106,3 +125,5 @@ These commands require the matching CLI build. Fixed official-API adapters suppo
 released connectors without exposing arbitrary JavaScript to the MCP caller.
 
 Project transfer requires connector handlers `project.open` and `project.export` and the matching CLI/daemon catalog. Both are catalogued; prefer `easyeda_project_transfer` for native export because the CLI validates and writes the archive. Old daemons/connectors reject unknown actions; no debug.exec_js fallback.
+
+For visible PCB markings use `easyeda_pcb_silk_read`, `easyeda_pcb_silk_plan` and `easyeda_pcb_silk_verify`. These only inspect the active PCB. A plan does not authorize changes or prove geometric clearance.
