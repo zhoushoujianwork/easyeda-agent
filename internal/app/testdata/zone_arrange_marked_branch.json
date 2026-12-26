@@ -1,0 +1,169 @@
+{
+  "schema": "easyeda.sch.scene/v1",
+  "components": [
+    {
+      "componentType": "sheet",
+      "primitiveId": "sheet",
+      "bbox": {
+        "maxX": 1170,
+        "maxY": 825,
+        "minX": 0,
+        "minY": 0
+      },
+      "x": 0,
+      "y": 0,
+      "rotation": 0,
+      "designator": null,
+      "pins": [],
+      "net": ""
+    },
+    {
+      "componentType": "part",
+      "primitiveId": "U1",
+      "bbox": {
+        "maxX": 490.5,
+        "maxY": 720.5,
+        "minX": 334.5,
+        "minY": 489.5
+      },
+      "x": 415,
+      "y": 600,
+      "rotation": 0,
+      "designator": "U1",
+      "pins": [
+        {
+          "net": "IO0",
+          "noConnected": false,
+          "pinName": "IO0",
+          "pinNumber": "27",
+          "primitiveId": "U1-27",
+          "rotation": 0,
+          "x": 500,
+          "y": 525
+        }
+      ],
+      "net": ""
+    },
+    {
+      "componentType": "part",
+      "primitiveId": "R2",
+      "bbox": {
+        "maxX": 549.5,
+        "maxY": 565.5,
+        "minX": 540.5,
+        "minY": 544.5
+      },
+      "x": 545,
+      "y": 555,
+      "rotation": 90,
+      "designator": "R2",
+      "pins": [
+        {
+          "net": "3V3",
+          "noConnected": false,
+          "pinName": "2",
+          "pinNumber": "2",
+          "primitiveId": "R2-2",
+          "rotation": 90,
+          "x": 545,
+          "y": 575
+        },
+        {
+          "net": "IO0",
+          "noConnected": false,
+          "pinName": "1",
+          "pinNumber": "1",
+          "primitiveId": "R2-1",
+          "rotation": 270,
+          "x": 545,
+          "y": 535
+        }
+      ],
+      "net": ""
+    },
+    {
+      "componentType": "netport",
+      "primitiveId": "IO0",
+      "bbox": {
+        "maxX": 605.5,
+        "maxY": 530.5,
+        "minX": 574.5,
+        "minY": 519.5
+      },
+      "x": 565,
+      "y": 525,
+      "rotation": 0,
+      "designator": null,
+      "pins": [
+        {
+          "net": null,
+          "noConnected": false,
+          "pinName": "BI",
+          "pinNumber": "1",
+          "primitiveId": "IO0-1",
+          "rotation": 180,
+          "x": 565,
+          "y": 525
+        }
+      ],
+      "net": "IO0"
+    },
+    {
+      "componentType": "netflag",
+      "primitiveId": "3V3",
+      "bbox": {
+        "maxX": 550.5,
+        "maxY": 595.5,
+        "minX": 539.5,
+        "minY": 589.5
+      },
+      "x": 545,
+      "y": 585,
+      "rotation": 0,
+      "designator": null,
+      "pins": [
+        {
+          "net": null,
+          "noConnected": false,
+          "pinName": "Pin1",
+          "pinNumber": "1",
+          "primitiveId": "3V3-1",
+          "rotation": 270,
+          "x": 545,
+          "y": 585
+        }
+      ],
+      "net": "3V3"
+    }
+  ],
+  "wires": [
+    {
+      "primitiveId": "power",
+      "line": [
+        545,
+        585,
+        545,
+        575
+      ],
+      "net": ""
+    },
+    {
+      "primitiveId": "joined",
+      "line": [
+        545,
+        525,
+        500,
+        525,
+        545,
+        535,
+        545,
+        525,
+        565,
+        525,
+        545,
+        525
+      ],
+      "net": ""
+    }
+  ]
+}
