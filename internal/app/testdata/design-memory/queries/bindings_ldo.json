@@ -1,0 +1,12 @@
+{
+  "components": {
+    "ldo": "u-ldo",
+    "cin": "c-in",
+    "cout": "c-out"
+  },
+  "nets": {
+    "sig:vin": "VIN_5V",
+    "pwr:3v3": "3V3",
+    "pwr:gnd": "GND"
+  }
+}

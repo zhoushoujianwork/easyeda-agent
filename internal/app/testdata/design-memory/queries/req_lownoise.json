@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "brief",
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "origin": "synthetic fixture target"
+  },
+  "constraints": [
+    {
+      "id": "REQ-PWR-01",
+      "kind": "electrical",
+      "hard": true,
+      "origin": "explicit",
+      "text": "需要低噪声 3.3V 电源轨",
+      "assert": {
+        "field": "target.supply.3v3",
+        "op": "eq",
+        "value": true
+      },
+      "sourceRef": "fixture#target"
+    },
+    {
+      "id": "REQ-PWR-02",
+      "kind": "electrical",
+      "hard": true,
+      "origin": "explicit",
+      "text": "3.3V 电流需求不超过 250mA",
+      "assert": {
+        "field": "target.supply.3v3.currentMaxMa",
+        "op": "lte",
+        "value": 250,
+        "unit": "mA"
+      },
+      "sourceRef": "fixture#target"
+    }
+  ],
+  "interfaces": [],
+  "mechanical": [],
+  "manufacturing": [],
+  "openItems": [],
+  "tags": [
+    "ldo",
+    "3v3",
+    "low-noise",
+    "4-layer"
+  ],
+  "targetFacts": {
+    "target.board.copperLayers": 4,
+    "target.board.outline.mode": "adjustable",
+    "target.board.sizeMm.width": {
+      "value": 40,
+      "unit": "mm"
+    },
+    "target.board.sizeMm.height": {
+      "value": 30,
+      "unit": "mm"
+    },
+    "target.board.thicknessMm": {
+      "value": "1.6",
+      "unit": "mm"
+    },
+    "target.supply.3v3": true,
+    "target.supply.3v3.currentMaxMa": {
+      "value": 250,
+      "unit": "mA"
+    },
+    "target.requirements.lowNoiseLdo": true,
+    "target.interfaces.usb": true
+  }
+}

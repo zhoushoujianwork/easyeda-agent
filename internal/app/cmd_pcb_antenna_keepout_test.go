@@ -341,3 +341,16 @@ func TestAntennaEdgeSpanWidensOnlyAnEdgeMountedAntenna(t *testing.T) {
 		t.Fatalf("left-edge antenna must span the board height, got %v", got)
 	}
 }
+
+func TestAntennaEdgeSpanWidensForOverhangingEdgeModule(t *testing.T) {
+	// Live facemo Luna Rev.A 2-layer: WROOM-1 overhangs the bottom board edge
+	// by 235 mil, so a 60 mil abs-diff test missed it and left a module-width
+	// keepout instead of the full-board-width band.
+	bb := layoutBBox{MinX: 1603.3841, MinY: -4314.7225, MaxX: 2351.4191, MaxY: -3284.529}
+	strip := [4]float64{1583.3841, -4334.7225, 2371.4191, -4054.4}
+	board := &layoutBBox{MinX: 1180, MinY: -4079.252, MaxX: 2764.8031, MaxY: -3085}
+	want := [4]float64{1180, -4334.7225, 2764.8031, -4054.4}
+	if got := antennaEdgeSpan(strip, bb, board); got != want {
+		t.Fatalf("overhanging edge antenna must span the board width, got %v want %v", got, want)
+	}
+}

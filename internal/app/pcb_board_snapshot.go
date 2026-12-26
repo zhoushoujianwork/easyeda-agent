@@ -1348,7 +1348,12 @@ func boardSnapshotSemanticSHA256(s *boardSnapshot) (string, error) {
 		return "", err
 	}
 	dropPouredFills(tree)
-	canonical, err := json.Marshal(roundSemanticNumbers(tree))
+	rounded := roundSemanticNumbers(tree)
+	// The host returns object lists in nondeterministic order across reloads
+	// (components, pour definitions, lines, vias). Sort only collections whose
+	// order is not semantic; polygon/outline point order stays untouched.
+	canonicalizeBoardSnapshotOrder(rounded)
+	canonical, err := json.Marshal(rounded)
 	if err != nil {
 		return "", err
 	}
@@ -1370,6 +1375,77 @@ func dropPouredFills(tree any) {
 			delete(m, "fills")
 		}
 	}
+}
+
+// canonicalizeBoardSnapshotOrder sorts only unordered object collections before
+// hashing. Outline/polygon coordinate arrays are ordered geometry and are left
+// untouched. Numbers must already be rounded so the sort keys are stable.
+func canonicalizeBoardSnapshotOrder(tree any) {
+	root, ok := tree.(map[string]any)
+	if !ok {
+		return
+	}
+	if comps, ok := root["components"].([]any); ok {
+		for _, raw := range comps {
+			cm, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if pads, ok := cm["pads"].([]any); ok {
+				sortJSONValues(pads, func(m map[string]any) string {
+					return fmt.Sprintf("%v|%v|%v|%v|%v", m["primitiveId"], m["padNumber"], m["layer"], m["x"], m["y"])
+				})
+			}
+			if failures, ok := cm["padFailures"].([]any); ok {
+				sortJSONValues(failures, nil)
+			}
+		}
+		sortJSONValues(comps, func(m map[string]any) string {
+			return fmt.Sprintf("%v|%v", m["designator"], m["primitiveId"])
+		})
+	}
+	if silk, ok := root["silk"].([]any); ok {
+		sortJSONValues(silk, nil)
+	}
+	if partial, ok := root["partial"].([]any); ok {
+		sortJSONValues(partial, nil)
+	}
+	if copper, ok := root["copper"].(map[string]any); ok {
+		for _, key := range []string{"lines", "arcs", "vias", "pours", "poured", "regions", "fills"} {
+			if arr, ok := copper[key].([]any); ok {
+				sortJSONValues(arr, nil)
+			}
+		}
+	}
+}
+
+// sortJSONValues sorts arr in place by key(m) when provided, otherwise by the
+// canonical JSON encoding of each element.
+func sortJSONValues(arr []any, key func(map[string]any) string) {
+	if len(arr) < 2 {
+		return
+	}
+	keys := make([]string, len(arr))
+	for i, v := range arr {
+		if key != nil {
+			if m, ok := v.(map[string]any); ok {
+				keys[i] = key(m)
+				continue
+			}
+		}
+		b, _ := json.Marshal(v)
+		keys[i] = string(b)
+	}
+	idx := make([]int, len(arr))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return keys[idx[a]] < keys[idx[b]] })
+	sorted := make([]any, len(arr))
+	for i, j := range idx {
+		sorted[i] = arr[j]
+	}
+	copy(arr, sorted)
 }
 
 // roundSemanticNumbers rounds every JSON number to 1e-3 (normalising -0 to 0).

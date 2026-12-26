@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "role": "ldo",
+      "function": "3.3V 线性稳压",
+      "requirementRefs": [
+        "REQ-PWR-01",
+        "REQ-PWR-02"
+      ],
+      "selected": {
+        "part": "AMS1117-3.3",
+        "libraryUuid": "fixture-lib-ams1117",
+        "deviceUuid": "fixture-dev-ams1117-33",
+        "lcsc": "C6186",
+        "package": "SOT-223",
+        "symbol": "fixture-sym-dm_placeholder_a",
+        "footprint": "fixture-fp-dm_placeholder_a",
+        "pinEvidenceRef": "ev:lib-readback-001"
+      },
+      "rationale": [
+        "低成本、手焊友好，外围仅需输入/输出电容"
+      ],
+      "rationaleStatus": "recorded",
+      "preconditions": [
+        "目标 3.3V 电流需求 ≤500mA",
+        "无低噪声/低压差指标要求"
+      ],
+      "alternatives": [
+        {
+          "part": "LM1117-3.3",
+          "reasonRejected": "封装兼容但无额外收益"
+        }
+      ],
+      "evidenceRefs": [
+        "ev:lib-readback-001"
+      ]
+    }
+  ]
+}

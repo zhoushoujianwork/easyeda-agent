@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "facts": {
+    "target.board.copperLayers": 2,
+    "target.board.outline.mode": "adjustable",
+    "target.board.sizeMm.width": {
+      "value": 35,
+      "unit": "mm"
+    },
+    "target.board.sizeMm.height": {
+      "value": 25,
+      "unit": "mm"
+    },
+    "target.board.thicknessMm": {
+      "value": "1.6",
+      "unit": "mm"
+    },
+    "target.supply.3v3": true,
+    "target.supply.3v3.currentMaxMa": {
+      "value": 400,
+      "unit": "mA"
+    },
+    "target.requirements.lowNoiseLdo": false,
+    "target.interfaces.usb": true
+  }
+}

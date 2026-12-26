@@ -1,0 +1,8 @@
+{
+  "components": {
+    "ldo": "u-ldo"
+  },
+  "nets": {
+    "pwr:3v3": "3V3"
+  }
+}

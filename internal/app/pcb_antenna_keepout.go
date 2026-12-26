@@ -152,15 +152,22 @@ func antennaEdgeSpan(rect [4]float64, bb layoutBBox, board *layoutBBox) [4]float
 	if board == nil {
 		return rect
 	}
-	near := func(a, b float64) bool { return math.Abs(a-b) <= antennaEdgeTolMil }
+	// A module mounted at the board edge may overhang it (facemo Luna live:
+	// module bbox extended 235 mil past the board edge, so abs-diff missed it).
+	// Treat edge beyond the board as at-the-edge as well as within the tolerance
+	// inside the board; mid-board antennas remain far from the edge.
+	nearTop := bb.MaxY >= board.MaxY-antennaEdgeTolMil
+	nearBottom := bb.MinY <= board.MinY+antennaEdgeTolMil
+	nearRight := bb.MaxX >= board.MaxX-antennaEdgeTolMil
+	nearLeft := bb.MinX <= board.MinX+antennaEdgeTolMil
 	coversX := rect[0] <= bb.MinX && rect[2] >= bb.MaxX
 	coversY := rect[1] <= bb.MinY && rect[3] >= bb.MaxY
 	switch {
-	case coversX && !coversY && rect[3] >= bb.MaxY && near(bb.MaxY, board.MaxY), // strip at the top end, on the top edge
-		coversX && !coversY && rect[1] <= bb.MinY && near(bb.MinY, board.MinY): // bottom end, bottom edge
+	case coversX && !coversY && rect[3] >= bb.MaxY && nearTop, // strip at the top end, on the top edge
+		coversX && !coversY && rect[1] <= bb.MinY && nearBottom: // bottom end, bottom edge
 		rect[0], rect[2] = math.Min(rect[0], board.MinX), math.Max(rect[2], board.MaxX)
-	case coversY && !coversX && rect[2] >= bb.MaxX && near(bb.MaxX, board.MaxX), // right end, right edge
-		coversY && !coversX && rect[0] <= bb.MinX && near(bb.MinX, board.MinX): // left end, left edge
+	case coversY && !coversX && rect[2] >= bb.MaxX && nearRight, // right end, right edge
+		coversY && !coversX && rect[0] <= bb.MinX && nearLeft: // left end, left edge
 		rect[1], rect[3] = math.Min(rect[1], board.MinY), math.Max(rect[3], board.MaxY)
 	}
 	return rect

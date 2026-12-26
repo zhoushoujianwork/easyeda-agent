@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "tool": "sch connectivity",
+    "rawSha256": "8b5a1c97970e3c4cdec459c46aedb9e54f14346a3bc3898856a0329793197c6d",
+    "evidenceRef": "ev:conn-readback-001"
+  },
+  "components": [
+    {
+      "id": "ldo",
+      "role": "ldo",
+      "libraryUuid": "fixture-lib-ldo",
+      "deviceUuid": "fixture-dev-ldo"
+    },
+    {
+      "id": "cin",
+      "role": "cin",
+      "value": "10uF"
+    },
+    {
+      "id": "cout",
+      "role": "cout",
+      "value": "22uF"
+    }
+  ],
+  "pins": [
+    {
+      "componentId": "ldo",
+      "number": "1",
+      "name": "GND",
+      "netId": "pwr:gnd"
+    },
+    {
+      "componentId": "ldo",
+      "number": "2",
+      "name": "VOUT",
+      "netId": "pwr:3v3"
+    },
+    {
+      "componentId": "ldo",
+      "number": "3",
+      "name": "VIN",
+      "netId": "sig:vin"
+    },
+    {
+      "componentId": "cin",
+      "number": "1",
+      "name": "1",
+      "netId": "sig:vin"
+    },
+    {
+      "componentId": "cin",
+      "number": "2",
+      "name": "2",
+      "netId": "pwr:gnd"
+    },
+    {
+      "componentId": "cout",
+      "number": "1",
+      "name": "1",
+      "netId": "pwr:3v3"
+    },
+    {
+      "componentId": "cout",
+      "number": "2",
+      "name": "2",
+      "netId": "pwr:gnd"
+    }
+  ],
+  "nets": [
+    {
+      "id": "sig:vin",
+      "name": "VIN_5V",
+      "scope": "local",
+      "role": "power"
+    },
+    {
+      "id": "pwr:3v3",
+      "name": "3V3",
+      "scope": "global",
+      "role": "power"
+    },
+    {
+      "id": "pwr:gnd",
+      "name": "GND",
+      "scope": "global",
+      "role": "ground"
+    }
+  ],
+  "pinNet": [
+    {
+      "componentId": "ldo",
+      "pinNumber": "1",
+      "netId": "pwr:gnd",
+      "connectionKind": "power"
+    },
+    {
+      "componentId": "ldo",
+      "pinNumber": "2",
+      "netId": "pwr:3v3",
+      "connectionKind": "power"
+    },
+    {
+      "componentId": "ldo",
+      "pinNumber": "3",
+      "netId": "sig:vin",
+      "connectionKind": "power"
+    },
+    {
+      "componentId": "cin",
+      "pinNumber": "1",
+      "netId": "sig:vin",
+      "connectionKind": "power"
+    },
+    {
+      "componentId": "cin",
+      "pinNumber": "2",
+      "netId": "pwr:gnd",
+      "connectionKind": "power"
+    },
+    {
+      "componentId": "cout",
+      "pinNumber": "1",
+      "netId": "pwr:3v3",
+      "connectionKind": "power"
+    },
+    {
+      "componentId": "cout",
+      "pinNumber": "2",
+      "netId": "pwr:gnd",
+      "connectionKind": "power"
+    }
+  ],
+  "modules": [
+    {
+      "id": "ldo-module",
+      "core": "ldo",
+      "members": [
+        "ldo",
+        "cin",
+        "cout"
+      ],
+      "ports": [
+        {
+          "netId": "sig:vin",
+          "direction": "in"
+        },
+        {
+          "netId": "pwr:3v3",
+          "direction": "out"
+        },
+        {
+          "netId": "pwr:gnd",
+          "direction": "inout"
+        }
+      ]
+    }
+  ]
+}

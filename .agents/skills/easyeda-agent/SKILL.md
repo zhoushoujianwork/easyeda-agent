@@ -24,6 +24,8 @@ metadata:
 3. 保留原始快照，核实真实库身份、完整引脚、网络、NC、几何与规则；未知不能当作空或 NC。
 4. 在源副本中明确连接、核心外围归属、单位与约束，生成候选并检查和预览。
    求解器、样例或模型生成的数据均须满足[数据契约](references/schematic-data.md#数据驱动架构基准)；不强制某个求解器。
+   有新任务时可先按[设计记忆](references/design-memory.md)离线检索模块/决策单元；没有匹配（`no-match`）或
+   `incompatible` 时照常生成，`guidance` 只是参考，不能替代真实连接、几何、保存重载与回读证据。
 5. 宿主提供 project_context、component_search、component_resolve（名称可带宿主前缀）时直接按工具参数读取工程、一次批量查候选、按 uuid 与 libraryUuid 核实。只重试失败项，缺失引脚保持未知。原理图用 schematic_read 按需读器件和网络，用 schematic_check 检查，传活动页 documentUuid。续页用 nextOffset 和 nextSnapshot，网表未知时不能推断悬空或通过。PCB 丝印优先用 pcb_silk_read 读可见位号，再用 pcb_silk_plan 按 1–20 项批量预检。调整需原 ID、原层和原文，新增不传 ID。宿主获准提交后核对逐项回读，再查焊盘和外框间距，失败先重读，不重放。已有精确库身份、位号和坐标时可用 schematic_plan 预检当前页放置，获准执行后用 design_verify 核实。计划本身不授权写入。已覆盖的读取不用查帮助。有 command_guide 时把本步需要的命令路径一次传入 commands（最多 8 条），先读 flags 和 subcommands，不逐条查帮助。schematic_check 的 electrical 只覆盖电气，交付还须核实宿主 delivery 或执行 sch check --json 按 findings 处理图面问题。未覆盖的接口用当前 `--help` / `easyeda actions` 核对接口，从新鲜快照生成计划，支持 dry-run 时先检查。
    仅经 Cobra 子命令、typed action 或 `easyeda apply` 写入；同一窗口的调用串行执行。
    手写 playbook 的字段、`$.` 断言/捕获路径与判定式写法见 `easyeda sch apply --help`，先 `--dry-run` 校验。
@@ -107,6 +109,7 @@ metadata:
 | 连接、升级或保存异常 | [环境配置](references/environment-setup.md)、[Action 边界](references/actions.md) |
 | 原始文档源码探针 | [源码读取与同源回写](references/document-source.md)；不接受任意新源码替代设计接口 |
 | 复用案例与历史限制 | [样例索引](references/examples/index.md)；旧案例仅适用于其记录的范围 |
+| 复用/沉淀模块与设计经验（离线 PoC） | [设计记忆](references/design-memory.md)；先 `easyeda memory match`，`no-match` 或 `incompatible` 时照常从零设计，guidance 不替代回读验收 |
 
 ## 验证与维护
 

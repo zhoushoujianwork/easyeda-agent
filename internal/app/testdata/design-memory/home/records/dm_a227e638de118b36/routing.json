@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "rules": {
+    "source": "live readback",
+    "stackup": {
+      "copperLayers": 2,
+      "thicknessUm": 1600,
+      "material": "FR-4"
+    },
+    "clearance": {
+      "signalMil": 6
+    },
+    "trackWidths": {
+      "signalMil": 10,
+      "powerMil": 20
+    },
+    "via": {
+      "diameterMil": 24,
+      "drillMil": 12
+    },
+    "netClasses": [
+      {
+        "name": "PWR",
+        "nets": [
+          "pwr:3v3"
+        ],
+        "minWidthMil": 20
+      }
+    ],
+    "evidenceRefs": [
+      "ev:rules-readback-001"
+    ]
+  },
+  "strategy": {
+    "order": [
+      "gnd-fanout",
+      "signals",
+      "pour"
+    ],
+    "netPlans": [
+      {
+        "slot": "pwr:3v3",
+        "layers": [
+          1,
+          2
+        ],
+        "widthMil": 20,
+        "maxVias": 2,
+        "lockAfterWrite": true,
+        "consumers": {
+          "layers": "guidance",
+          "widthMil": "guidance",
+          "order": "guidance"
+        }
+      }
+    ],
+    "pour": {
+      "gndLayers": [
+        1,
+        2
+      ],
+      "fit": "pour-fit",
+      "rebuildAfterCopperChange": true
+    }
+  },
+  "result": {
+    "router": {
+      "name": "official-autoroute",
+      "version": "fixture-poc"
+    },
+    "perNet": [
+      {
+        "slot": "pwr:3v3",
+        "connected": true,
+        "tracks": 6,
+        "vias": 2,
+        "layers": [
+          1,
+          2
+        ]
+      }
+    ],
+    "unrouted": [],
+    "reconcile": {
+      "tool": "pcb plan-apply",
+      "matched": true,
+      "evidenceRef": "ev:route-reconcile-001"
+    },
+    "writeReconcile": {
+      "evidenceRef": "ev:write-reconcile-001"
+    },
+    "drc": {
+      "status": "pass",
+      "findings": 0,
+      "evidenceRef": "ev:pcb-drc-001"
+    }
+  }
+}
