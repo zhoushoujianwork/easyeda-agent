@@ -83,6 +83,7 @@ typed CLI 操作嘉立创EDA专业版的原理图——每个动作可观测、�
 |---|---|---|
 | 逐项设计检查 | `sch check` | 平台 DRC 只给聚合数,check 从图元重建逐项 finding:悬空脚/几何-网表错配/导线交叉/压引脚/零长线/悬空线/重合标志/压图签/标志互压/**多器件页未分区**(missing-partition,铁律#15 机械兜底;**证人是画布**:认页上的区标题文本——与 `zone-draw` 生成标题同一个函数——绘制记账仍读,两者**取大**,所以换机器/清 state/`--project` 名字不一致导致记账丢失时不再恒报;口径未放宽,真没画框照报)/**netport 竖排折叠**(folded-net-label) |
 | 桥接检测 | `sch bridge-check` | 树粒度:共线合并短路 BRIDGE / 孤儿桩 ORPHAN(单线视角看不全的盲区) |
+| 跨页网络与电源审计 | `sch net-audit` | 跨页合并 Connectivity IR：短接符并组不虚增器件数，识别电感/磁珠/毫欧电阻电源贯通传播链，检出悬空电源拼错（`unreferenced-power-net`）、跨页单脚网、单器件网与孤立引脚；支持 `--from` 离线运行 |
 | 官方 DRC | `sch drc` | SDK 门(可能仅聚合) |
 | S5 一条龙门 | `sch gate` | 固定顺序 layout-lint→check→bridge-check→drc 出一张报告;`--strict` 全部 WARN 也拦;`verdict=blocked`=检查器没跑成≠板子有问题 |
 
