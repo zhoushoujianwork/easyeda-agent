@@ -15,8 +15,9 @@ package app
 //
 // Pure core (analyzePcbCheck) is unit-tested; the live fetch/render is
 // runPcbCheck below. Reuses isGlobalNet (pcb_autoplace.go) and round2
-// (cmd_sch_layout.go). Arcs are out of scope for v1 (no pcb.arc.list action);
-// auto-routed / short-routed copper is line segments, so coverage is high.
+// (cmd_sch_layout.go). DFM routing rules are line/via/pad based (no
+// pcb.arc.list action); pre-sim return-path coverage also reads copper arcs from
+// pcb.line.list and flattens them for exact interval coverage.
 
 import (
 	"encoding/json"
@@ -2347,10 +2348,10 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 		needReport := preCfg.IncludeNameHeuristics || !constraintsKnown || len(diffPairs) > 0 || len(declaredGroups) > 0 || presimDeclarationsNeedReport(preCfg)
 		// Materialized GND fill polygons are fetched only when a GND pour
 		// boundary exists and the reference-coverage rule is enabled.
-		if presimRuleEnabled(preCfg, "return-path-risk") && presimNeedsMaterializedGND(&in) {
+		if presimRuleEnabled(preCfg, "return-path-risk") && presimNeedsMaterializedGND(&in, preCfg) {
 			areas, ok, lims := fetchPcbPouredGNDFills(cfg, window)
 			in.GNDFills, in.PouredFillsKnown, in.InputLimitations = areas, ok, lims
-		} else if presimRuleEnabled(preCfg, "return-path-risk") && poursKnown && in.Stackup.OrderKnown && presimHasKnownGNDPlane(in.Planes) {
+		} else if presimRuleEnabled(preCfg, "return-path-risk") && poursKnown && in.Stackup.OrderKnown && presimHasKnownReferencePlane(in.Planes, preCfg) {
 			in.PouredFillsKnown = true // full plane reference, no fill boundaries needed
 		}
 		rep.PreSim = gatherPcbPreSimReport(cfg, window, in, preCfg, needReport)

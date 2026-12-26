@@ -4359,7 +4359,8 @@ Rules:
 
 Complements 'pcb drc' (rule clearance) and 'pcb layout-lint' (placement/routability).
 Exit code: 0 by default (informational). --strict exits non-zero on any WARN/ERROR
-so it can gate the flow. Arcs are out of scope for v1 (line/via/pad only).
+so it can gate the flow. DFM routing rules are line/via/pad based; pre-sim
+return-path coverage also includes copper arcs.
 
 Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
   Runs after the DFM audit and prints/emits a SEPARATE advisory report (JSON
@@ -4376,11 +4377,17 @@ Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
                             connectivity graph with 0.05mil endpoint snapping,
                             T-junction splits and longest-path branch traversal;
                             gaps must run >= minReferenceGapMil, default 100mil)
-                            plus immediately adjacent GND PLANE layers (assumed
-                            continuous, negative-plane voids not exposed; same-
-                            layer coplanar GND fill is not a reference; blind
-                            PLANE degrades per path/layer with evidence +
-                            limitation; large fills use an edge-grid index);
+                            with configurable referenceModel: adjacent (default;
+                            immediate neighbor GND layers), adjacent-coplanar
+                            (neighbor layers + same-layer GND fill within
+                            coplanarMaxGapMil), or nearest-plane (all GND layers
+                            through voids + coplanar); optional referenceNets
+                            filters allowed GND-like reference nets; evidence
+                            reports gndFillNets/gndPlaneNets/referenceModel; GND
+                            PLANE layers treated as continuous, negative-plane
+                            voids not exposed; blind PLANE degrades per
+                            path/layer with evidence + limitation; large fills
+                            use an edge-grid index);
                             falls back to stackup-order layer presence with a
                             dynamic limitation when fills are unavailable
   Low-confidence name-heuristic rules are EXCLUDED by default and enabled with
@@ -4428,7 +4435,8 @@ Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
   reference are not sampled by reference coverage.
   --pre-sim-config <json> overrides thresholds / disabledRules / includeNameHeuristics
   / netDeclarations / currentCopperThicknessOz / currentOuterCopperThicknessOz /
-  currentInnerCopperThicknessOz / currentMaxTempRiseC / minReferenceGapMil
+  currentInnerCopperThicknessOz / currentMaxTempRiseC / minReferenceGapMil /
+  referenceModel / coplanarMaxGapMil / referenceNets
   (coverageStepMil is accepted for compatibility and ignored by exact geometry).`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb check

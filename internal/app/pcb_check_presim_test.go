@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"math/rand"
 	"strings"
 	"testing"
 
@@ -473,6 +474,267 @@ func TestPresimReturnPathExactGeometryAndArcs(t *testing.T) {
 	cleanArc.Arcs = arcIn.Arcs
 	if rep := buildPcbPreSimReport(cleanArc); rep.Summary.ReturnPathRisk != 0 {
 		t.Fatalf("fully covered arc must be clean: %+v", rep.Findings)
+	}
+}
+
+func TestPresimReferenceModelsCoplanarAndThroughVoid(t *testing.T) {
+	// Adjacent mode: layer1 track with only a distant layer2 GND fill is uncovered.
+	base := presimTestInput()
+	base.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
+	base.PouredFillsKnown = true
+	base.GNDFills = []pcbCopperArea{
+		presimRectArea("far-l2", "GND", 2, -100, 100, 500, 150),
+		presimRectArea("l1-top", "AGND", 1, -50, 10, 250, 80),
+		presimRectArea("l1-bottom", "AGND", 1, -50, -80, 250, -10),
+	}
+	base.Tracks = []pcbTrack{trk("sig", "COPLANAR_SIG", 1, 0, 0, 200, 0)}
+	base.Tracks[0].Width = 4
+	rep := buildPcbPreSimReport(base)
+	if fs := presimFindingsByType(rep.Findings, "return-path-risk"); len(fs) != 1 || fs[0].Evidence["maxUncoveredRunMil"].(float64) < 199.9 || fs[0].Evidence["referenceModel"] != "adjacent" {
+		t.Fatalf("adjacent model should flag 200mil gap: %+v", fs)
+	}
+	// adjacent-coplanar credits same-layer GND fill within 20mil (edge at 2, fill at 10 -> 8mil).
+	cop := base
+	cop.Config = defaultPcbPreSimConfig()
+	cop.Config.ReferenceModel = "adjacent-coplanar"
+	cop.Config.CoplanarMaxGapMil = 20
+	if rep := buildPcbPreSimReport(cop); rep.Summary.ReturnPathRisk != 0 {
+		t.Fatalf("adjacent-coplanar should cover trace with nearby same-layer AGND: %+v", rep.Findings)
+	}
+	// Shrinking the coplanar reach below the 8mil gap restores the finding.
+	tight := cop
+	tight.Config.CoplanarMaxGapMil = 5
+	if rep := buildPcbPreSimReport(tight); rep.Summary.ReturnPathRisk != 1 {
+		t.Fatalf("coplanarMaxGapMil=5 should not reach fill at 8mil: %+v", rep.Findings)
+	}
+
+	// nearest-plane: layer2 track over void in adjacent layer16 but covered by layer15 GND fill.
+	four := presimTestInput()
+	four.Stackup = pcbStackupInfo{Order: []int{1, 15, 16, 2}, OrderKnown: true}
+	four.PouredFillsKnown = true
+	four.GNDFills = []pcbCopperArea{
+		presimRectArea("far-l16", "GND", 16, -100, 100, 500, 150),
+		presimRectArea("cover-l15", "AGND", 15, -50, -50, 300, 50),
+	}
+	four.Tracks = []pcbTrack{trk("sig", "VOID_SIG", 2, 0, 0, 200, 0)}
+	four.Tracks[0].Width = 4
+	rep = buildPcbPreSimReport(four)
+	fs := presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 1 || fs[0].Evidence["maxUncoveredRunMil"].(float64) < 199.9 {
+		t.Fatalf("adjacent model should flag layer2 over layer16 void: %+v", fs)
+	}
+	np := four
+	np.Config = defaultPcbPreSimConfig()
+	np.Config.ReferenceModel = "nearest-plane"
+	if rep := buildPcbPreSimReport(np); rep.Summary.ReturnPathRisk != 0 {
+		t.Fatalf("nearest-plane should reach layer15 fill through layer16 void: %+v", rep.Findings)
+	}
+}
+
+func TestPresimReferenceNetsFilterAndEvidence(t *testing.T) {
+	in := presimTestInput()
+	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
+	in.PouredFillsKnown = true
+	in.GNDFills = []pcbCopperArea{
+		presimRectArea("agnd-cover", "AGND", 2, -50, -50, 450, 50),
+		presimRectArea("gnd-far", "GND", 2, -50, 100, 450, 150),
+	}
+	in.Tracks = []pcbTrack{trk("sig", "REF_SIG", 1, 0, 0, 600, 0)}
+	in.Tracks[0].Width = 4
+	// Default accepts both AGND and GND; coverage extends to x=450 -> 150mil tail gap.
+	rep := buildPcbPreSimReport(in)
+	fs := presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 1 || fs[0].Evidence["maxUncoveredRunMil"].(float64) < 149.9 || fs[0].Evidence["maxUncoveredRunMil"].(float64) > 150.1 {
+		t.Fatalf("default reference should use AGND cover with 150mil gap: %+v", fs)
+	}
+	if nets := fs[0].Evidence["gndFillNets"].([]string); len(nets) != 2 || nets[0] != "AGND" || nets[1] != "GND" {
+		t.Fatalf("gndFillNets evidence wrong: %+v", nets)
+	}
+	// Filter to AGND only: same 150mil gap, evidence names only AGND.
+	in.Config = defaultPcbPreSimConfig()
+	in.Config.ReferenceNets = []string{"AGND"}
+	rep = buildPcbPreSimReport(in)
+	fs = presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 1 {
+		t.Fatalf("AGND filter should report gap: %+v", fs)
+	}
+	if nets := fs[0].Evidence["gndFillNets"].([]string); len(nets) != 1 || nets[0] != "AGND" {
+		t.Fatalf("filtered gndFillNets wrong: %+v", nets)
+	}
+	if rn := fs[0].Evidence["referenceNets"].([]string); len(rn) != 1 || rn[0] != "AGND" {
+		t.Fatalf("referenceNets evidence wrong: %+v", rn)
+	}
+	// Filter to GND only: AGND cover ignored, GND is far away -> full 600mil gap.
+	in.Config.ReferenceNets = []string{"GND"}
+	rep = buildPcbPreSimReport(in)
+	fs = presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 1 || fs[0].Evidence["maxUncoveredRunMil"].(float64) < 599.9 {
+		t.Fatalf("GND filter should ignore AGND fill and report full run: %+v", fs)
+	}
+	if nets := fs[0].Evidence["gndFillNets"].([]string); len(nets) != 1 || nets[0] != "GND" {
+		t.Fatalf("GND filtered nets wrong: %+v", nets)
+	}
+}
+
+func TestPresimReturnPathCycleMerge(t *testing.T) {
+	in := presimTestInput()
+	in.Stackup = pcbStackupInfo{Order: []int{1, 2}, OrderKnown: true}
+	in.PouredFillsKnown = true
+	in.GNDFills = []pcbCopperArea{presimRectArea("far", "GND", 2, -100, -100, -50, -50)}
+	in.Tracks = []pcbTrack{
+		trk("s1", "LOOP", 1, 0, 0, 100, 0),
+		trk("s2", "LOOP", 1, 100, 0, 100, 100),
+		trk("s3", "LOOP", 1, 100, 100, 0, 100),
+		trk("s4", "LOOP", 1, 0, 100, 0, 0),
+	}
+	rep := buildPcbPreSimReport(in)
+	fs := presimFindingsByType(rep.Findings, "return-path-risk")
+	if len(fs) != 1 {
+		t.Fatalf("loop finding wrong: %+v", fs)
+	}
+	if run, _ := fs[0].Evidence["maxUncoveredRunMil"].(float64); run < 399.9 || run > 400.1 {
+		t.Fatalf("closed loop perimeter = %.2f, want 400", run)
+	}
+}
+
+func TestPresimEdgeGridRandomizedMatchesBrute(t *testing.T) {
+	circle := func(radius float64, n int) [][2]float64 {
+		out := make([][2]float64, n)
+		for i := range out {
+			a := 2 * math.Pi * float64(i) / float64(n)
+			out[i] = [2]float64{radius * math.Cos(a), radius * math.Sin(a)}
+		}
+		return out
+	}
+	inner := circle(200, 2200)
+	for i, j := 0, len(inner)-1; i < j; i, j = i+1, j-1 {
+		inner[i], inner[j] = inner[j], inner[i]
+	}
+	areas := []pcbCopperArea{
+		{ID: "grid", Net: "GND", Layer: 2, Contours: [][][2]float64{circle(600, 2500), inner}},
+		{ID: "rect", Net: "GND", Layer: 2, Contours: [][][2]float64{{{300, -150}, {900, -150}, {900, 250}, {300, 250}}}},
+	}
+	boxes := presimBoxesByLayer(areas)
+	if len(boxes[2]) == 0 || boxes[2][0].grid == nil {
+		t.Fatalf("expected grid index on large circle fill")
+	}
+	rawAreas := make([]pcbCopperArea, len(areas))
+	copy(rawAreas, areas)
+	noGrid := presimBoxesByLayer(rawAreas)
+	for l, bs := range noGrid {
+		for i := range bs {
+			bs[i].grid = nil
+		}
+		noGrid[l] = bs
+	}
+	rng := rand.New(rand.NewSource(42))
+	for i := 0; i < 40; i++ {
+		x := -650 + rng.Float64()*1300
+		y := -450 + rng.Float64()*900
+		dx := -300 + rng.Float64()*600
+		dy := -300 + rng.Float64()*600
+		path := presimCoveragePath{
+			id: "rand", kind: "track", layer: 1, width: 2 + rng.Float64()*8,
+			points: []pcbXY{{X: x, Y: y}, {X: x + dx, Y: y + dy}},
+			length: math.Hypot(dx, dy),
+		}
+		g := presimPathUncoveredIntervals(path, []int{2}, map[int]bool{}, boxes)
+		b := presimPathUncoveredIntervals(path, []int{2}, map[int]bool{}, noGrid)
+		if len(g) != len(b) {
+			t.Fatalf("case %d grid/brute count differs: %v vs %v", i, g, b)
+		}
+		for k := range g {
+			if math.Abs(g[k].a-b[k].a) > 0.05 || math.Abs(g[k].b-b[k].b) > 0.05 {
+				t.Fatalf("case %d interval %d differs: %+v vs %+v", i, k, g[k], b[k])
+			}
+		}
+	}
+}
+
+func TestPresimWidthCoverageMatchesDenseSampling(t *testing.T) {
+	hole := [][2]float64{{60, 2}, {60, 8}, {100, 8}, {100, 2}}
+	for i, j := 0, len(hole)-1; i < j; i, j = i+1, j-1 {
+		hole[i], hole[j] = hole[j], hole[i]
+	}
+	areas := []pcbCopperArea{
+		{ID: "outer-hole", Net: "GND", Layer: 2, Contours: [][][2]float64{{{0, 0}, {150, 0}, {150, 10}, {0, 10}}, hole}},
+		{ID: "right", Net: "GND", Layer: 2, Contours: [][][2]float64{{{170, -10}, {250, -10}, {250, 20}, {170, 20}}}},
+		{ID: "strip", Net: "GND", Layer: 2, Contours: [][][2]float64{{{-50, -1}, {350, -1}, {350, 1}, {-50, 1}}}},
+	}
+	boxes := presimBoxesByLayer(areas)
+	cases := []struct {
+		name              string
+		x1, y1, x2, y2, w float64
+	}{
+		{"horizontal-over-hole", 0, 5, 300, 5, 6},
+		{"diagonal-edge", 0, 8.8, 140, 1.2, 8},
+		{"vertical-near-edge", 149.5, -5, 149.5, 25, 4},
+		{"narrow-strip-wide-track", -20, 0, 120, 0, 10},
+		{"gap-between-rects", 140, 5, 190, 5, 10},
+		{"partial-overhang", 10, 9.7, 140, 9.7, 6},
+	}
+	const step = 0.05
+	for _, tc := range cases {
+		dx, dy := tc.x2-tc.x1, tc.y2-tc.y1
+		L := math.Hypot(dx, dy)
+		ux, uy := dx/L, dy/L
+		path := presimCoveragePath{id: tc.name, kind: "track", layer: 1, width: tc.w,
+			points: []pcbXY{{tc.x1, tc.y1}, {tc.x2, tc.y2}}, length: L}
+		exact := presimPathUncoveredIntervals(path, []int{2}, map[int]bool{}, boxes)
+		var got []presimInterval
+		inRun, runStart := false, 0.0
+		half := tc.w / 2
+		offs := [5]float64{-half, -half / 2, 0, half / 2, half}
+		n := int(math.Ceil(L / step))
+		for k := 0; k <= n; k++ {
+			s := math.Min(L, float64(k)*step)
+			x, y := tc.x1+ux*s, tc.y1+uy*s
+			coveredCount, center := 0, false
+			for oi, off := range offs {
+				qx, qy := x-uy*off, y+ux*off
+				hit := false
+				for _, b := range boxes[2] {
+					if b.contains(qx, qy) {
+						hit = true
+						break
+					}
+				}
+				if hit {
+					coveredCount++
+					if oi == 2 {
+						center = true
+					}
+				}
+			}
+			covered := center && coveredCount >= 3
+			if !covered && !inRun {
+				inRun, runStart = true, s
+			}
+			if (covered || k == n) && inRun {
+				end := s
+				if !covered && k == n {
+					end = L
+				}
+				if end-runStart > step*0.51 {
+					got = append(got, presimInterval{a: runStart, b: end})
+				}
+				inRun = false
+			}
+		}
+		var big []presimInterval
+		for _, iv := range exact {
+			if iv.b-iv.a > 0.2 {
+				big = append(big, iv)
+			}
+		}
+		if len(big) != len(got) {
+			t.Fatalf("%s interval count exact=%v sample=%v", tc.name, big, got)
+		}
+		for i := range big {
+			if math.Abs(big[i].a-got[i].a) > 0.25 || math.Abs(big[i].b-got[i].b) > 0.25 {
+				t.Fatalf("%s interval %d differs exact=%+v sample=%+v", tc.name, i, big[i], got[i])
+			}
+		}
 	}
 }
 
@@ -1023,11 +1285,12 @@ func TestPresimZeroFindingLimitationsAreCompactInText(t *testing.T) {
 }
 
 func TestPresimConfigParseValidation(t *testing.T) {
-	cfg, err := parsePcbPreSimConfig([]byte(`{"disabledRules":["thermal-risk"],"maxDiffSkewMil":25,"includeNameHeuristics":true,"coverageStepMil":10,"minReferenceGapMil":150}`))
+	cfg, err := parsePcbPreSimConfig([]byte(`{"disabledRules":["thermal-risk"],"maxDiffSkewMil":25,"includeNameHeuristics":true,"coverageStepMil":10,"minReferenceGapMil":150,"referenceModel":"adjacent-coplanar","coplanarMaxGapMil":15,"referenceNets":["AGND","GND"]}`))
 	if err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
-	if cfg.MaxDiffSkewMil != 25 || !cfg.IncludeNameHeuristics || len(cfg.DisabledRules) != 1 || cfg.DecapMaxMil != pcbDecapMaxMil || cfg.CoverageStepMil != 10 || cfg.MinReferenceGapMil != 150 {
+	if cfg.MaxDiffSkewMil != 25 || !cfg.IncludeNameHeuristics || len(cfg.DisabledRules) != 1 || cfg.DecapMaxMil != pcbDecapMaxMil || cfg.CoverageStepMil != 10 || cfg.MinReferenceGapMil != 150 ||
+		cfg.ReferenceModel != "adjacent-coplanar" || cfg.CoplanarMaxGapMil != 15 || len(cfg.ReferenceNets) != 2 {
 		t.Fatalf("config not applied over defaults: %+v", cfg)
 	}
 	// coverageStepMil is a deprecated compatibility key: accepted for any numeric
@@ -1042,11 +1305,15 @@ func TestPresimConfigParseValidation(t *testing.T) {
 		}
 	}
 	for name, raw := range map[string]string{
-		"unknown field":         `{"typoField":1}`,
-		"unknown disabled rule": `{"disabledRules":["via-density-risk"]}`,
-		"non-positive":          `{"maxClockLengthMil":0}`,
-		"negative gap":          `{"minReferenceGapMil":-1}`,
-		"trailing data":         `{} {}`,
+		"unknown field":          `{"typoField":1}`,
+		"unknown disabled rule":  `{"disabledRules":["via-density-risk"]}`,
+		"non-positive":           `{"maxClockLengthMil":0}`,
+		"negative gap":           `{"minReferenceGapMil":-1}`,
+		"unknown referenceModel": `{"referenceModel":"mystery"}`,
+		"zero coplanar gap":      `{"coplanarMaxGapMil":0}`,
+		"empty referenceNets":    `{"referenceNets":[""]}`,
+		"non-gnd referenceNets":  `{"referenceNets":["VCC"]}`,
+		"trailing data":          `{} {}`,
 	} {
 		if _, err := parsePcbPreSimConfig([]byte(raw)); err == nil {
 			t.Errorf("%s must be rejected", name)

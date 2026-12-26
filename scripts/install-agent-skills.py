@@ -30,6 +30,13 @@ def target_dirs(target: str) -> list[Path]:
     ]
 
 
+def readlink_text(path: Path) -> str:
+    value = os.readlink(path)
+    if os.name == "nt" and value.startswith("\\\\?\\"):
+        value = value[4:]
+    return value
+
+
 def legacy_link(source: Path, destination: Path) -> bool:
     """Only migrate the old public-Skill link belonging to this exact checkout."""
     if source.name != "easyeda-agent" or not destination.is_symlink():
@@ -89,7 +96,7 @@ def install(plan: list[tuple[Path, Path, bool]], dry_run: bool) -> None:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 previous = None
                 if legacy_link(source, destination):
-                    previous = os.readlink(destination)
+                    previous = readlink_text(destination)
                     destination.unlink()
                     created.append((source, destination, previous))
                 destination.symlink_to(source, target_is_directory=True)
@@ -99,7 +106,7 @@ def install(plan: list[tuple[Path, Path, bool]], dry_run: bool) -> None:
     except OSError:
         # Undo only links this invocation created and still owns.
         for source, destination, previous in reversed(created):
-            if destination.is_symlink() and os.readlink(destination) == str(source):
+            if destination.is_symlink() and readlink_text(destination) == str(source):
                 destination.unlink()
             if previous is not None and not destination.exists() and not destination.is_symlink():
                 destination.symlink_to(previous, target_is_directory=True)

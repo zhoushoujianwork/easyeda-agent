@@ -82,6 +82,8 @@ const (
 	pcbPresimHighCurrentWidthScaleDefault  = 1.5
 	pcbPresimThermalNarrowMinLenDefault    = 100.0
 	pcbPresimMinReferenceGapMilDefault     = 100.0
+	pcbPresimReferenceModelDefault         = "adjacent"
+	pcbPresimCoplanarMaxGapMilDefault      = 20.0
 	pcbPresimCopperThicknessOzDefault      = 1.0
 	pcbPresimMaxTempRiseCDefault           = 10.0
 	pcbPresimCopperMilPerOz                = 1.378 // 1 oz copper ≈ 35 µm ≈ 1.378 mil
@@ -141,6 +143,9 @@ type pcbPreSimConfig struct {
 	CurrentOuterCopperThicknessOz float64                     `json:"currentOuterCopperThicknessOz,omitempty"` // 0 = inherit currentCopperThicknessOz
 	CurrentInnerCopperThicknessOz float64                     `json:"currentInnerCopperThicknessOz,omitempty"` // 0 = inherit currentCopperThicknessOz
 	CurrentMaxTempRiseC           float64                     `json:"currentMaxTempRiseC,omitempty"`
+	ReferenceModel                string                      `json:"referenceModel,omitempty"` // adjacent | adjacent-coplanar | nearest-plane (through-void)
+	CoplanarMaxGapMil             float64                     `json:"coplanarMaxGapMil,omitempty"`
+	ReferenceNets                 []string                    `json:"referenceNets,omitempty"` // empty = any GND-like net
 }
 
 var presimKnownRules = map[string]bool{
@@ -165,6 +170,8 @@ func defaultPcbPreSimConfig() pcbPreSimConfig {
 		MinReferenceGapMil:        pcbPresimMinReferenceGapMilDefault,
 		CurrentCopperThicknessOz:  pcbPresimCopperThicknessOzDefault,
 		CurrentMaxTempRiseC:       pcbPresimMaxTempRiseCDefault,
+		ReferenceModel:            pcbPresimReferenceModelDefault,
+		CoplanarMaxGapMil:         pcbPresimCoplanarMaxGapMilDefault,
 	}
 }
 
@@ -209,6 +216,27 @@ func (c pcbPreSimConfig) withDefaults() pcbPreSimConfig {
 	if c.CurrentMaxTempRiseC <= 0 {
 		c.CurrentMaxTempRiseC = d.CurrentMaxTempRiseC
 	}
+	c.ReferenceModel = strings.ToLower(strings.TrimSpace(c.ReferenceModel))
+	if c.ReferenceModel == "" {
+		c.ReferenceModel = d.ReferenceModel
+	}
+	if c.CoplanarMaxGapMil <= 0 {
+		c.CoplanarMaxGapMil = d.CoplanarMaxGapMil
+	}
+	if len(c.ReferenceNets) > 0 {
+		normalized := make([]string, 0, len(c.ReferenceNets))
+		seen := map[string]bool{}
+		for _, n := range c.ReferenceNets {
+			n = strings.TrimSpace(n)
+			if n == "" || seen[strings.ToLower(n)] {
+				continue
+			}
+			seen[strings.ToLower(n)] = true
+			normalized = append(normalized, n)
+		}
+		sort.Strings(normalized)
+		c.ReferenceNets = normalized
+	}
 	if len(c.NetDeclarations) > 0 {
 		normalized := make(map[string]pcbPreSimNetDecl, len(c.NetDeclarations))
 		for k, v := range c.NetDeclarations {
@@ -234,6 +262,7 @@ func validatePcbPreSimConfig(c pcbPreSimConfig) error {
 		"minReferenceGapMil":        c.MinReferenceGapMil,
 		"currentCopperThicknessOz":  c.CurrentCopperThicknessOz,
 		"currentMaxTempRiseC":       c.CurrentMaxTempRiseC,
+		"coplanarMaxGapMil":         c.CoplanarMaxGapMil,
 	}
 	keys := make([]string, 0, len(positive))
 	for k := range positive {
@@ -253,6 +282,20 @@ func validatePcbPreSimConfig(c pcbPreSimConfig) error {
 	}
 	if c.CurrentInnerCopperThicknessOz < 0 {
 		return fmt.Errorf("currentInnerCopperThicknessOz must be >= 0 (0 inherits currentCopperThicknessOz)")
+	}
+	switch c.ReferenceModel {
+	case "adjacent", "adjacent-coplanar", "nearest-plane":
+	default:
+		return fmt.Errorf("referenceModel %q is unknown (known: adjacent, adjacent-coplanar, nearest-plane)", c.ReferenceModel)
+	}
+	for _, n := range c.ReferenceNets {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			return fmt.Errorf("referenceNets contains an empty net name")
+		}
+		if !isGndNetName(n) {
+			return fmt.Errorf("referenceNets entry %q must be a GND-like net", n)
+		}
 	}
 	for _, r := range c.DisabledRules {
 		if !presimKnownRules[strings.TrimSpace(r)] {
@@ -550,7 +593,26 @@ func fetchPcbPouredGNDFills(cfg *appConfig, window string) (areas []pcbCopperAre
 // sample. A blind inner PLANE no longer suppresses the whole layer: paths
 // adjacent to that PLANE are skipped per-layer while other reference layers
 // are still checked.
-func presimNeedsMaterializedGND(in *pcbPreSimInput) bool {
+// presimReferenceNetAllowed applies the optional referenceNets filter:
+// omitted filter keeps the legacy GND-like net-name match; configured names are
+// matched case-insensitively against exact net names.
+func presimReferenceNetAllowed(net string, cfg pcbPreSimConfig) bool {
+	net = strings.TrimSpace(net)
+	if net == "" {
+		return false
+	}
+	if len(cfg.ReferenceNets) == 0 {
+		return isGndNetName(net)
+	}
+	for _, r := range cfg.ReferenceNets {
+		if strings.EqualFold(strings.TrimSpace(r), net) {
+			return true
+		}
+	}
+	return false
+}
+
+func presimNeedsMaterializedGND(in *pcbPreSimInput, cfg pcbPreSimConfig) bool {
 	if !in.PoursKnown || !in.Stackup.OrderKnown {
 		return false
 	}
@@ -565,17 +627,24 @@ func presimNeedsMaterializedGND(in *pcbPreSimInput) bool {
 		return false
 	}
 	for _, p := range in.Pours {
-		if isGndNetName(p.Net) {
+		if presimReferenceNetAllowed(p.Net, cfg) {
 			return true
+		}
+	}
+	for _, pl := range in.Planes {
+		for _, n := range pl.Nets {
+			if presimReferenceNetAllowed(n, cfg) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func presimHasKnownGNDPlane(planes []pcbPlaneLayer) bool {
+func presimHasKnownReferencePlane(planes []pcbPlaneLayer, cfg pcbPreSimConfig) bool {
 	for _, pl := range planes {
 		for _, n := range pl.Nets {
-			if isGndNetName(n) {
+			if presimReferenceNetAllowed(n, cfg) {
 				return true
 			}
 		}
@@ -852,8 +921,8 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	rep.Scope = []string{
 		"pre-simulation heuristic hints only — not a signal/power/thermal simulation; thresholds are configurable defaults",
 		"not judged: via-density clusters; via stitching/layer spans (pcb.via.list carries no layer span; return-via-far covers via-to-ground-via distance); power-device copper-area/thermal-via sufficiency (deferred)",
-		"reference coverage uses exact interval intersection for straight track segments and connector-flattened arc polylines against materialized GND fill polygons; only immediately adjacent copper layers are references (same-layer coplanar GND fill is not used); known GND PLANE layers are assumed continuous (negative-plane voids not exposed by the API)",
-		"materialized fill geometry (>=2048 edges) is accelerated with an edge-grid + winding index; blind PLANE layers are skipped per path/layer with evidence and a limitation",
+		"reference coverage uses exact interval intersection for straight track segments and connector-flattened arc polylines against materialized GND fill polygons; referenceModel selects adjacent (default, immediate neighbors), adjacent-coplanar (neighbors + same-layer GND fill within coplanarMaxGapMil), or nearest-plane (all GND layers through voids + coplanar); optional referenceNets filters allowed GND-like reference nets; known GND PLANE layers are assumed continuous (negative-plane voids not exposed by the API); evidence reports gndFillNets/gndPlaneNets/referenceModel",
+		"materialized fill geometry (>=2048 edges) is accelerated with an edge-grid + winding index; blind PLANE layers are skipped per path/layer with evidence and a limitation; T-junction projection uses per-layer run bbox cells and connectivity graph traversal is exact for tree/small cyclic components (<=128 edges) and bounded otherwise",
 	}
 	for _, d := range cfg.DisabledRules {
 		if d = strings.TrimSpace(d); d != "" {
@@ -2223,15 +2292,32 @@ func presimPolygonLineCoverageWithStart(edges []presimLocalEdge, yOffset, length
 	return presimMergeIntervals(out)
 }
 
+type presimCoverageOptions struct {
+	IncludeCoplanar bool
+	CoplanarGapMil  float64
+}
+
 func presimPathUncoveredIntervals(path presimCoveragePath, adjacent []int, gndPlanes map[int]bool, boxesByLayer map[int][]presimAreaBox) []presimInterval {
-	for _, adj := range adjacent {
-		if gndPlanes[adj] {
+	return presimPathUncoveredIntervalsWithOptions(path, adjacent, gndPlanes, boxesByLayer, presimCoverageOptions{})
+}
+
+func presimPathUncoveredIntervalsWithOptions(path presimCoveragePath, referenceLayers []int, gndPlanes map[int]bool, boxesByLayer map[int][]presimAreaBox, opts presimCoverageOptions) []presimInterval {
+	for _, ref := range referenceLayers {
+		if gndPlanes[ref] {
 			return nil
 		}
 	}
 	if len(path.points) < 2 || path.length <= netPathGeomEps {
 		return nil
 	}
+	var refBoxes []presimAreaBox
+	for _, layer := range referenceLayers {
+		if layer == path.layer {
+			continue // same-layer reference is handled only by the coplanar option
+		}
+		refBoxes = append(refBoxes, boxesByLayer[layer]...)
+	}
+	sameLayerBoxes := boxesByLayer[path.layer]
 	var uncovered []presimInterval
 	var localBuf []presimLocalEdge
 	var candBuf []int32
@@ -2251,12 +2337,15 @@ func presimPathUncoveredIntervals(path presimCoveragePath, adjacent []int, gndPl
 			offsets[0], offsets[1], offsets[2], offsets[3], offsets[4] = -half, -half/2, 0, half/2, half
 			offsetCount = 5
 		}
-		var coveredByOffset [5][]presimInterval
-		pad := half + netPathGeomEps
-		minX, maxX := math.Min(a.X, b.X)-pad, math.Max(a.X, b.X)+pad
-		minY, maxY := math.Min(a.Y, b.Y)-pad, math.Max(a.Y, b.Y)+pad
-		for _, adj := range adjacent {
-			for _, box := range boxesByLayer[adj] {
+		coverAt := func(boxes []presimAreaBox, offs []float64, pad float64) [][]presimInterval {
+			out := make([][]presimInterval, len(offs))
+			if len(offs) == 0 || len(boxes) == 0 {
+				return out
+			}
+			pad += netPathGeomEps
+			minX, maxX := math.Min(a.X, b.X)-pad, math.Max(a.X, b.X)+pad
+			minY, maxY := math.Min(a.Y, b.Y)-pad, math.Max(a.Y, b.Y)+pad
+			for _, box := range boxes {
 				if maxX < box.minX || minX > box.maxX || maxY < box.minY || minY > box.maxY {
 					continue
 				}
@@ -2267,30 +2356,47 @@ func presimPathUncoveredIntervals(path presimCoveragePath, adjacent []int, gndPl
 						localBuf = presimAppendTransformedEdge(localBuf, box.edges[idx], aPt, u)
 					}
 					deltaS := math.Min(1e-4, segLen/8)
-					for oi := 0; oi < offsetCount; oi++ {
-						off := offsets[oi]
+					for oi, off := range offs {
 						qx := a.X - u[1]*off + u[0]*deltaS
 						qy := a.Y + u[0]*off + u[1]*deltaS
 						w0 := box.grid.windingAt(box.edges, qx, qy)
 						if cov := presimPolygonLineCoverageWithStart(localBuf, off, segLen, deltaS, w0); len(cov) > 0 {
-							coveredByOffset[oi] = append(coveredByOffset[oi], cov...)
+							out[oi] = append(out[oi], cov...)
 						}
 					}
 					continue
 				}
 				localBuf = presimTransformEdges(box.edges, aPt, u, localBuf[:0])
-				for oi := 0; oi < offsetCount; oi++ {
-					if cov := presimPolygonLineCoverageLocal(localBuf, offsets[oi], segLen); len(cov) > 0 {
-						coveredByOffset[oi] = append(coveredByOffset[oi], cov...)
+				for oi, off := range offs {
+					if cov := presimPolygonLineCoverageLocal(localBuf, off, segLen); len(cov) > 0 {
+						out[oi] = append(out[oi], cov...)
 					}
 				}
 			}
+			return out
 		}
+		regular := coverAt(refBoxes, offsets[:offsetCount], half)
 		centerIdx := 0
 		if offsetCount > 1 {
 			centerIdx = 2
 		}
-		coveredAll := presimWidthCoveredIntervals(coveredByOffset[:offsetCount], centerIdx, offsetCount, segLen)
+		coveredAll := presimWidthCoveredIntervals(regular, centerIdx, offsetCount, segLen)
+		if opts.IncludeCoplanar && len(sameLayerBoxes) > 0 {
+			gap := opts.CoplanarGapMil
+			if gap <= 0 {
+				gap = pcbPresimCoplanarMaxGapMilDefault
+			}
+			base := math.Max(half, 0)
+			probes := []float64{-(base + gap/2), -(base + gap), base + gap/2, base + gap}
+			cov := coverAt(sameLayerBoxes, probes, base+gap)
+			var coplanar []presimInterval
+			for _, list := range cov {
+				coplanar = append(coplanar, list...)
+			}
+			if len(coplanar) > 0 {
+				coveredAll = presimMergeIntervals(append(coveredAll, coplanar...))
+			}
+		}
 		for _, iv := range presimComplementIntervals(coveredAll, segLen) {
 			uncovered = append(uncovered, presimInterval{a: cum + iv.a, b: cum + iv.b})
 		}
@@ -2315,6 +2421,11 @@ type presimUncoveredRun struct {
 }
 
 const presimRunConnectTolMil = 0.05
+
+const (
+	presimGraphDFSMaxEdges  = 128
+	presimGraphDFSOpsBudget = 500000
+)
 
 type presimRunCell struct{ x, y int64 }
 
@@ -2558,7 +2669,7 @@ func presimLongestGraphChain(g *presimRunGraph, compNodes, compEdges []int, runs
 			}
 		}
 	}
-	if len(compEdges) <= 64 {
+	if len(compEdges) <= presimGraphDFSMaxEdges {
 		bestLen := -1.0
 		var bestSegs []presimChainSeg
 		visited := map[int]bool{}
@@ -2569,7 +2680,7 @@ func presimLongestGraphChain(g *presimRunGraph, compNodes, compEdges []int, runs
 				return
 			}
 			ops++
-			if ops > 200000 {
+			if ops > presimGraphDFSOpsBudget {
 				aborted = true
 				return
 			}
@@ -2644,7 +2755,39 @@ func presimMergedCoverageChains(runs []presimUncoveredRun, paths []presimCoverag
 		)
 	}
 	// Endpoint-to-interior T junctions (endpoint-to-endpoint is handled by
-	// node clustering within tolerance).
+	// node clustering within tolerance). Index run path bboxes in per-layer
+	// grid cells so dense nets only test nearby candidates.
+	type runSearchCell struct {
+		layer  int
+		cx, cy int64
+	}
+	const runSearchCellMil = 100.0
+	runCells := map[runSearchCell][]int{}
+	for j, rj := range runs {
+		pj := paths[rj.pathIdx]
+		if len(pj.points) < 2 {
+			continue
+		}
+		minX, minY := math.Inf(1), math.Inf(1)
+		maxX, maxY := math.Inf(-1), math.Inf(-1)
+		for _, pt := range pj.points {
+			minX, maxX = math.Min(minX, pt.X), math.Max(maxX, pt.X)
+			minY, maxY = math.Min(minY, pt.Y), math.Max(maxY, pt.Y)
+		}
+		minX -= presimRunConnectTolMil
+		minY -= presimRunConnectTolMil
+		maxX += presimRunConnectTolMil
+		maxY += presimRunConnectTolMil
+		x0 := int64(math.Floor(minX / runSearchCellMil))
+		x1 := int64(math.Floor(maxX / runSearchCellMil))
+		y0 := int64(math.Floor(minY / runSearchCellMil))
+		y1 := int64(math.Floor(maxY / runSearchCellMil))
+		for cy := y0; cy <= y1; cy++ {
+			for cx := x0; cx <= x1; cx++ {
+				runCells[runSearchCell{layer: rj.layer, cx: cx, cy: cy}] = append(runCells[runSearchCell{layer: rj.layer, cx: cx, cy: cy}], j)
+			}
+		}
+	}
 	for i, r := range runs {
 		p := paths[r.pathIdx]
 		if len(p.points) < 2 {
@@ -2658,14 +2801,20 @@ func presimMergedCoverageChains(runs []presimUncoveredRun, paths []presimCoverag
 			ports = append(ports, p.points[len(p.points)-1])
 		}
 		for _, port := range ports {
-			for j, rj := range runs {
-				if j == i || rj.layer != r.layer {
+			cell := runSearchCell{
+				layer: r.layer,
+				cx:    int64(math.Floor(port.X / runSearchCellMil)),
+				cy:    int64(math.Floor(port.Y / runSearchCellMil)),
+			}
+			for _, j := range runCells[cell] {
+				if j == i {
+					continue
+				}
+				rj := runs[j]
+				if rj.layer != r.layer {
 					continue
 				}
 				pj := paths[rj.pathIdx]
-				if len(pj.points) < 2 {
-					continue
-				}
 				s, dist, ok := presimProjectOnPath(pj, port)
 				if !ok || dist > presimRunConnectTolMil {
 					continue
@@ -2769,29 +2918,68 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 		orderPos[l] = i
 	}
 	gndPlanes := map[int]bool{}
+	planeNetSet := map[string]bool{}
 	for _, pl := range in.Planes {
 		for _, n := range pl.Nets {
-			if isGndNetName(n) {
+			if presimReferenceNetAllowed(n, cfg) {
 				gndPlanes[pl.Layer] = true
+				if name := strings.TrimSpace(n); name != "" {
+					planeNetSet[name] = true
+				}
 				break
 			}
 		}
 	}
 	blindPlanes := presimBlindPlaneSet(in.Planes)
-	boxesByLayer := presimBoxesByLayer(in.GNDFills)
+	areas := in.GNDFills
+	if len(cfg.ReferenceNets) > 0 {
+		filtered := make([]pcbCopperArea, 0, len(in.GNDFills))
+		for _, a := range in.GNDFills {
+			if presimReferenceNetAllowed(a.Net, cfg) {
+				filtered = append(filtered, a)
+			}
+		}
+		areas = filtered
+	}
+	boxesByLayer := presimBoxesByLayer(areas)
 	for l := range blindPlanes {
 		delete(boxesByLayer, l)
 	}
 	fillLayers := make([]int, 0, len(boxesByLayer))
-	for l := range boxesByLayer {
+	fillNetSet := map[string]bool{}
+	for l, boxes := range boxesByLayer {
 		fillLayers = append(fillLayers, l)
+		for _, b := range boxes {
+			if name := strings.TrimSpace(b.area.Net); name != "" {
+				fillNetSet[name] = true
+			}
+		}
 	}
 	sort.Ints(fillLayers)
+	fillNets := make([]string, 0, len(fillNetSet))
+	for n := range fillNetSet {
+		fillNets = append(fillNets, n)
+	}
+	sort.Strings(fillNets)
+	planeNets := make([]string, 0, len(planeNetSet))
+	for n := range planeNetSet {
+		planeNets = append(planeNets, n)
+	}
+	sort.Strings(planeNets)
 	planeLayers := make([]int, 0, len(gndPlanes))
 	for l := range gndPlanes {
 		planeLayers = append(planeLayers, l)
 	}
 	sort.Ints(planeLayers)
+	referenceModel := cfg.ReferenceModel
+	if referenceModel == "" {
+		referenceModel = pcbPresimReferenceModelDefault
+	}
+	includeCoplanar := referenceModel == "adjacent-coplanar" || referenceModel == "nearest-plane"
+	coverageOpts := presimCoverageOptions{
+		IncludeCoplanar: includeCoplanar,
+		CoplanarGapMil:  cfg.CoplanarMaxGapMil,
+	}
 
 	type coverageNet struct {
 		paths   []presimCoveragePath
@@ -2899,19 +3087,32 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 				blindSkippedPaths++
 				continue
 			}
+			refLayers := adjacent
+			if referenceModel == "nearest-plane" {
+				refLayers = make([]int, 0, len(in.Stackup.Order))
+				for _, l := range in.Stackup.Order {
+					if l == path.layer || blindPlanes[l] {
+						continue
+					}
+					refLayers = append(refLayers, l)
+				}
+			}
 			judgedLayers[path.layer] = true
 			hasRefForLayer := false
-			for _, adj := range adjacent {
+			for _, adj := range refLayers {
 				if gndPlanes[adj] || len(boxesByLayer[adj]) > 0 {
 					hasRefForLayer = true
 					break
 				}
 			}
+			if !hasRefForLayer && includeCoplanar && len(boxesByLayer[path.layer]) > 0 {
+				hasRefForLayer = true
+			}
 			if !hasRefForLayer {
 				noAdjacentRef = true
 			}
 			totalLength += path.length
-			uncovered := presimPathUncoveredIntervals(path, adjacent, gndPlanes, boxesByLayer)
+			uncovered := presimPathUncoveredIntervalsWithOptions(path, refLayers, gndPlanes, boxesByLayer, coverageOpts)
 			for _, iv := range uncovered {
 				runLen := iv.b - iv.a
 				uncoveredLength += runLen
@@ -2979,7 +3180,13 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 			"viaCount":                len(viaList),
 			"stackupOrderTopToBottom": in.Stackup.Order,
 			"gndFillLayers":           fillLayers,
+			"gndFillNets":             fillNets,
 			"gndPlaneLayers":          planeLayers,
+			"gndPlaneNets":            planeNets,
+			"referenceModel":          referenceModel,
+		}
+		if len(cfg.ReferenceNets) > 0 {
+			evidence["referenceNets"] = cfg.ReferenceNets
 		}
 		if blindSkippedPaths > 0 {
 			skipped := make([]int, 0, len(blindSkippedLayers))
@@ -3029,18 +3236,30 @@ func findPresimReturnPathCoverage(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 // presence only (cannot detect a split inside a poured boundary).
 func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFinding {
 	gndByLayer := map[int]bool{}
+	refNetSet := map[string]bool{}
 	for _, p := range in.Pours {
-		if isGndNetName(p.Net) {
+		if presimReferenceNetAllowed(p.Net, cfg) {
 			gndByLayer[p.Layer] = true
+			if n := strings.TrimSpace(p.Net); n != "" {
+				refNetSet[n] = true
+			}
 		}
 	}
 	for _, pl := range in.Planes {
 		for _, n := range pl.Nets {
-			if isGndNetName(n) {
+			if presimReferenceNetAllowed(n, cfg) {
 				gndByLayer[pl.Layer] = true
+				if name := strings.TrimSpace(n); name != "" {
+					refNetSet[name] = true
+				}
 			}
 		}
 	}
+	refNets := make([]string, 0, len(refNetSet))
+	for n := range refNetSet {
+		refNets = append(refNets, n)
+	}
+	sort.Strings(refNets)
 	orderPos := map[int]int{}
 	for i, l := range in.Stackup.Order {
 		orderPos[l] = i
@@ -3099,6 +3318,10 @@ func findPresimReturnPathByLayers(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcb
 			"layers":         layers, "viaCount": len(viaList),
 			"stackupOrderTopToBottom": in.Stackup.Order,
 			"gndReferenceLayers":      refsIDs,
+			"gndReferenceNets":        refNets,
+		}
+		if len(cfg.ReferenceNets) > 0 {
+			evidence["referenceNets"] = cfg.ReferenceNets
 		}
 		if len(blindSkippedLayers) > 0 {
 			skipped := make([]int, 0, len(blindSkippedLayers))
