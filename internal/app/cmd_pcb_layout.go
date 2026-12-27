@@ -21,16 +21,18 @@ func newPcbLayoutCmd(stdout, stderr io.Writer) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "layout",
 		Short: "Offline PCB placement/routing coordination",
-		Long: `Solve and independently check bounded two-layer placement/routing candidates.
+		Long: `Solve and independently check bounded 2-4 layer placement/routing candidates.
 
 All subcommands are offline: this command group has no app configuration or
 window handle and cannot write the editor. Inputs use mil and footprint-anchor
-coordinates. A four-layer count without explicit ordered layer roles is reported
-as incomplete; the current solver supports TOP/BOTTOM only.`,
+coordinates. Boards must declare 2-4 ordered copper layers with signal/plane
+roles; plane layers are connection targets and through vias span the full
+stackup. Stackups outside 2-4 layers and blind/buried via spans are rejected.`,
 	}
 	cmd.AddCommand(newPcbLayoutSolveCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutEvalCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutCheckCmd(stdout, stderr))
+	cmd.AddCommand(newPcbLayoutDiagnoseCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutRenderCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutSimulateCmd(stdout, stderr))
 	cmd.AddCommand(newPcbLayoutRipupCmd(stdout, stderr))
@@ -41,14 +43,18 @@ func newPcbLayoutSolveCmd(stdout, stderr io.Writer) *cobra.Command {
 	var boardPath, fromPath, outPath, applyProject, applyDoc, applyWindow string
 	cmd := &cobra.Command{
 		Use:   "solve",
-		Short: "Solve bounded two-layer placement and all declared routes offline",
+		Short: "Solve bounded 2-4 layer placement and all declared routes offline",
 		Long: `Jointly trial-route every declared connection, then displace complete groups using observed conflicts.
 
 The --from JSON can declare layout.groups[].translationSearch with step and
 maxDistance in mil to generate positions automatically. Existing offsets remain
 supported. Automatic movement requires a complete demand graph for external
 connections of the movable groups. Reports include attempted conflicts and
-planned route/clearance reservations; these are not added to existing copper.`,
+planned route/clearance reservations; these are not added to existing copper.
+The optional request field placementSeed:"congestion" reorders the same finite
+initial candidate pool using a cheap routing-demand estimate (default or
+"movement" keeps the frozen minimum-movement order); it only guides order and
+never replaces the exact router or independent Check.`,
 		Args: cobra.NoArgs,
 		RunE: func(_ *cobra.Command, _ []string) error {
 			if boardPath == "" || fromPath == "" || outPath == "" {
@@ -512,7 +518,7 @@ func buildPCBSolveLayoutPlaybook(baseline pcbmodel.Board, request pcbsolve.Reque
 	}
 	sort.Strings(orderedRefs)
 	zero, stop := 0, false
-	meta.Name = "PCB two-layer candidate layout " + candidate.ID
+	meta.Name = "PCB candidate layout " + candidate.ID
 	meta.Description = fmt.Sprintf("Generated from pcbsolve candidate %s; boardSemanticHash=%s; requestHash=%s; layout only, planned routes are not written before user confirmation", candidate.ID, candidate.BaseSemanticHash, candidate.RequestHash)
 	pb := playbook{Version: 1, RequireFullExecution: true, Meta: meta, Defaults: stepPolicy{Retry: &zero, ContinueOnError: &stop}}
 	for _, ref := range orderedRefs {

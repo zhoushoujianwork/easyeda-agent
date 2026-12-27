@@ -9,9 +9,9 @@
 | [`pcbmodel`](../pkg/pcbmodel/README.md) | 板框、层、器件、焊盘、铜、规则与完整组变换 |
 | [`pcblayout`](../pkg/pcblayout/README.md) | 有限布局候选、平移/旋转、机械检查和让位邻域 |
 | [`pcbrouting`](../pkg/pcbrouting/README.md) | 单路径寻路、多网共同选择、路径与排网顺序回溯 |
-| [`pcbsolve`](../pkg/pcbsolve/README.md) | 多层布局与布线协调、冲突反馈、共享预算和独立复验（当前实现二层） |
+| [`pcbsolve`](../pkg/pcbsolve/README.md) | 多层布局与布线协调、冲突反馈、共享预算和独立复验（当前支持 2–4 个已声明铜层） |
 
-当前适合改进的是**已有相对布局的电路块如何组合移动和共同布线**。二层、固定装配面、每网最多两个通孔已经有实现；自动让位、多组递归让位和平移后旋转已有离线案例。历史 `auto-place`、专用模块策略等尚未全部迁入公共包；带内部铜的统一 Apply、四层联合求解和完整整板验收仍未完成。详细状态见[开发验证清单](pcb-layout-validation.md)。
+当前适合改进的是**已有相对布局的电路块如何组合移动和共同布线**。2–4 层、固定装配面、每网最多两个通孔已经有实现；自动让位、多组递归让位、平移后旋转、离线 lane 规划、opt-in 拥塞初始候选排序和四层平面连接目标已有离线案例与测试。历史 `auto-place`、专用模块策略等尚未全部迁入公共包；带内部铜的统一 Apply、六层/平面回流、盲埋孔和完整整板验收仍未完成。详细状态与剩余边界见[详细稿](pcb-solver-community-design-detail.md)和[开发验证清单](pcb-layout-validation.md)。
 
 社区首批任务建议如下，具体范围与验收见[详细稿](pcb-solver-community-design-detail.md)：
 

@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "layout": {
+    "groups": [],
+    "fixedRefs": [
+      "U1",
+      "J1",
+      "U2",
+      "J2"
+    ],
+    "minGap": 5,
+    "maxStates": 10,
+    "maxCandidates": 1
+  },
+  "routing": {
+    "demands": [
+      {
+        "id": "d0",
+        "net": "H0",
+        "from": "U1.1",
+        "to": "J1.1",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d1",
+        "net": "H1",
+        "from": "U1.2",
+        "to": "J1.2",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d2",
+        "net": "H2",
+        "from": "U1.3",
+        "to": "J1.3",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d3",
+        "net": "H3",
+        "from": "U1.4",
+        "to": "J1.4",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d4",
+        "net": "H4",
+        "from": "U1.5",
+        "to": "J1.5",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d5",
+        "net": "V0",
+        "from": "U2.1",
+        "to": "J2.1",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d6",
+        "net": "V1",
+        "from": "U2.2",
+        "to": "J2.2",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d7",
+        "net": "V2",
+        "from": "U2.3",
+        "to": "J2.3",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d8",
+        "net": "V3",
+        "from": "U2.4",
+        "to": "J2.4",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d9",
+        "net": "V4",
+        "from": "U2.5",
+        "to": "J2.5",
+        "width": 9.84,
+        "layers": [
+          1,
+          15,
+          16,
+          2
+        ],
+        "maxVias": 2
+      }
+    ],
+    "step": 10,
+    "maxDetour": 1200,
+    "maxStates": 5000000
+  },
+  "maxStates": 5000000,
+  "maxCandidates": 1
+}

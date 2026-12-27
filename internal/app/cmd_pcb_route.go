@@ -14,7 +14,8 @@ import (
 
 // No appConfig is accepted. These commands cannot dispatch an editor action.
 func newPcbRouteCmd(stdout, stderr io.Writer) *cobra.Command {
-	group := &cobra.Command{Use: "route", Short: "Offline endpoint-pair path solving (single layer, or TOP/BOTTOM with new vias) and independent checking"}
+	group := &cobra.Command{Use: "route", Short: "Offline endpoint-pair solving, checking and two-layer batch routing"}
+	group.AddCommand(newPCBRouteBatchCmd(stdout, stderr))
 	for _, mode := range []string{"solve", "check"} {
 		var boardPath, fromPath, planPath, outPath string
 		cmd := &cobra.Command{

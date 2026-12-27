@@ -36,3 +36,15 @@ license sits next to them at `extension/src/beautify/LICENSE`. MIT and
 Apache-2.0 are compatible; redistributing this repository (or the compiled
 `.eext`, which contains the beautify output) means carrying this NOTICE and
 that Apache-2.0 copy along.
+
+────────────────────────────────────────────────────────────────────────
+go-pdfium / PDFium / wazero
+────────────────────────────────────────────────────────────────────────
+`easyeda lib datasheet --image` renders PDF pages with PDFium, compiled to
+WebAssembly, embedded through go-pdfium and run by wazero.
+
+  Source:  https://github.com/klippa-app/go-pdfium      License: MIT
+  Source:  https://pdfium.googlesource.com/pdfium       License: BSD-3-Clause / Apache-2.0
+  Source:  https://github.com/tetratelabs/wazero        License: Apache-2.0
+
+Used unmodified as Go modules; the release binaries contain the PDFium module.

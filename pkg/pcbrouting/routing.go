@@ -30,7 +30,10 @@ const (
 	// Incomplete includes bounded-search failure and exhausted budgets.
 	Incomplete = "incomplete"
 	// MaxSearchStates bounds discovered direction-aware states and memory usage.
-	MaxSearchStates = 2000000
+	// Requests must still declare their own budget; the corpus keeps its frozen
+	// baseline at 2,000,000 and only large-board tiers ask for more. A hard
+	// ceiling keeps every run bounded.
+	MaxSearchStates = 128000000
 	maxGridCells    = 250000
 	epsilon         = 1e-6
 )
@@ -85,7 +88,10 @@ func (r Request) Validate() error {
 	return nil
 }
 
-func distance(a, b Point) float64 { return math.Hypot(b[0]-a[0], b[1]-a[1]) }
+func distance(a, b Point) float64 {
+	dx, dy := b[0]-a[0], b[1]-a[1]
+	return math.Sqrt(dx*dx + dy*dy)
+}
 
 func within(r Request, p Point) bool {
 	dx := math.Max(math.Max(math.Min(r.From[0], r.To[0])-p[0], p[0]-math.Max(r.From[0], r.To[0])), 0)
@@ -93,10 +99,38 @@ func within(r Request, p Point) bool {
 	return math.Hypot(dx, dy) <= r.MaxDetour+epsilon
 }
 
+// withinDetourBox is the squared-distance equivalent of within over a
+// precomputed bounding box. Search calls it in the neighbor loop; Check keeps
+// calling within so path validation stays independent of search bounds.
+func withinDetourBox(p Point, minX, maxX, minY, maxY, limitSq float64) bool {
+	if p[0] >= minX && p[0] <= maxX && p[1] >= minY && p[1] <= maxY {
+		return true
+	}
+	dx, dy := 0.0, 0.0
+	if p[0] < minX {
+		dx = minX - p[0]
+	} else if p[0] > maxX {
+		dx = p[0] - maxX
+	}
+	if p[1] < minY {
+		dy = minY - p[1]
+	} else if p[1] > maxY {
+		dy = p[1] - maxY
+	}
+	return dx*dx+dy*dy <= limitSq
+}
+
 // Check validates a supplied path independently of search. It checks endpoints,
 // finiteness, detour, 0/45/90-degree segment directions, at most 45-degree turns,
 // and whole-segment clearance. It never trusts solver status or stored metrics.
 func Check(ctx context.Context, r Request, path []Point, clear SegmentClear) error {
+	return checkPath(ctx, r, path, clear, nil)
+}
+
+// checkPath is Check with an optional dense-grid edge cache that can decide
+// segments already verified by the same solve. It never skips path, detour,
+// endpoint, or fallback clearance validation.
+func checkPath(ctx context.Context, r Request, path []Point, clear SegmentClear, grid *solveGridClear) error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
@@ -113,6 +147,7 @@ func Check(ctx context.Context, r Request, path []Point, clear SegmentClear) err
 		return fmt.Errorf("path endpoints differ from the request")
 	}
 	totalLength := 0.0
+	prevLen := 0.0
 	for i, p := range path {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -128,10 +163,11 @@ func Check(ctx context.Context, r Request, path []Point, clear SegmentClear) err
 		}
 		a := path[i-1]
 		dx, dy := math.Abs(p[0]-a[0]), math.Abs(p[1]-a[1])
-		if !finite(dx) || !finite(dy) || distance(a, p) <= epsilon {
+		segLen := distance(a, p)
+		if !finite(dx) || !finite(dy) || segLen <= epsilon {
 			return fmt.Errorf("path segment %d is degenerate", i-1)
 		}
-		totalLength += distance(a, p)
+		totalLength += segLen
 		if !finite(totalLength) {
 			return fmt.Errorf("path length is not representable")
 		}
@@ -140,13 +176,22 @@ func Check(ctx context.Context, r Request, path []Point, clear SegmentClear) err
 		}
 		if i > 1 {
 			b := path[i-2]
-			ux, uy := (a[0]-b[0])/distance(b, a), (a[1]-b[1])/distance(b, a)
-			vx, vy := (p[0]-a[0])/distance(a, p), (p[1]-a[1])/distance(a, p)
+			ux, uy := (a[0]-b[0])/prevLen, (a[1]-b[1])/prevLen
+			vx, vy := (p[0]-a[0])/segLen, (p[1]-a[1])/segLen
 			if ux*vx+uy*vy < math.Sqrt(.5)-epsilon {
 				return fmt.Errorf("path turn %d exceeds 45 degrees", i-1)
 			}
 		}
-		if !clear(a, p) {
+		prevLen = segLen
+		if grid != nil {
+			if allowed, decided := grid.checkSegment(a, p); decided {
+				if !allowed {
+					return fmt.Errorf("path segment %d violates clearance", i-1)
+				}
+			} else if !clear(a, p) {
+				return fmt.Errorf("path segment %d violates clearance", i-1)
+			}
+		} else if !clear(a, p) {
 			return fmt.Errorf("path segment %d violates clearance", i-1)
 		}
 	}
@@ -158,7 +203,23 @@ func Check(ctx context.Context, r Request, path []Point, clear SegmentClear) err
 
 // Metrics computes centerline length and actual direction changes.
 func Metrics(path []Point) (length float64, bends int) {
-	p := Compress(path)
+	var stack [64]Point
+	p := stack[:0]
+	for _, z := range path {
+		if len(p) > 0 && distance(z, p[len(p)-1]) < epsilon {
+			continue
+		}
+		for len(p) >= 2 {
+			a, b := p[len(p)-2], p[len(p)-1]
+			u, v := b[0]-a[0], b[1]-a[1]
+			x, y := z[0]-b[0], z[1]-b[1]
+			if math.Abs(u*y-v*x) > epsilon || u*x+v*y <= 0 {
+				break
+			}
+			p = p[:len(p)-1]
+		}
+		p = append(p, z)
+	}
 	for i := 1; i < len(p); i++ {
 		length += distance(p[i-1], p[i])
 	}
@@ -167,14 +228,19 @@ func Metrics(path []Point) (length float64, bends int) {
 
 // Direct45 constructs a symmetric straight/diagonal/straight candidate. It does
 // not test obstacles; callers must use Check before accepting it.
-func Direct45(from, to Point) []Point {
+func direct45Into(points []Point, from, to Point) []Point {
+	points = points[:0]
 	dx, dy := to[0]-from[0], to[1]-from[1]
 	ax, ay := math.Abs(dx), math.Abs(dy)
 	sx, sy := math.Copysign(1, dx), math.Copysign(1, dy)
-	points := []Point{from}
 	if ax <= epsilon || ay <= epsilon || math.Abs(ax-ay) <= epsilon {
-		return Compress(append(points, to))
+		points = append(points, from)
+		if distance(from, to) >= epsilon {
+			points = append(points, to)
+		}
+		return points
 	}
+	points = append(points, from)
 	if ay > ax {
 		straight := (ay - ax) / 2
 		points = append(points, Point{from[0], from[1] + sy*straight}, Point{to[0], to[1] - sy*straight})
@@ -185,9 +251,21 @@ func Direct45(from, to Point) []Point {
 	return append(points, to)
 }
 
+func Direct45(from, to Point) []Point {
+	dx, dy := to[0]-from[0], to[1]-from[1]
+	ax, ay := math.Abs(dx), math.Abs(dy)
+	if ax <= epsilon || ay <= epsilon || math.Abs(ax-ay) <= epsilon {
+		return direct45Into(make([]Point, 0, 2), from, to)
+	}
+	return direct45Into(make([]Point, 0, 4), from, to)
+}
+
 // Compress copies a path while removing duplicates and forward collinear points.
 func Compress(path []Point) []Point {
-	var out []Point
+	if len(path) == 0 {
+		return nil
+	}
+	out := make([]Point, 0, len(path))
 	for _, z := range path {
 		if len(out) > 0 && distance(z, out[len(out)-1]) < epsilon {
 			continue

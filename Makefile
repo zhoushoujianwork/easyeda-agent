@@ -38,7 +38,7 @@ test: ## go test ./...
 
 .PHONY: pcb-solver-test
 pcb-solver-test: ## offline public PCB solver packages (Go only; no EDA or daemon)
-	go test ./pkg/pcbmodel ./pkg/pcblayout ./pkg/pcbrouting ./pkg/pcbsolve ./pkg/pcbsolve/evalcheck -count=1
+	go test ./pkg/pcbmodel ./pkg/pcblayout ./pkg/pcbrouting/... ./pkg/pcbsolve ./pkg/pcbsolve/evalcheck -count=1
 
 pcb-solver-eval: ## unified offline solver evaluation with independent witness verdict
 	go run ./cmd/easyeda pcb layout eval --cases pkg/pcbsolve/testdata --out bin/pcb-solver-eval.json

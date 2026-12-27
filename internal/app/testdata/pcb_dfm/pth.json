@@ -1,0 +1,13 @@
+{
+  "copperLayers": 2,
+  "components": [{
+    "designator": "J1",
+    "pads": [{
+      "primitiveId": "pad1", "padNumber": "1", "layer": 12,
+      "x": 100, "y": 100, "width": 66.9, "height": 66.9,
+      "shape": ["RECT", 66.9, 66.9, 0], "hole": ["ROUND", 43.308],
+      "holeOffsetX": 0, "holeOffsetY": 0, "holeRotation": 0, "metallization": true,
+      "holeGeometry": {"status": "available", "kind": "ROUND", "units": "mil", "diameterMil": 43.308}
+    }]
+  }]
+}

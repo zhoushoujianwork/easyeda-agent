@@ -1,6 +1,19 @@
+# v1.28.0 发布范围
+
+本版从 [v1.27.0](https://github.com/zhoushoujianwork/easyeda-agent/releases/tag/v1.27.0) 升级，包含连接器运行时变更（#519）。侧载用户需更新连接器。
+功能和升级说明见 [Changelog](../../extension/CHANGELOG.md)，验收范围见[定向报告](evidence/v1.28.0/test-report.md)。
+
+## 验收边界
+
+- 开发版验证了带网名导线的整体移动、保存和重载。旧正式版点灯板已完成双层布线及原生 DRC，仍有一项入口电容距离警告。
+- 2–4 层求解、批量布线和冲突保护有自动测试。多层板使用前应重新采集层表，旧快照无法证明内层的启用状态。
+- 后续补齐同版 B00–B10、A00–A06 和真实多层板复测。#530、#541、#551、#556 不在本版范围。
+
+---
+
 # v1.23.0 已发布
 
-当前正式版为 [v1.23.0](https://github.com/zhoushoujianwork/easyeda-agent/releases/tag/v1.23.0)（2026-12-02 发布）。
+当时正式版为 [v1.23.0](https://github.com/zhoushoujianwork/easyeda-agent/releases/tag/v1.23.0)（2026-12-02 发布）。
 本版一键布局绝不交出更差的板子并支持密板整组移动与 `--rigid`，新增离线 `pcb layout ripup`（含续算），连接器读出圆角矩形、
 `CARC` 与分段闭合板框，外壳按外接矩形生成时给出警告；连接器运行时有变化，按中版本发布。schema 3 定向范围，
 现场验收与独立复核通过，完整设计 E2E 延期 follow-up。来源、检查、资产 SHA256 与市场状态见 [v1.23.0 发布记录](release-1.23.md)。

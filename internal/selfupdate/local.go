@@ -161,9 +161,7 @@ func (b *LocalBundle) CheckBinary(path string) error {
 }
 
 func (b *LocalBundle) CheckSkill(dir string) error {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = resolved
-	}
+	dir = resolveLinkedDir(dir)
 	seen := map[string]bool{}
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -261,10 +259,7 @@ func (b *LocalBundle) Install(binary string, log io.Writer) (retErr error) {
 		if !target.Present {
 			continue
 		}
-		dir := target.Dir
-		if p, e := filepath.EvalSymlinks(dir); e == nil {
-			dir = p
-		}
+		dir := resolveLinkedDir(target.Dir)
 		backup, e := os.MkdirTemp(filepath.Dir(dir), ".easyeda-local-backup-*")
 		if e != nil {
 			return e

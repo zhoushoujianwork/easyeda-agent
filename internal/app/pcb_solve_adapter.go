@@ -9,9 +9,10 @@ import (
 )
 
 // boardSnapshotToModel is the fail-closed host adapter for the public solver.
-// It accepts only a fresh, self-identifying, complete two-layer snapshot. Four
-// or more copper layers need an explicit ordered stackup contract; the legacy
-// copperLayers count cannot tell signal layers from power/ground planes.
+// Snapshots with two copper layers keep the historical TOP/BOTTOM default.
+// Three/four-layer snapshots must carry the ordered stackup captured from
+// pcb.layers.list (TOP, enabled inner layers, BOTTOM) with signal/plane roles;
+// a PLANE layer needs an explicit or uniquely inferred same-layer copper net.
 func boardSnapshotToModel(snap *boardSnapshot) (pcbmodel.Board, error) {
 	if snap == nil {
 		return pcbmodel.Board{}, fmt.Errorf("board snapshot is missing")
@@ -23,11 +24,15 @@ func boardSnapshotToModel(snap *boardSnapshot) (pcbmodel.Board, error) {
 	if strings.TrimSpace(snap.SemanticSHA256) == "" || snap.SemanticSHA256 != semantic {
 		return pcbmodel.Board{}, fmt.Errorf("board snapshot semanticSha256 is missing or stale; take a fresh pcb dump --include-copper")
 	}
-	if snap.CopperLayers != 2 {
+	if snap.CopperLayers < 2 || snap.CopperLayers > 4 {
 		if snap.CopperLayers > 2 {
-			return pcbmodel.Board{}, fmt.Errorf("snapshot reports %d copper layers but does not declare ordered layer roles; four-layer joint solve is planned, not supported", snap.CopperLayers)
+			return pcbmodel.Board{}, fmt.Errorf("snapshot reports %d copper layers but does not declare ordered layer roles; supported solver stackups are 2..4 layers", snap.CopperLayers)
 		}
-		return pcbmodel.Board{}, fmt.Errorf("two-layer solve requires a measured copperLayers value of 2")
+		return pcbmodel.Board{}, fmt.Errorf("board snapshot requires a measured copperLayers value in 2..4, got %d", snap.CopperLayers)
+	}
+	copper, err := snapshotCopperStackup(snap)
+	if err != nil {
+		return pcbmodel.Board{}, err
 	}
 	geometry, _, err := preparePCBRouteGeometry(snap)
 	if err != nil {
@@ -43,10 +48,7 @@ func boardSnapshotToModel(snap *boardSnapshot) (pcbmodel.Board, error) {
 			BBox: pcbmodel.BBox{MinX: snap.Outline.BBox.MinX, MinY: snap.Outline.BBox.MinY,
 				MaxX: snap.Outline.BBox.MaxX, MaxY: snap.Outline.BBox.MaxY},
 		},
-		Stackup: pcbmodel.Stackup{Copper: []pcbmodel.Layer{
-			{ID: pcbmodel.LayerTop, Name: "TOP", Role: "signal"},
-			{ID: pcbmodel.LayerBottom, Name: "BOTTOM", Role: "signal"},
-		}},
+		Stackup: pcbmodel.Stackup{Copper: copper},
 		Rules: pcbmodel.Rules{
 			Clearance:         snap.Rules.ClearanceMil,
 			TrackTrack:        snap.Rules.ClearanceTrackTrackMil,
@@ -112,10 +114,100 @@ func boardSnapshotToModel(snap *boardSnapshot) (pcbmodel.Board, error) {
 	for _, ban := range geometry.bans {
 		board.Regions = append(board.Regions, pcbmodel.Region{ID: ban.ID, Kind: "rule", Layer: ban.Layer, Rules: []string{"no-wires"}, Contours: solveContours(ban.Contours)})
 	}
-	if err := board.Validate(true); err != nil {
+	if snap.CopperLayers > 2 {
+		if err := board.ValidateLayers(4); err != nil {
+			return pcbmodel.Board{}, fmt.Errorf("board snapshot is incomplete for joint solve: %w", err)
+		}
+	} else if err := board.Validate(true); err != nil {
 		return pcbmodel.Board{}, fmt.Errorf("board snapshot is incomplete for joint solve: %w", err)
 	}
 	return board, nil
+}
+
+func snapshotCopperStackup(snap *boardSnapshot) ([]pcbmodel.Layer, error) {
+	defaultTwo := []pcbmodel.Layer{
+		{ID: pcbmodel.LayerTop, Name: "TOP", Role: "signal"},
+		{ID: pcbmodel.LayerBottom, Name: "BOTTOM", Role: "signal"},
+	}
+	if snap.CopperLayers == 2 && snap.Stackup == nil {
+		return defaultTwo, nil
+	}
+	if snap.Stackup == nil || snap.Stackup.CopperLayerCount != snap.CopperLayers || len(snap.Stackup.Layers) != snap.CopperLayers {
+		return nil, fmt.Errorf("snapshot reports %d copper layers but does not declare ordered layer roles with %d enabled layers; take a fresh pcb dump --include-copper", snap.CopperLayers, snap.CopperLayers)
+	}
+	layers := snap.Stackup.Layers
+	if len(layers) < 2 || layers[0].Type != "TOP" || layers[0].ID != pcbmodel.LayerTop ||
+		layers[len(layers)-1].Type != "BOTTOM" || layers[len(layers)-1].ID != pcbmodel.LayerBottom {
+		return nil, fmt.Errorf("snapshot stackup must start with TOP (1) and end with BOTTOM (2)")
+	}
+	out := make([]pcbmodel.Layer, 0, len(layers))
+	seen := map[int]bool{}
+	for i, item := range layers {
+		if seen[item.ID] {
+			return nil, fmt.Errorf("snapshot stackup repeats copper layer %d", item.ID)
+		}
+		seen[item.ID] = true
+		typ := strings.ToUpper(strings.TrimSpace(item.Type))
+		layer := pcbmodel.Layer{ID: item.ID, Name: strings.TrimSpace(item.Name), Role: "signal"}
+		switch typ {
+		case "TOP", "BOTTOM":
+			if i != 0 && typ == "TOP" || i != len(layers)-1 && typ == "BOTTOM" {
+				return nil, fmt.Errorf("snapshot stackup places outer layer %s at index %d", typ, i)
+			}
+			if layer.Name == "" {
+				layer.Name = typ
+			}
+		case "SIGNAL":
+			if layer.Name == "" {
+				layer.Name = fmt.Sprintf("IN%d", i)
+			}
+		case "PLANE":
+			layer.Role = "plane"
+			layer.PlaneNet = strings.TrimSpace(item.Net)
+			if layer.PlaneNet == "" {
+				layer.PlaneNet = snapshotLayerCopperNet(snap, item.ID)
+			}
+			if layer.PlaneNet == "" {
+				return nil, fmt.Errorf("snapshot stackup plane layer %d has no explicit net and no unique copper-pour net on that layer", item.ID)
+			}
+			if layer.Name == "" {
+				layer.Name = fmt.Sprintf("PLANE%d", i)
+			}
+		default:
+			return nil, fmt.Errorf("snapshot stackup layer %d has unsupported type %q", item.ID, item.Type)
+		}
+		out = append(out, layer)
+	}
+	return out, nil
+}
+
+func snapshotLayerCopperNet(snap *boardSnapshot, layer int) string {
+	if snap == nil || snap.Copper == nil {
+		return ""
+	}
+	nets := map[string]bool{}
+	for _, group := range [][]any{snap.Copper.Pours, snap.Copper.Poured, snap.Copper.Regions, snap.Copper.Fills} {
+		for _, raw := range group {
+			m, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			layerValue, ok := asFloatOK(m["layer"])
+			if !ok || layerValue != math.Trunc(layerValue) || int(layerValue) != layer {
+				continue
+			}
+			if net := strings.TrimSpace(asString(m["net"])); net != "" {
+				nets[net] = true
+			}
+		}
+	}
+	if len(nets) != 1 {
+		return ""
+	}
+	for net := range nets {
+		return net
+	}
+	return ""
 }
 
 func solvePadShape(p pcbPadP) (string, error) {
@@ -131,7 +223,7 @@ func solvePadShape(p pcbPadP) (string, error) {
 		if math.Abs(p.ShapeW-p.ShapeH) <= netPathGeomEps {
 			return "circle", nil
 		}
-		return "", fmt.Errorf("pad %s.%s uses an elliptical shape not supported by the two-layer solver", p.Designator, p.Number)
+		return "", fmt.Errorf("pad %s.%s uses an elliptical shape not supported by the PCB solver", p.Designator, p.Number)
 	default:
 		return "", fmt.Errorf("pad %s.%s uses unsupported shape %s", p.Designator, p.Number, p.Shape)
 	}

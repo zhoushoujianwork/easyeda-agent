@@ -37,9 +37,24 @@ func healthChecks(r healthResult) []healthCheck {
 				PageVisibility string `json:"pageVisibility"`
 			} `json:"context"`
 		} `json:"windows"`
+		RejectedOrigins []struct {
+			Origin string `json:"origin"`
+			Count  int    `json:"count"`
+		} `json:"rejectedOrigins"`
 	}
 	_ = json.Unmarshal(r.Found.Raw, &raw)
 	out := []healthCheck{{Name: "daemon", Status: "ok", Detail: fmt.Sprintf("%s 运行在端口 %d", display(raw.Version), r.Found.Port)}}
+	if len(raw.Windows) == 0 && len(raw.RejectedOrigins) > 0 {
+		// A connector did reach the daemon but its handshake Origin is not on
+		// the allowlist (easyeda-agent#520): reinstalling the plugin won't help.
+		var origins []string
+		for _, o := range raw.RejectedOrigins {
+			origins = append(origins, fmt.Sprintf("%s（%d 次）", o.Origin, o.Count))
+		}
+		return append(out, healthCheck{Name: "connector", Status: "fail",
+			Detail: "有 EasyEDA 窗口尝试连接，但来源（Origin）不在允许列表，握手被拒：" + strings.Join(origins, "、"),
+			Fix:    "无需重装连接器。确认来源确为你打开的嘉立创 EDA 后，设置环境变量 EASYEDA_CONNECTOR_ORIGINS=<来源>（如 https://client）并重启 daemon（easyeda daemon stop 后再 start）；或升级到已内置该来源的 easyeda 版本"})
+	}
 	if len(raw.Windows) == 0 {
 		return append(out, healthCheck{Name: "connector", Status: "fail",
 			Detail: "没有 EasyEDA 窗口连上 daemon",

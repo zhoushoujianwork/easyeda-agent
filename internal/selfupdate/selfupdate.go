@@ -543,14 +543,39 @@ func skillMetadataVersion(body string) (string, error) {
 	return version, nil
 }
 
+// resolveLinkedDir returns the directory p finally names, following symlinks
+// and Windows junctions. Since Go 1.23, filepath.EvalSymlinks leaves junctions
+// (mount points) unresolved and os.Lstat reports them as ModeIrregular, so a
+// junctioned Skill dir would be renamed away and replaced with a real copy
+// while its target stayed stale. Other reparse points fail Readlink and keep
+// the previous behavior.
+func resolveLinkedDir(p string) string {
+	for range 255 { // the link bound filepath.EvalSymlinks uses
+		fi, err := os.Lstat(p)
+		if err != nil || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+			break
+		}
+		target, err := os.Readlink(p)
+		if err != nil {
+			break
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(p), target)
+		}
+		p = target
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return p
+}
+
 // materialize prepares a complete sibling directory, then switches it into
 // place. Failed copies never change the installation; a failed switch restores
 // its backup. A normal sync removes files absent from the release. Preserve mode
 // merges local content and keeps its old marker rather than claiming parity.
 func materialize(src, dst string, preserve bool, version string) error {
-	if resolved, err := filepath.EvalSymlinks(dst); err == nil {
-		dst = resolved
-	}
+	dst = resolveLinkedDir(dst)
 	parent := filepath.Dir(dst)
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err

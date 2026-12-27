@@ -550,6 +550,7 @@ func newPcbCmd(cfg *appConfig, stdout, stderr io.Writer) *cobra.Command {
 	pcb.AddCommand(newPcbManufactureExportCmd(cfg, &window, stdout, stderr, "placement"))
 	pcb.AddCommand(newPcb3DCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbEnclosureCmd(stdout, stderr))
+	pcb.AddCommand(newPcbDfmCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbConfigCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbNetPathCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbRouteCmd(stdout, stderr))

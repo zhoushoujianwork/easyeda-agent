@@ -24,6 +24,11 @@ func TestHealthChecksGiveANextStepPerSetupStage(t *testing.T) {
 	if c := byName(got)["connector"]; c.Status != "fail" || !strings.Contains(c.Fix, "允许外部交互") {
 		t.Fatalf("no window: %+v", got)
 	}
+	// Daemon refused a connector handshake by Origin (#520): say so, not "import the connector".
+	got = healthChecks(healthResult{Found: &daemonHealth{Port: 60832, Raw: []byte(`{"version":"v1.27.0","windows":[],"rejectedOrigins":[{"origin":"https://eda.example.test","count":3}]}`)}})
+	if c := byName(got)["connector"]; c.Status != "fail" || !strings.Contains(c.Detail, "https://eda.example.test（3 次）") || !strings.Contains(c.Fix, "EASYEDA_CONNECTOR_ORIGINS") {
+		t.Fatalf("rejected origin: %+v", got)
+	}
 	// Two windows, one hidden and one without a project.
 	raw := []byte(`{"version":"v1.11.0","windows":[
 		{"windowId":"w-hidden","connectorVersion":"1.11.0","context":{"projectName":"ceshi","documentType":"pcb","pageVisibility":"hidden"}},
