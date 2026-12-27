@@ -21,8 +21,13 @@ func boardSnapshotToModel(snap *boardSnapshot) (pcbmodel.Board, error) {
 	if err != nil {
 		return pcbmodel.Board{}, fmt.Errorf("compute board semantic hash: %w", err)
 	}
-	if strings.TrimSpace(snap.SemanticSHA256) == "" || snap.SemanticSHA256 != semantic {
-		return pcbmodel.Board{}, fmt.Errorf("board snapshot semanticSha256 is missing or stale; take a fresh pcb dump --include-copper")
+	if snap.SemanticSHA256 != semantic {
+		// Retain the exact identity carried by older dumps and their plans.
+		legacy, err := hashBoardSnapshot(snap, false)
+		if err != nil || snap.SemanticSHA256 != legacy {
+			return pcbmodel.Board{}, fmt.Errorf("board snapshot semanticSha256 is missing or stale; take a fresh pcb dump --include-copper")
+		}
+		semantic = legacy
 	}
 	if snap.CopperLayers < 2 || snap.CopperLayers > 4 {
 		if snap.CopperLayers > 2 {
