@@ -369,30 +369,50 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 			break
 		}
 		add := nearby(full, failed, movable, 60*float64(round+1))
-		if len(add) == 0 {
-			break
-		}
-		// Try one blocker first, before opening an entire neighbourhood.
-		// Screen candidates with the original substrate and the same grid.
-		if round == 0 && len(add) > 1 && len(best.Gained) == 0 && len(fans) == 0 {
+		// A detour can depend on copper outside the pad bounding box.
+		// Probe only allowlisted signals, with nearby ones first.
+		if round == 0 && len(best.Gained) == 0 && len(fans) == 0 && uniformStage(specs) && (len(specs) > 1 || len(movable) > 1 || len(add) == 0) {
 			stop := time.Now().Add(time.Until(final) / 3)
-			for _, n := range add {
+			for _, n := range blockerOrder(add, movable) {
 				if !time.Now().Before(stop) {
 					break
 				}
 				extra := movableSpec(full, n, opt)
-				if !canUnlock(full, specs, extra, opt.Rules) {
+				unlocked := unlocks(full, specs, extra, opt.Rules)
+				if len(unlocked) == 0 {
 					continue
 				}
-				log("try one movable net: %s\n", n)
-				evaluate(append(specs, extra), []string{n}, stop)
-				if len(best.Failed) == 0 && len(best.Violations) == 0 {
+				log("try %s with reachable requests %v\n", n, names(unlocked))
+				if len(specs) == 1 {
+					evaluate(append(specs, extra), []string{n}, stop)
+				} else {
+					for i, target := range unlocked {
+						remaining := time.Until(stop)
+						if remaining <= 0 {
+							break
+						}
+						until := time.Now().Add(remaining / time.Duration(len(unlocked)-i))
+						candidate := probePair(full, specs, target, extra, opt.Rules, layerCost, limits, until)
+						log("pair %s + %s: gained %v, failed %v, violations %d\n", target.Net, n, candidate.Gained, candidate.Failed, len(candidate.Violations))
+						for _, lost := range candidate.Lost {
+							rejected[lost] = true
+						}
+						if len(candidate.Gained) > 0 && len(candidate.Violations) == 0 {
+							best = candidate
+							break
+						}
+					}
+				}
+				if len(best.Gained) > 0 {
 					break
 				}
 			}
 			if len(best.Failed) == 0 && len(best.Violations) == 0 || !time.Now().Before(final) {
 				break
 			}
+		}
+		if len(add) == 0 {
+			break
 		}
 		log("%d net(s) do not fit; trial with %d nearby routes: %v\n", len(failed), len(add), add)
 		for _, n := range add {
@@ -437,23 +457,6 @@ func screen(full *board.Board, trial []NetSpec, rules route.Rules) []bool {
 	stripSpecs(b, trial)
 	rules.Width = trial[0].Width
 	return route.BlockedPairs(route.Build(b, names(trial), nil, rules))
-}
-
-func canUnlock(full *board.Board, specs []NetSpec, extra NetSpec, rules route.Rules) bool {
-	trial := append(specs, extra)
-	if !uniformStage(trial) {
-		return false
-	}
-	blocked := screen(full, trial, rules)
-	if blocked[len(specs)] {
-		return false
-	}
-	for i := range specs {
-		if !blocked[i] {
-			return true
-		}
-	}
-	return false
 }
 
 // changes separates requested routes from repairs to pre-existing movable nets.
