@@ -1097,7 +1097,7 @@ func fetchBoardSnapshot(cfg *appConfig, window string, opts boardSnapshotOpts) (
 		snap.Availability["layers"] = "unknown"
 		lres, lerr := capture.read(cfg, "pcb.layers.list", window, nil)
 		if lerr == nil && lres != nil {
-			if n, ok := asFloatOK(lres.Result["copperLayerCount"]); ok && n > 0 {
+			if n, ok := asFloatOK(lres.Result["copperLayerCount"]); ok && n > 0 && float64(int(n)) == n {
 				snap.CopperLayers = int(n)
 				snap.Availability["layers"] = "available"
 			}
@@ -1138,7 +1138,7 @@ func fetchBoardSnapshot(cfg *appConfig, window string, opts boardSnapshotOpts) (
 
 // parseBoardStackup builds the ordered enabled copper stackup from one
 // pcb.layers.list response. It keeps only the copper count's enabled layers:
-// TOP, the first enabled inner copper layers by id, and BOTTOM. Unknown or
+// TOP, all enabled inner copper layers by id, and BOTTOM. Unknown or
 // contradictory layer evidence returns ok=false so callers fail closed instead
 // of guessing a stackup.
 func parseBoardStackup(raw []any, copperCount int) (*boardStackup, bool) {
@@ -1146,11 +1146,10 @@ func parseBoardStackup(raw []any, copperCount int) (*boardStackup, bool) {
 		return nil, false
 	}
 	type layerItem struct {
-		id      int
-		name    string
-		typ     string
-		net     string
-		enabled bool
+		id   int
+		name string
+		typ  string
+		net  string
 	}
 	seen := map[int]bool{}
 	var inner []layerItem
@@ -1172,56 +1171,47 @@ func parseBoardStackup(raw []any, copperCount int) (*boardStackup, bool) {
 		if typ == "" {
 			continue
 		}
-		if id != 1 && id != 2 && !(id >= 15 && id <= 44) {
+		if id != 1 && id != 2 && !(id >= 15 && id <= 46) {
 			continue
 		}
 		item := layerItem{id: id, name: asString(m["name"]), typ: typ, net: strings.TrimSpace(asString(m["net"]))}
-		if status, ok := asFloatOK(m["layerStatus"]); ok && (status == 1 || status == 2) {
-			item.enabled = true
+		status, known := asFloatOK(m["layerStatus"])
+		if !known || (status != 0 && status != 1 && status != 2) {
+			return nil, false
+		}
+		seen[id] = true
+		if status == 0 {
+			continue
 		}
 		if id == 1 {
 			item.typ = "TOP"
 			copyItem := item
 			top = &copyItem
-			seen[id] = true
 			continue
 		}
 		if id == 2 {
 			item.typ = "BOTTOM"
 			copyItem := item
 			bottom = &copyItem
-			seen[id] = true
 			continue
 		}
 		if item.typ != "SIGNAL" && item.typ != "PLANE" {
 			continue
 		}
 		inner = append(inner, item)
-		seen[id] = true
 	}
 	if top == nil || bottom == nil {
 		return nil, false
 	}
-	wantInner := copperCount - 2
-	if len(inner) < wantInner {
+	// Disabled slots are still present in the host table. Never substitute a
+	// lower-numbered slot when the declared count disagrees with that table.
+	if len(inner) != copperCount-2 {
 		return nil, false
 	}
 	sort.Slice(inner, func(i, j int) bool { return inner[i].id < inner[j].id })
-	selected := make([]layerItem, 0, wantInner)
-	for _, item := range inner {
-		if item.enabled {
-			selected = append(selected, item)
-		}
-	}
-	if len(selected) != wantInner {
-		selected = selected[:0]
-		for i := 0; i < wantInner; i++ {
-			selected = append(selected, inner[i])
-		}
-	}
 	layers := make([]boardStackupLayer, 0, copperCount)
 	layers = append(layers, boardStackupLayer{ID: top.id, Name: top.name, Type: "TOP"})
-	for i, item := range selected {
+	for i, item := range inner {
 		name := item.name
 		if name == "" {
 			name = fmt.Sprintf("Inner%d", i+1)
