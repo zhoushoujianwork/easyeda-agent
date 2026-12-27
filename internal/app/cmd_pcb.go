@@ -2801,7 +2801,7 @@ fit early. --dry-run previews the computed frame.`,
 	{
 		var net, rectCSV string
 		var pitch, hole, diameter, margin float64
-		var dryRun bool
+		var dryRun, avoidCopper bool
 		c := &cobra.Command{
 			Use:   "via-stitch",
 			Short: "Place a grid of net vias in a rectangle (thermal vias / GND stitching)",
@@ -2809,7 +2809,8 @@ fit early. --dry-run previews the computed frame.`,
 power-IC center pad (connect it down to the GND plane), or GND stitching that ties
 top & bottom pours together. --rect is "x0,y0,x1,y1" (mil, y-up); vias are inset by
 --margin from the rect edges. Run 'pcb pour-rebuild' afterwards so the planes reflow
-onto the new vias.`,
+onto the new vias. --avoid-copper reads the current board before filtering the grid.
+Use --dry-run to preview that same geometry check without placing any vias.`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb via-stitch --net GND --rect "2300,-1750,2500,-1550" --pitch 40
   easyeda pcb via-stitch --net GND --rect "0,-2600,3100,-400" --pitch 200 --dry-run`,
@@ -2828,8 +2829,8 @@ onto the new vias.`,
 				if y1 < y0 {
 					y0, y1 = y1, y0
 				}
-				if pitch <= 0 {
-					return fmt.Errorf("--pitch must be > 0")
+				if !allFinite(x0, y0, x1, y1, pitch, margin) || pitch <= 0 || margin < 0 {
+					return fmt.Errorf("rect and margin must be finite, pitch positive and margin nonnegative")
 				}
 				// Grid points, inset by margin, centered in the rect.
 				var pts [][2]float64
@@ -2843,23 +2844,56 @@ onto the new vias.`,
 				if len(pts) == 0 {
 					return fmt.Errorf("rect too small for --margin %.0f / --pitch %.0f (no via fits)", margin, pitch)
 				}
+				vHole, vDia := hole, diameter
+				originalCount := len(pts)
+				if avoidCopper {
+					snapshot, err := fetchBoardSnapshot(cfg, window, boardSnapshotOpts{withCopper: true, withRules: true})
+					if err != nil {
+						return fmt.Errorf("--avoid-copper: %w", err)
+					}
+					if snapshot.Rules == nil {
+						return fmt.Errorf("--avoid-copper requires measured via rules")
+					}
+					if vHole == 0 {
+						if !containsString(snapshot.Rules.Measured, pcbRuleFieldViaDrill) {
+							return fmt.Errorf("--avoid-copper requires a measured default drill or --hole")
+						}
+						vHole = snapshot.Rules.ViaDrillMil
+					}
+					if vDia == 0 {
+						if !containsString(snapshot.Rules.Measured, pcbRuleFieldViaDiameter) {
+							return fmt.Errorf("--avoid-copper requires a measured default outer diameter or --diameter")
+						}
+						vDia = snapshot.Rules.ViaDiameterMil
+					}
+					pts, err = filterViaStitchSites(snapshot, net, pts, pitch, vHole, vDia)
+					if err != nil {
+						return err
+					}
+				}
 				if dryRun {
+					out := map[string]any{"dryRun": true, "net": net, "count": len(pts), "pitch": pitch, "points": pts}
+					if avoidCopper {
+						out["skipped"] = originalCount - len(pts)
+					}
 					enc := json.NewEncoder(stdout)
 					enc.SetIndent("", "  ")
-					return enc.Encode(map[string]any{"dryRun": true, "net": net, "count": len(pts), "pitch": pitch, "points": pts})
+					return enc.Encode(out)
 				}
-				// Via sizes default to the board's live rule (JLCPCB fab: 2L 0.4/0.8mm,
-				// 4L 0.3/0.6mm); --hole/--diameter override. (#32)
-				vsRules, ruleErr := fetchPcbRules(cfg, window)
-				if ruleErr != nil {
-					return ruleErr
+				if avoidCopper && len(pts) == 0 {
+					return fmt.Errorf("--avoid-copper: no grid site clears the measured PCB geometry")
 				}
-				vHole, vDia := hole, diameter
-				if vHole == 0 {
-					vHole = vsRules.viaDrillMil
-				}
-				if vDia == 0 {
-					vDia = vsRules.viaDiameterMil
+				if !avoidCopper {
+					rules, err := fetchPcbRules(cfg, window)
+					if err != nil {
+						return err
+					}
+					if vHole == 0 {
+						vHole = rules.viaDrillMil
+					}
+					if vDia == 0 {
+						vDia = rules.viaDiameterMil
+					}
 				}
 				placed, failed := 0, 0
 				for _, p := range pts {
@@ -2878,7 +2912,11 @@ onto the new vias.`,
 				}
 				enc := json.NewEncoder(stdout)
 				enc.SetIndent("", "  ")
-				return enc.Encode(map[string]any{"ok": true, "net": net, "placed": placed, "failed": failed, "pitch": pitch})
+				out := map[string]any{"ok": true, "net": net, "placed": placed, "failed": failed, "pitch": pitch}
+				if avoidCopper {
+					out["skipped"] = originalCount - len(pts)
+				}
+				return enc.Encode(out)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "GND", "net to bind the vias to")
@@ -2888,6 +2926,7 @@ onto the new vias.`,
 		c.Flags().Float64Var(&hole, "hole", 0, "via hole diameter (mil; 0 = connector default 12)")
 		c.Flags().Float64Var(&diameter, "diameter", 0, "via outer diameter (mil; 0 = connector default 24)")
 		c.Flags().BoolVar(&dryRun, "dry-run", false, "print the via grid without placing")
+		c.Flags().BoolVar(&avoidCopper, "avoid-copper", false, "filter grid sites using measured two-layer PCB copper and keep-outs")
 		_ = c.MarkFlagRequired("rect")
 		pcb.AddCommand(c)
 	}
