@@ -16,7 +16,7 @@ func TestPairKeepsOtherRequestsExplicit(t *testing.T) {
 	target := NetSpec{Net: "NEW", Width: 6}
 	old := NetSpec{Net: "OLD", Width: 6}
 	requests := []NetSpec{{Net: "DEFER", Width: 6}, target}
-	r := probePair(b, requests, target, old, o.Rules, [route.NL]float64{1, 1, 1}, check.Limits{Clr: o.Rules.Clr, ClrTT: o.Rules.ClrTT, Edge: o.Rules.Edge, ViaD: o.Rules.ViaD}, time.Now().Add(o.Budget))
+	r := probePair(b, requests, target, old, o.Rules, [route.NL]float64{1, 1, 1}, check.Limits{Clr: o.Rules.Clr, ClrTT: o.Rules.ClrTT, Edge: o.Rules.Edge, ViaD: o.Rules.ViaD}, time.Now().Add(o.Budget), t.Logf)
 	if !reflect.DeepEqual(r.Gained, []string{"NEW"}) || !reflect.DeepEqual(r.Moved, []string{"OLD"}) || !reflect.DeepEqual(r.Failed, []string{"DEFER"}) || len(r.Plans) != 3 || !r.Plans[0].Failed || r.Plans[1].Failed || r.Plans[2].Failed || !reflect.DeepEqual(orig, b) {
 		t.Fatalf("%+v", r)
 	}
@@ -45,7 +45,7 @@ func TestPairRejectsWidthViolation(t *testing.T) {
 	b, o := crossing(60)
 	target := NetSpec{Net: "NEW", Width: 6}
 	limits := check.Limits{MinWidth: func(string) float64 { return 8 }}
-	r := probePair(b, []NetSpec{target}, target, NetSpec{Net: "OLD", Width: 6}, o.Rules, [route.NL]float64{1, 1, 1}, limits, time.Now().Add(o.Budget))
+	r := probePair(b, []NetSpec{target}, target, NetSpec{Net: "OLD", Width: 6}, o.Rules, [route.NL]float64{1, 1, 1}, limits, time.Now().Add(o.Budget), t.Logf)
 	if len(r.Violations) == 0 || len(r.Gained) != 0 || len(r.Plans) != 0 {
 		t.Fatalf("invalid candidate accepted: %+v", r)
 	}

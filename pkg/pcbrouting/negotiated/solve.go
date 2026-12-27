@@ -392,7 +392,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 							break
 						}
 						until := time.Now().Add(remaining / time.Duration(len(unlocked)-i))
-						candidate := probePair(full, specs, target, extra, opt.Rules, layerCost, limits, until)
+						candidate := probePair(full, specs, target, extra, opt.Rules, layerCost, limits, until, log)
 						log("pair %s + %s: gained %v, failed %v, violations %d\n", target.Net, n, candidate.Gained, candidate.Failed, len(candidate.Violations))
 						for _, lost := range candidate.Lost {
 							rejected[lost] = true

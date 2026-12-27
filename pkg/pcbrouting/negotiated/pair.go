@@ -44,7 +44,7 @@ func unlocks(full *board.Board, specs []NetSpec, extra NetSpec, rules route.Rule
 
 // probePair tests one request against one blocker. Other requests keep
 // their original copper and must remain explicit failures in the result.
-func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rules route.Rules, costs [route.NL]float64, limits check.Limits, deadline time.Time) Result {
+func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rules route.Rules, costs [route.NL]float64, limits check.Limits, deadline time.Time, log func(string, ...any)) Result {
 	b := full.Clone()
 	pair := []NetSpec{target, extra}
 	stripSpecs(b, pair)
@@ -55,6 +55,10 @@ func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rul
 		return Result{Failed: []string{extra.Net}, Lost: []string{extra.Net}}
 	}
 	if blocked[0] || !time.Now().Before(deadline) {
+		return Result{Failed: []string{target.Net}}
+	}
+	if route.PairViaConflict(p) {
+		log("skip %s + %s: required vias cannot meet %.2f mil centre spacing\n", target.Net, extra.Net, rules.ViaD+rules.Clr)
 		return Result{Failed: []string{target.Net}}
 	}
 	outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
