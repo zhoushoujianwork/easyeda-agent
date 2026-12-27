@@ -8,6 +8,7 @@ import (
 
 // Options tune the search. Zero values are replaced by defaults.
 type Options struct {
+	Blocked   []bool  // fixed-copper exclusions from BlockedPairs, in problem order
 	Iters     int     // negotiation iterations
 	ViaCost   float64 // cost of a via in grid steps
 	LayerCost [NL]float64
@@ -576,6 +577,9 @@ func Solve(p *Problem, o Options) ([]NetOut, Stats) {
 	nn := len(p.Nets)
 	s.nets = make([]netState, nn)
 	for i, in := range p.Nets {
+		if len(o.Blocked) == nn {
+			s.nets[i].dead = o.Blocked[i]
+		}
 		for _, pd := range in.Pads {
 			if pd.Virtual {
 				continue
@@ -739,7 +743,11 @@ func Solve(p *Problem, o Options) ([]NetOut, Stats) {
 	hardPass := func(skip int) {
 		for pass := 0; pass < 2; pass++ {
 			for i := 0; i < nn; i++ {
-				if !s.nets[i].failed || i == skip {
+				if late() {
+					st.TimedOut = true
+					return
+				}
+				if !s.nets[i].failed || i == skip || s.nets[i].dead {
 					continue
 				}
 				s.occupy(i, -1)
@@ -829,9 +837,12 @@ func Solve(p *Problem, o Options) ([]NetOut, Stats) {
 		f := -1
 		for k := 0; k < nn; k++ {
 			i := (k + round*7) % nn
-			if s.nets[i].failed && (f < 0 || rip[i] < rip[f]) {
+			if s.nets[i].failed && !s.nets[i].dead && (f < 0 || rip[i] < rip[f]) {
 				f = i
 			}
+		}
+		if f < 0 {
+			break
 		}
 		t := &s.nets[f]
 		s.occupy(f, -1)

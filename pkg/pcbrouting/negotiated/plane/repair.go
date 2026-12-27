@@ -2,6 +2,7 @@ package plane
 
 import (
 	"sort"
+	"time"
 
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting/negotiated/board"
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting/negotiated/route"
@@ -122,6 +123,9 @@ func Repair(b *board.Board, plans []route.PlanNet, fans []route.Fanout, rules ro
 		}
 		sort.Float64s(widths)
 		for _, w := range widths {
+			if !so.Deadline.IsZero() && !time.Now().Before(so.Deadline) {
+				break
+			}
 			nets := byWidth[w]
 			fb := b.Clone()
 			joins := map[string][]string{}

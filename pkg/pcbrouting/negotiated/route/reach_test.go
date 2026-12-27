@@ -23,4 +23,9 @@ func TestBlockedPairsNeedsViaBetweenLayers(t *testing.T) {
 	if blocked := route.BlockedPairs(p); !blocked[0] || blocked[1] {
 		t.Fatal(blocked)
 	}
+
+	outs, st := route.Solve(p, route.Options{Blocked: route.BlockedPairs(p), RipRounds: 10})
+	if !outs[0].Failed || outs[1].Failed || st.Iterations != 1 || st.Unrouted != 1 || len(outs[0].Paths) != 0 || len(outs[1].Paths) == 0 {
+		t.Fatalf("mixed reach: %+v %+v", outs, st)
+	}
 }
