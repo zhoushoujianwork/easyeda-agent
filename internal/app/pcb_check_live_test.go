@@ -27,6 +27,7 @@ func newClearanceCheckFixture(t *testing.T, foreignPadY float64, mutate ...func(
 		"pcb.via.list":        {"vias": []any{}},
 		"pcb.silk.list":       {"texts": []any{}},
 		"pcb.constraint.list": {"differentialPairs": []any{}},
+		"pcb.report":          {"nets": []any{}, "differentialPairs": []any{}, "equalLengthNetGroups": []any{}},
 		"pcb.drc.rules":       ceshiRuleResult(),
 		"pcb.fill.list":       {"fills": []any{}},
 		"pcb.outline.get":     {"bbox": map[string]any{"minX": -1000, "minY": -1000, "maxX": 1000, "maxY": 1000}},

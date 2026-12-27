@@ -673,6 +673,110 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   故内联 Go 为真值 + `fab-rules-jlcpcb.json` 文档镜像;精确值由块 `signals.track_width_mil` 声明覆盖
   (`improvements-sink-to-blocks`,消费待 block-apply)。
 
+### 仿真前启发式检查层（`pcb check` 默认开启高/中置信度子集）
+
+本层给出走线、回流、电源和热风险提示。它不改变 DFM 判定，也不能替代原生 DRC、信号完整性、电源完整性或热仿真。
+
+- **默认策略**：`pcb check` 默认运行本层，但只输出 **high / medium** 置信度的声明约束与几何检查：
+  已声明差分对/等长组、配置 `netDeclarations` 声明的 clock/high-speed/analog/high_current 网络、
+  真实铺铜几何覆盖检查。低置信度的名称启发式（时钟/高速名称、模拟电源、热提示）**默认不输出**，
+  通过 `--pre-sim-all` 或配置 `includeNameHeuristics:true` 开启；`--pre-sim=false` 可完全关闭本层。
+- **隔离与噪声**：输出独立 `report.preSim`（JSON，含 `includeNameHeuristics`、静态 `scope`、动态
+  `limitations`）与独立文本段；全部 INFO，不进入 DFM summary、不改变 `passed`、不阻塞 `--strict`。
+  文本无 finding 时只输出一行摘要（有动态限制时附加数量提示，详情在 JSON `limitations`）；静态边界只在 JSON `scope` 保留。
+  文本有 finding 时按规则+置信度分组（high 在前）：high 或单条组展开完整 evidence/suggestion，重复的
+  medium/low 组以紧凑单行列出并在组尾提示完整 evidence/suggestion 见 JSON `preSim.findings`；JSON 始终保留
+  全部完整 finding，不删减也不重排。
+- **按需请求**：`pcb.report` 仅在已声明约束/需要长度或 skew 的 `netDeclarations` 或名称启发式需要长度/skew 时调用；
+  `pcb.poured.list` 仅当存在 GND 铺铜边界时调用；内部 `gatherPcbCheckReport`（workflow gate/refine）
+  保持 DFM-only，不运行 preSim。`pcb.report` 与 constraints 同时不可用时合并为一条 limitation。
+- **设计声明自动接入**：`--spec` 中带 `block` 的模块会读取块库 `signals`，将支持的类型
+  （`analog_sensitive`/`high_current`/`clock`/`single_high_speed`/`diff_pair`）及 `track_width_mil`/
+  `max_via` 映射为同一份声明；板上有对应网络的才生效，未匹配网络/冲突/未知块写入 `limitations`；
+  显式 `--pre-sim-config netDeclarations` 覆盖块声明；网络名经 pads/tracks/vias 校验，不存在的声明
+  忽略并写入 `limitations`。
+- **复用现有数据/规则**：网络长度、差分对长度/skew、等长组 spread 来自 `pcb.report`；信号过孔到
+  最近 GND 过孔距离仍由 `return-via-far` 负责（已补 `category/source/confidence/suggestion/evidence`）；
+  全局电源轨去耦仍由 `decap-too-far`、未铺铜由 `power-not-poured`、宽度由 `width-under-spec` 负责。
+- **声明优先，名称猜测降级**：finding 带 `source`（`declared`/`geometry`/`name-heuristic`）、
+  `confidence`（`high`/`medium`/`low`）与量化 `evidence`；`netDeclarations` 支持
+  `type`（`analog_sensitive|high_current|clock|single_high_speed|diff_pair`）及可选
+  `currentA`/`trackWidthMil`/`maxLengthMil`/`maxVias`/`pairWith`，声明项进入默认子集并覆盖相应预算。
+  `maxVias:0` 是明确的零换层预算（省略才用全局 `maxLayerTransitions`）；`diff_pair` 配 `pairWith`
+  可显式声明配对（否则仍来自 `pcb.constraint.list`/`pcb.report`）。`high_current` 未声明
+  `trackWidthMil` 时用 `currentA` 按 IPC-2221 推导所需线宽（采用配置的 `currentCopperThicknessOz`，
+  默认 1oz，与 `currentMaxTempRiseC`，默认 10°C；区分外层/内层；可用
+  `currentOuterCopperThicknessOz`/`currentInnerCopperThicknessOz` 分别覆盖，0/省略继承
+  `currentCopperThicknessOz`）；显式 `trackWidthMil` 优先；`analog_sensitive` 的 `currentA` 仍仅作证据记录。
+- **未知不当通过，盲 PLANE 按层降级**：参考层连续性与热“无铺铜”判断要求已回读的铜层叠顺序、
+  铺铜/内电层清点；盲 PLANE（重载后 PLANE 网络不可见 #110）不再整项跳过，而是只跳过自身在盲层
+  或相邻层含盲 PLANE 的回流路径（证据记 `blindPlaneSkippedPaths`/`blindPlaneSkippedLayers`），
+  其余已知参考层继续精确求交；层叠顺序未证明或铺铜读取失败仍整体跳过并写入
+  `preSim.limitations`，不猜测。
+
+规则：
+- `critical-net-length`（`si`）：已声明差分对 `|lenP−lenN|` > `maxDiffSkewMil`、差分对成员长度/换层超预算、
+  已声明等长组 spread 超预算（`declared`）；配置声明的 `clock`/`single_high_speed`/`diff_pair` 网络长度/
+  换层超预算（`declared`，有声明 `maxLengthMil` 时 high，否则 medium）；名称启发式识别的时钟/高速网络
+  长度或换层超预算（`name-heuristic`，低置信度；收窄 token，不含宽泛 DP/DM/TX/RX/SCL，仅启用名称启发式时）。
+- `return-path-risk`（`return-path`）：用真实 materialized GND 填充多边形（`pcb.poured.list`）做
+  **精确区间求交**（直走线按线段、弧线按 connector 展平的弧折线；取中心线、±width/4、±width/2 共
+  5 条偏移线，segment 复用一次局部坐标变换与按偏移复用的 scratch 列表，避免每段重复分配；仅当中心线与 ≥3/5 偏移线均覆盖该区间才算覆盖，避免
+  贴边微小越界误报同时不把窄条上的走线判为覆盖）；大填充（≥2048 边）构建 64×64 边网格索引，按
+  查询框取候选边并以 winding 数确定起线内/外，避免对每段扫描全部边。未覆盖区间按 net+layer 建几何
+  连通图：端点 0.05mil 容差吸附、端点落在线段内部形成 T 接分割、分支按最长简单路径合并（树取直径，
+  小环用有界遍历），避免分段走线低估连续缺口。参考模式由 `referenceModel` 配置：
+  `adjacent`（默认，仅紧邻上下铜层）、`adjacent-coplanar`（紧邻层 + 同层 GND 铺铜在
+  `coplanarMaxGapMil` 默认 20mil 内，按 ±(half+gap/2)、±(half+gap) 探针判定）、`nearest-plane`
+  （所有其他 GND 参考层穿透空洞 + 同层共面；间距/优化语义见 `scope`）；可选
+  `referenceNets` 按精确网名（大小写不敏感）过滤允许的 GND-like 参考网。
+  预仿真沿用含 `gnd` 的地网规则，额外精确匹配 `VSS`、`AVSS`、`DVSS`、`VSSA`、`VSSD`。新增别名仅用于预仿真，铺铜和布线规则保持原样。
+  `netReferenceDomains` 可按信号网或 `*` 通配模式覆盖参考域（如
+  `{"EL_CH*":["AGND"],"SIG":["GND"]}`；大小写不敏感，精确网名优先于通配，多个通配命中时取
+  字面部分最长者再按字典序；键/模式不匹配板网写入 limitation 并忽略）。证据新增
+  `gndFillNets`/`gndPlaneNets`/`referenceModel`/`referenceNetScope`（配置过滤或按网域时附
+  `referenceNets`，按网域时附命中的 `referenceDomainKey`），回退证据附 `gndReferenceNets`。已知 GND PLANE 层视为连续参考（**负片内电层
+  空洞未由 API 暴露、不采样**，写入 `scope`）；盲 PLANE 所在层或相邻层含盲 PLANE 的路径跳过并
+  记录 `blindPlaneSkippedPaths`/`blindPlaneSkippedLayers` 与 limitation，其他已知参考层仍求交
+  （`nearest-plane` 会从候选参考层剔除盲层，仍跳过自身/紧邻盲层的路径）；只有连续
+  未覆盖长度达到 `minReferenceGapMil`（默认 100mil）或完全无相邻 GND 且跨层时报告（真实跨分割/缺口
+  `geometry`，有填充覆盖层可测时 high，否则 medium）。填充几何不可用时降级为层叠顺序+层存在性判断，
+  并在 `limitations` 明示未检测内部缺口。证据带 `coverageModel=exact-interval-intersection`；
+  `widthOffsets` 说明 5 偏移判定；离线/回退长度汇总包含展平弧长（`track+arc-sum`）。`coverageStepMil`
+  仅为旧配置兼容键保留，解析后完全忽略（无默认值、不做正值校验）。`return-via-far` 继续单独负责
+  过孔到地孔距离；`pcb.via.list` 不含层跨度，换层过孔缝合不在本层判定。
+- `power-noise-risk`（`power-noise`）：配置/块声明的 `analog_sensitive` 网络默认输出（`declared`，
+  有 `trackWidthMil`/`maxLengthMil` 声明时 high 否则 medium）；名称启发式非 global 模拟电源轨仅在启用
+  名称启发式时输出（`name-heuristic/low`）。检查去耦电容距同轨模拟 IC 引脚超过 `pcbDecapMaxMil`
+  预算、缺 C*/GND 去耦、走线过长/细于宽度预算、缺铺铜；声明 `currentA` 仅记入 evidence；global 模拟轨
+  去耦交回 `decap-too-far`，不重复输出。
+- `thermal-risk`（`thermal`）：配置/块声明的 `high_current` 网络默认输出（`declared`，声明
+  `trackWidthMil` 时 high 且即使有铺铜也检查该线宽；仅声明 `type` 时 medium；仅声明 `currentA` 时用
+  IPC-2221 推导线宽、medium，并记录 `assumedCurrentDeclared`/`currentA`/外层与内层所需宽度/
+  `currentCopperThicknessOz`/`outerCopperThicknessOz`/`innerCopperThicknessOz`/温升与公式）；名称启发式显式输入电源轨（VBUS/VIN/VBAT/VSYS/≥9V）仅在启用名称启发式时
+  输出（`name-heuristic/low`），要求无同网铺铜/内电层可见。线宽预算优先级：声明 `trackWidthMil` >
+  `currentA` IPC-2221（仅无显式宽度）> `highCurrentWidthScale × high-current 规范`；无铺铜清单时跳过。
+- **离线校准**使用[四块板的七组基线](../internal/app/testdata/presim-calibration/README.md)，
+  覆盖默认模式 87 条和其他参考配置 57 条。人工结论来自 #551 的贡献者，自动回放只核对几何和预期提示。
+  `pcb.line.list` 在精确读取前保留原始弧线扫角，端点与线宽仍用精确值。
+- **暂不判断**：过孔密度簇；过孔/换层缝合（`pcb.via.list` 无层跨度，`return-via-far` 仅覆盖过孔到地孔
+  距离）；负片内电层空洞（API 未暴露负片 void）；默认 `adjacent` 不计同层共面 GND 参考（仅在 `adjacent-coplanar`/`nearest-plane` opt-in 模式计入，默认保持以维持四块默认夹具 87 条已签字基线）；功率器件周围
+  铜面积/散热过孔是否足够（缺可信电流/热模型，推迟）。
+
+配置：`--pre-sim-config <json>` 可覆盖阈值、`disabledRules`（上述四个规则名）、`includeNameHeuristics`
+（默认 false）、`netDeclarations`（`type` + 可选 `currentA`/`trackWidthMil`/`maxLengthMil`/`maxVias`/
+`pairWith`）、`currentCopperThicknessOz`、`currentOuterCopperThicknessOz`、
+`currentInnerCopperThicknessOz`、`currentMaxTempRiseC`、`minReferenceGapMil`、`referenceModel`
+（`adjacent`/`adjacent-coplanar`/`nearest-plane`）、`coplanarMaxGapMil`（正值）、`referenceNets`
+（地网或上述五个精确别名）、`netReferenceDomains`（信号网或 `*` 通配模式→非空 GND-like 参考网列表；精确网名优先，通配取最具体）；板网络校验清单含 pads/tracks/arcs/vias；`coverageStepMil` 仅为旧配置兼容键保留，解析后完全忽略（无默认值、
+不做正值校验）。未知字段/未知规则名/未知声明类型（`rf` 等不支持类型拒绝）/非正值（分侧铜厚可
+省略或 0 继承基础铜厚，负值拒绝）、`pairWith` 非 `diff_pair` 或自配、负值 `maxVias`、无效
+`referenceModel`/`coplanarMaxGapMil`/`referenceNets` 直接报错（`netReferenceDomains` 键为空/参考网列表为空或非 GND-like 亦拒绝）。典型字段：
+`maxClockLengthMil`、`maxHighSpeedLengthMil`、`maxDiffLengthMil`、`maxDiffSkewMil`、
+`maxEqualLengthSpreadMil`、`maxLayerTransitions`、`decapMaxMil`、`analogRailMaxLengthMil`、
+`highCurrentWidthScale`、`thermalMinNarrowLengthMil`、`currentCopperThicknessOz`、
+`currentOuterCopperThicknessOz`、`currentInnerCopperThicknessOz`、`currentMaxTempRiseC`。
+
 ### 网感知(net-aware) vs 几何(geometric)—— 本项目的核心决策二分
 | | 依据 | 例子(连接器分组选边) |
 |---|---|---|

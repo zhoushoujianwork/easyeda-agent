@@ -112,7 +112,7 @@ The `easyeda-agent` engine, Skill and MCP stay open source under [MIT](LICENSE).
 | **Schematic cleanup** | Read the full connectivity graph, check floating pins, shorts, cross-sheet nets and designators, re-layout by module |
 | **Part standardization** | Replace non-standard parts by LCSC C number while keeping designators, positions and PCB identity |
 | **PCB placement and routing** | Module-aware placement, `pcb tidy` overlap clean-up, rule-aware routing with layer-change vias, 4-layer power planes, antenna keepouts |
-| **Routing quality checks** | `pcb check` finds tiny segments, long diagonals, T-junctions, traces through parts and distant return vias that DRC ignores |
+| **Routing quality checks** | `pcb check` finds tiny segments, long diagonals, T-junctions, traces through parts and distant return vias that DRC ignores. A separate report flags potential length, return-path, power and thermal issues. Use `--pre-sim-all` to include lower-confidence hints based on net names. |
 | **Silkscreen and delivery** | Label avoidance, board notes and logos; BOM, netlist, fabrication files, screenshots and audit logs |
 | **Proven circuit blocks** | Reuse CH340, ESP32 auto-download, USB hub and buck blocks with placement, wiring and reconciliation |
 

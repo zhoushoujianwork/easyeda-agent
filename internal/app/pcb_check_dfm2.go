@@ -143,10 +143,19 @@ func findDecapTooFar(pads []pcbPadP) []pcbCheckFinding {
 		}
 		at := h.At
 		out = append(out, pcbCheckFinding{
-			Type: "decap-too-far", Level: "WARN", Net: h.Net, Designator: h.Designator,
-			At: &at,
+			Type: "decap-too-far", Level: "WARN", Category: "power-noise", Net: h.Net, Designator: h.Designator,
+			At:         &at,
+			Source:     "geometry",
+			Confidence: "high",
 			Message: fmt.Sprintf("decoupling cap %s sits %.0fmil (%.1fmm) from the nearest %s pin %s — a decap must hug its IC (≤%.0fmil / %.2fmm)%s",
 				h.Designator, h.Dist, h.Dist*0.0254, h.Net, h.PinRef, pcbDecapMaxMil, pcbDecapMaxMil*0.0254, docRule("3.1", "去耦电容紧贴IC")),
+			Suggestion: fmt.Sprintf("把去耦电容 %s 移近 %s 的 %s 引脚（≤%.0fmil），电源/地两端走短而宽，地端就近打过孔到完整地平面；修改后重跑 pcb check 与 pcb drc", h.Designator, h.Net, h.PinRef, pcbDecapMaxMil),
+			Evidence: map[string]any{
+				"distanceMil": h.Dist,
+				"budgetMil":   pcbDecapMaxMil,
+				"cap":         h.Designator,
+				"pinRef":      h.PinRef,
+			},
 		})
 	}
 	return out
