@@ -1,6 +1,10 @@
 package app
 
-import "testing"
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+)
 
 func TestViaStitchFiltersArcAndRefusesUnknownGeometry(t *testing.T) {
 	_, snap := escapeFixture()
@@ -18,5 +22,34 @@ func TestViaStitchFiltersArcAndRefusesUnknownGeometry(t *testing.T) {
 	snap.Copper.ArcsAvailable = nil
 	if _, err := filterViaStitchSites(snap, "GND", points, 50, 8, 16); err == nil {
 		t.Fatal("unknown arc inventory should stop placement")
+	}
+}
+
+func TestViaStitchDryRunReadsLiveLayerCount(t *testing.T) {
+	layersRead := false
+	cfg := captureFixture(t, func(action string, response map[string]any) {
+		switch action {
+		case "pcb.layers.list":
+			layersRead = true
+		case "pcb.outline.get":
+			response["result"] = map[string]any{"points": [][]float64{{0, 0}, {300, 0}, {300, 300}, {0, 300}}}
+		case "pcb.drc.rules":
+			response["result"] = ceshiRuleResult()
+		case "pcb.via.create":
+			t.Error("dry run must not create a via")
+		}
+	})
+	var stdout, stderr bytes.Buffer
+	cmd := newPcbCmd(cfg, &stdout, &stderr)
+	cmd.SetArgs([]string{"via-stitch", "--window", "window", "--rect", "50,50,150,150", "--pitch", "100", "--avoid-copper", "--dry-run"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var report struct {
+		Count  int
+		DryRun bool
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || !layersRead || !report.DryRun || report.Count != 4 {
+		t.Fatalf("layerRead=%t report=%s error=%v", layersRead, stdout.String(), err)
 	}
 }
