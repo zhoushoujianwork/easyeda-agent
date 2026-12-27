@@ -149,3 +149,43 @@ func TestBoardSnapshotSemanticHashIgnoresRecomputedPourFills(t *testing.T) {
 		t.Fatal("a pour definition change must change the semantic hash")
 	}
 }
+
+func TestBoardSnapshotSemanticHashIgnoresUnorderedObjectOrder(t *testing.T) {
+	c1 := lpComp("c1", "C1", 10, 10, 0, lpBBox(0, 0, 20, 20),
+		boardPad{ID: "p1a", Number: "1", Net: "GND", Layer: 1, X: 5, Y: 10},
+		boardPad{ID: "p1b", Number: "2", Net: "+3V3", Layer: 1, X: 15, Y: 10})
+	c2 := lpComp("c2", "C2", 30, 10, 0, lpBBox(20, 0, 40, 20))
+	line := func(id string, net string, x1, y1, x2, y2 float64) map[string]any {
+		return map[string]any{"primitiveId": id, "net": net, "layer": 1.0, "lineWidth": 10.0,
+			"startX": x1, "startY": y1, "endX": x2, "endY": y2}
+	}
+	a := lpSnapshot(c1, c2)
+	a.Silk = []pcbSilkText{{ID: "s1", Kind: "free", Text: "A"}, {ID: "s2", Kind: "free", Text: "B"}}
+	a.Copper = &boardCopperSnapshot{
+		Lines: []any{line("l1", "GND", 0, 0, 10, 0), line("l2", "+3V3", 0, 5, 10, 5)},
+		Vias:  []any{map[string]any{"primitiveId": "v1", "net": "GND", "x": 2.0, "y": 2.0}, map[string]any{"primitiveId": "v2", "net": "GND", "x": 8.0, "y": 8.0}},
+	}
+	b := lpSnapshot(c2, c1)
+	b.Silk = []pcbSilkText{{ID: "s2", Kind: "free", Text: "B"}, {ID: "s1", Kind: "free", Text: "A"}}
+	b.Copper = &boardCopperSnapshot{
+		Lines: []any{line("l2", "+3V3", 0, 5, 10, 5), line("l1", "GND", 0, 0, 10, 0)},
+		Vias:  []any{map[string]any{"primitiveId": "v2", "net": "GND", "x": 8.0, "y": 8.0}, map[string]any{"primitiveId": "v1", "net": "GND", "x": 2.0, "y": 2.0}},
+	}
+	// Reverse pad order on the first component as well.
+	b.Components[1].Pads[0], b.Components[1].Pads[1] = b.Components[1].Pads[1], b.Components[1].Pads[0]
+	ha, err := boardSnapshotSemanticSHA256(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hb, err := boardSnapshotSemanticSHA256(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ha != hb {
+		t.Fatalf("object order changed semantic hash: %s != %s", ha, hb)
+	}
+	b.Components[1].Pads[0].X += 0.01
+	if hc, _ := boardSnapshotSemanticSHA256(b); hc == hb {
+		t.Fatal("pad geometry change did not change semantic hash")
+	}
+}

@@ -202,3 +202,25 @@ func TestStackupSkipsDisabledSlotsAndOrdersEnabledLayers(t *testing.T) {
 		t.Fatal("three-layer count ignored extra enabled layer")
 	}
 }
+
+func TestBoardSnapshotToModelAcceptsVerifiedLegacyHash(t *testing.T) {
+	snap := fourLayerStackupSnapshot(t)
+	snap.Partial = []string{"z", "a"}
+	legacy, err := hashBoardSnapshot(&snap, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := boardSnapshotSemanticSHA256(&snap)
+	if err != nil || current == legacy {
+		t.Fatalf("test requires a changed hash, current=%s legacy=%s err=%v", current, legacy, err)
+	}
+	snap.SemanticSHA256 = legacy
+	board, err := boardSnapshotToModel(&snap)
+	if err != nil || board.SemanticHash != legacy {
+		t.Fatalf("legacy identity lost: %v %q", err, board.SemanticHash)
+	}
+	snap.Partial[0] = "changed"
+	if _, err := boardSnapshotToModel(&snap); err == nil {
+		t.Fatal("modified legacy snapshot was accepted")
+	}
+}
