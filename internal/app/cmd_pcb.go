@@ -2847,7 +2847,7 @@ Use --dry-run to preview that same geometry check without placing any vias.`,
 				vHole, vDia := hole, diameter
 				originalCount := len(pts)
 				if avoidCopper {
-					snapshot, err := fetchBoardSnapshot(cfg, window, boardSnapshotOpts{withCopper: true, withRules: true})
+					snapshot, err := fetchBoardSnapshot(cfg, window, boardSnapshotOpts{withCopper: true, withRules: true, withLayers: true})
 					if err != nil {
 						return fmt.Errorf("--avoid-copper: %w", err)
 					}
