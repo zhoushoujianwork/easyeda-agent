@@ -30,7 +30,7 @@
 
 多条普通信号互相挡路时，先取新鲜的 `pcb dump --include-copper`，再用 `easyeda pcb route batch --board board.json --net PA2 --net PA3 --width 6 --out candidate.json`。网络和线宽（mil）换成本板实测值。每个 `--net` 会在候选中替换整网。先固定其余铜；有明确可动范围才逐项加 `--movable PA1`。避开已锁定铜、差分对、晶振、电源与地。每次使用新的输出路径。
 
-核对 JSON 中的 `failed`、`lost`、`violations` 和 `planWritten`。不完整时回查阻挡或调整布局，不能套用上次的文件。只有完整候选可进入 `pcb plan-apply --dry-run`，另核对板版本、网络、线宽、过孔尺寸和回流，按当前授权写入。保存重载后复查原生 DRC、未布网络与既有铜。离线候选不代表工程通过。
+核对 JSON 中的 `failed`、`lost`、`violations` 和 `planWritten`。`rejectedLosses` 列出求解时曾因旧网无法恢复而丢弃的试算所涉及的旧网，不表示工程已断线。不完整时回查阻挡或调整布局，不能套用上次的文件。只有完整候选可进入 `pcb plan-apply --dry-run`，另核对板版本、网络、线宽、过孔尺寸和回流，按当前授权写入。保存重载后复查原生 DRC、未布网络与既有铜。离线候选不代表工程通过。
 
 ### 离线寻路（单层或经过孔换层）与独立复验
 

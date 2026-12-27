@@ -83,7 +83,7 @@ func newPCBRouteBatchCmd(stdout, stderr io.Writer) *cobra.Command {
 				}
 				status = "candidate"
 			}
-			summary := map[string]any{"status": status, "boardSha256": sha256String(raw), "requested": len(nets), "routedRequested": res.Gained, "moved": res.Moved, "lost": res.Lost, "failed": res.Failed, "violations": res.Violations, "timedOut": res.TimedOut, "planWritten": complete, "nativeDRC": "not-run"}
+			summary := map[string]any{"status": status, "boardSha256": sha256String(raw), "requested": len(nets), "routedRequested": res.Gained, "moved": res.Moved, "lost": res.Lost, "rejectedLosses": res.RejectedLosses, "failed": res.Failed, "violations": res.Violations, "timedOut": res.TimedOut, "planWritten": complete, "nativeDRC": "not-run"}
 			if err := json.NewEncoder(stdout).Encode(summary); err != nil {
 				return err
 			}
