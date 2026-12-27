@@ -160,7 +160,9 @@ func boardSnapshotToJlcDfmInput(snap *boardSnapshot) (jlcdfm.BoardInput, error) 
 			hole := pcbPadHoleGeometry(p)
 			drillMM := 0.0
 			drillKnown := false
-			if hole != nil && hole.Status == "known" && hole.DiameterMil > 0 {
+			// 焊环模型以短边减孔径，只适用于规则焊盘上的居中圆钻。槽孔不能忽略长轴。
+			regularLand := shape.Shape == "RECT" || shape.Shape == "ELLIPSE" || shape.Shape == "OVAL"
+			if regularLand && hole != nil && hole.Status == "available" && hole.Kind == "ROUND" && hole.DiameterMil > 0 {
 				drillMM = hole.DiameterMil * mmPerMil
 				drillKnown = true
 			}
