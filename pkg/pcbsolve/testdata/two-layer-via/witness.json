@@ -1,0 +1,14 @@
+[
+  {
+    "demandId": "a",
+    "routes": [
+      {"id": "a/entry", "net": "A", "layer": 1, "width": 4, "points": [[30, 80], [60, 80]]},
+      {"id": "a/middle", "net": "A", "layer": 2, "width": 4, "points": [[60, 80], [240, 80]]},
+      {"id": "a/exit", "net": "A", "layer": 1, "width": 4, "points": [[240, 80], [270, 80]]}
+    ],
+    "vias": [
+      {"id": "a/via-1", "net": "A", "at": [60, 80], "diameter": 16, "drill": 8, "fromLayer": 1, "toLayer": 2},
+      {"id": "a/via-2", "net": "A", "at": [240, 80], "diameter": 16, "drill": 8, "fromLayer": 2, "toLayer": 1}
+    ]
+  }
+]

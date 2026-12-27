@@ -29,8 +29,8 @@
 | 分区规划 | `pcb floorplan` / `pcb zones` | S0 spec 驱动的有序带切分(只读)+ 分区认领 |
 | 分档记录 | `pcb stage confirm-tier 1-4` / `set-assembly` | 兼容保留孔→边缘件→主芯片+RF→卫星的历史记录；不决定后续动作能否执行 |
 | 布局检查 | `pcb layout-lint` | 报告重叠/紧间距/可布性(飞线 MST+交叉)/手焊可达性(no-access)的具体事实 |
-| 二层协同求解 | `pcb layout solve/check/render` | 纯离线：从完整 board dump 与参数请求生成/独立复验/渲染布局+共同路由候选；solve 输出基线、失败尝试、候选的整板与自动聚焦局部 SVG；固定装配面，支持 TOP/BOTTOM 与最多两个过孔；可用 `--apply-project/--apply-doc` 输出绑定目标工程/文档的 layout-only playbook，执行前仍须 fresh dump 核对候选来源哈希；本命令本身不写 EDA |
-| 求解案例统一评价(A1) | `pcb layout eval --cases <案例目录> --out <报告.json> [--case <名称>]` | 纯离线逐例比较：读取 `board.json`/`request.json`/`expect.json` 与可选 `witness.json`，报告 solve 状态、候选指标、生产独立 `Check` 结论和独立 witness 判定；witness 校验不调用 `Solve`/`Check`/`CheckJoint`， multilayer/过孔等未覆盖规则明确标 `unsupported`；`make pcb-solver-eval` 跑仓库案例。通过不表示全局最优或现场验收 |
+| 多协同求解 | `pcb layout solve/check/render` | 纯离线：从完整 board dump 与参数请求生成/独立复验/渲染布局+共同路由候选；solve 输出基线、失败尝试、候选的整板与自动聚焦局部 SVG；固定装配面，支持 2–4 个已声明铜层、signal 内层、贯穿孔与同网平面连接目标；可用 `--apply-project/--apply-doc` 输出绑定目标工程/文档的 layout-only playbook，执行前仍须 fresh dump 核对候选来源哈希；本命令本身不写 EDA |
+| 求解案例统一评价(A1) | `pcb layout eval --cases <案例目录> --out <报告.json> [--case <名称>]` | 纯离线逐例比较：读取 `board.json`/`request.json`/`expect.json` 与可选 `witness.json`，报告 solve 状态、候选指标、生产独立 `Check` 结论和独立 witness 判定；witness 校验不调用 `Solve`/`Check`/`CheckJoint`，独立覆盖 2–4 层贯穿孔路径的跨度、预算、分段连续性、逐层合法性与异网净距；平面/填充 stitch、回流、精确焊盘形状等未覆盖规则逐项标 `unsupported`；`make pcb-solver-eval` 跑仓库案例。通过不表示全局最优或现场验收 |
 | 摆放模拟(离线) | `pcb layout simulate --board dump.json [--poses poses.json] [--owners owners.json] [--keep-unmoved] [--anchor U5] [--exclude-main U1] --out sim.json` | 手动摆好主芯片/连接器/天线(poses)后,按 `pcb auto-place` 同一规划器(v2 + RF 链)重排卫星,输出每个件的最终位姿、ratsnest、交叉数、拥挤峰值与问题清单;纯本地,不连接 EasyEDA;见下节 |
 | 布局质量分 | `pcb layout-score` | 九维 0-100+逐器件归因(partition/flow-order/edge-io/protection/tidy/compact/rf/routable/clearance),blocking 一票否决;`--part` 器件聚焦视角;金标准五真板校准(`make layout-calibrate`) |
 | 一键整理布局 | `pcb tidy` | 按完整包络推开重叠、留 0.5mm 焊接间距、收紧小件；默认只出方案，`--apply` 写入后回读复核，变坏回滚 |
@@ -75,11 +75,14 @@
 已被旧锁定写坏的孔用 `pcb via-modify --id <pid> --hole <精确值> --diameter <精确值>` 修复。
 不要把 24/12 当作 24.0199/12.01 的真实落盘尺寸。
 
-二层请求可在 `layout.groups[]` 中添加 `translationSearch: {"step":10,"maxDistance":80}`（mil）；
+请求可在 `layout.groups[]` 中添加 `translationSearch: {"step":10,"maxDistance":80}`（mil）；
 这会按实际冲突动态搜索让位位置，旧 `offsets` 继续兼容。自动移动组的全部外部网络必须由
 `routing.demands` 连成完整连接图；缺失时拒绝输入。输出含 `attempts[].conflicts`、失败时的
-`partialRoutes`、合法候选的 `reservations`。它们是通道规划，layout Apply 只写器件位置；
-已有外部铜的断连、未声明变换及被篡改的预留由 `check` 拒绝。
+`partialRoutes`、合法候选的 `reservations` 与独立 `Check` 结果。它们是通道规划，layout Apply
+只写器件位置；已有外部铜的断连、未声明变换及被篡改的预留由 `check` 拒绝。可选
+`"placementSeed":"congestion"` 会把同一批有限初始候选按简化通道估计重排（默认/`movement`
+保持冻结的最小移动排序；估计只引导顺序，报告记录 `placementSeed` 与 `placementEstimates`，
+不排除合法候选或替代精确检查）。
 
 ### 4. 铺铜与平面
 
@@ -109,7 +112,7 @@ PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令�
 |---|---|---|
 | 叠层 | `pcb stackup` | 2–32 铜层 + 内层类型(信号↔内电层) |
 | 规则 | `pcb drc-rules` / `drc-rules-set --from` / `net-class list/create` / `net-classes` | 完整规则与真实 EasyEDA 网络类可写入、回读和失败回滚；复数 `net-classes` 是路由器的启发式线宽表，不能冒充持久化网络类 |
-| 检查 | `pcb drc` / `pcb check` / `pcb net-path` | 官方 DRC + 重建的逐项检查 + 指定焊盘间的只读铜路径证据；dangling pad anchor 按 shape/rotation，legacy 尺寸只用保守几何并在 `limitations` 说明(报错带 `[规范 §N]` 指向手册章节) |
+| 检查 | `pcb drc` / `pcb check` / `pcb dfm` / `pcb net-path` | 官方 DRC + 重建的逐项检查 + 嘉立创下单前 PCB/SMT 工艺 DFM 体检（支持 `--from` 离线快照或实时板级回读，`--material`/`--smt`/`--same-net-pad-spacing`，缺测报 `unknown`/`incomplete`） + 指定焊盘间的只读铜路径证据；dangling pad anchor 按 shape/rotation，legacy 尺寸只用保守几何并在 `limitations` 说明(报错带 `[规范 §N]` 指向手册章节) |
 | 历史流程记录 | `workflow status/advance` | 兼容读取/记录 `outline_confirmed`、`pre_route_passed`、`post_route_checked`；typed action 不再据此拒绝执行 |
 
 ## 二、待支持 / 路线
@@ -120,7 +123,7 @@ PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令�
 4. **2D/3D 渲染切换 `pcb view-mode`**(#169):snapshot 前确定性选视图。
 5. **受控阻抗**:平台墙(叠层 Er/介质厚读不到);网长可读,等长/skew 报告可做。
 6. **泪滴**:无 typed API,文档源注入路径未验证。
-7. **四层联合求解**：公共层叠模型已表达有序 signal/plane 和 plane net；旧 dump 只有层数时不推断内层角色。内层平面、跨层过孔与回流共同求解留待下一阶段。
+7. **六层/平面回流联合求解**：2–4 层有序 signal/plane、内层 signal 直达、贯穿孔跨层和同网平面连接目标已离线支持；旧 dump 只有层数时不推断内层角色。六层及以上、平面反焊盘/跨岛连通、回流、盲埋孔和阻抗/差分等留待后续任务。
 
 ---
 

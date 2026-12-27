@@ -3957,16 +3957,40 @@ async function replaceMovedWireLabel(
 		if (existing.length === 1 && visibleAtTarget(existing[0])) {
 			return { verified: true, label: { primitiveId: existing[0].getState_PrimitiveId(), recreatedByHost: true } };
 		}
+		// wire.create(…, net) can attach its own Name (often hidden, at the wire
+		// midpoint). Creating another label beside it left two visible Names of
+		// the same net after save/reload (#516): reuse the host's Name instead.
+		if (existing.length > 1) {
+			return { verified: false, error: `Recreated wire already carries ${existing.length} Name attributes of "${want.net}" (${existing.map(a => a.getState_PrimitiveId()).join(', ')}); refusing to add another.` };
+		}
+		if (existing.length === 1) {
+			const id = existing[0].getState_PrimitiveId();
+			let modifyError: string | undefined;
+			try {
+				const ack = await eda.sch_PrimitiveAttribute.modify(id, { x: want.x, y: want.y, valueVisible: true });
+				if (!ack) modifyError = 'modify returned no attribute; the write may have applied';
+			}
+			catch (err) { modifyError = `modify failed; the write may have applied: ${describeThrown(err)}`; }
+			const after = await namesOnWire();
+			if (after.length === 1 && after[0].getState_PrimitiveId() === id && visibleAtTarget(after[0])) {
+				return { verified: true, label: { primitiveId: id, reusedHostName: true } };
+			}
+			return { verified: false, error: `Host Name ${id} on the recreated wire was not proven at (${want.x},${want.y}) and visible (found ${after.length} Name of "${want.net}")${modifyError ? `: ${modifyError}` : ''}.` };
+		}
 		const placed = await createVerifiedNetLabel(want.x, want.y, want.net, wireId);
 		const r = placed.result as Record<string, unknown>;
-		if (r.verified === true) return { verified: true, label: { primitiveId: r.primitiveId } };
 		// No NEW attribute: the host may have updated the wire's existing Name in
-		// place. Only a single visible Name of this net at the target counts.
+		// place. Either way only a single visible Name of this net at the target
+		// counts; a second Name is a duplicate, not a success (#516).
 		const after = await namesOnWire();
 		if (after.length === 1 && visibleAtTarget(after[0])) {
-			return { verified: true, label: { primitiveId: after[0].getState_PrimitiveId(), updatedInPlace: true } };
+			const createdNew = r.verified === true && after[0].getState_PrimitiveId() === r.primitiveId;
+			return { verified: true, label: createdNew ? { primitiveId: r.primitiveId } : { primitiveId: after[0].getState_PrimitiveId(), updatedInPlace: true } };
 		}
-		return { verified: false, error: r.error };
+		if (after.length > 1) {
+			return { verified: false, error: `Recreated wire now carries ${after.length} Name attributes of "${want.net}" (${after.map(a => a.getState_PrimitiveId()).join(', ')}); expected exactly one visible at (${want.x},${want.y}).` };
+		}
+		return { verified: false, error: r.error ?? `Name "${want.net}" was not proven visible at (${want.x},${want.y}) (found ${after.length}).` };
 	}
 	catch (err) {
 		return { verified: false, error: describeThrown(err) };

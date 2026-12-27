@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "layout": {
+    "groups": [],
+    "fixedRefs": [
+      "U1",
+      "J1"
+    ],
+    "minGap": 5,
+    "maxStates": 10,
+    "maxCandidates": 1
+  },
+  "routing": {
+    "demands": [
+      {
+        "id": "d0",
+        "net": "A",
+        "from": "U1.1",
+        "to": "J1.1",
+        "width": 9.84,
+        "layers": [
+          1,
+          2
+        ],
+        "maxVias": 2
+      },
+      {
+        "id": "d1",
+        "net": "B",
+        "from": "U1.2",
+        "to": "J1.2",
+        "width": 9.84,
+        "layers": [
+          1,
+          2
+        ],
+        "maxVias": 2
+      }
+    ],
+    "step": 10,
+    "maxDetour": 1200,
+    "maxStates": 5000000
+  },
+  "maxStates": 5000000,
+  "maxCandidates": 1
+}

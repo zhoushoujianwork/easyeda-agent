@@ -530,7 +530,7 @@ test('legacy group-move re-places a net label on the recreated wire', async t =>
 // #514: a power-flag stub's Name is host-managed. After wire.create(…, net) the
 // host brings it back or updates it in place, so no NEW attribute appears; the
 // finished move must not come back partial. A Name that is really gone must.
-function installLabelMove(t: {after:(f:()=>void)=>void}, opts: {visible:boolean; host:'recreate'|'update-in-place'|'lose'; wireNet?:string}) {
+function installLabelMove(t: {after:(f:()=>void)=>void}, opts: {visible:boolean; host:'recreate'|'update-in-place'|'lose'|'duplicate'|'two-names'|'modify-fails'; wireNet?:string}) {
 	const fx=installLegacyScene(t,[{id:'h',line:H}]);
 	const globals=globalThis as any;
 	const prevTypes=globals.EDMT_EditorDocumentType;
@@ -545,20 +545,29 @@ function installLabelMove(t: {after:(f:()=>void)=>void}, opts: {visible:boolean;
 	api.sch_PrimitiveWire.create=async(points:number[],net?:string)=>{
 		const w=await originalCreate(points);
 		attrs=attrs.filter(a=>a.getState_ParentPrimitiveId()!=='h');
-		if(opts.host!=='lose') attrs.push(attr('auto-name','new',-10,40,false));
+		if(opts.host!=='lose'&&opts.host!=='duplicate') attrs.push(attr('auto-name','new',-10,40,false));
+		if(opts.host==='two-names') attrs.push(attr('auto-name-2','new',0,40,false));
 		return {...w,getState_Net:()=>opts.wireNet??net};
 	};
 	let creates=0;
+	const modifies:Array<[string,unknown]>=[];
 	api.sch_PrimitiveAttribute={
 		getAll:async()=>attrs,
 		createNetLabel:async(x:number,y:number)=>{
 			creates++;
 			if(opts.host==='update-in-place') attrs=attrs.map(a=>a.getState_PrimitiveId()==='auto-name'?attr('auto-name','new',x,y,true):a);
+			if(opts.host==='duplicate') attrs.push(attr('mid-name','new',0,20,true),attr('placed-name','new',x,y,true));
 			return undefined;
+		},
+		modify:async(id:string,p:{x:number;y:number;valueVisible:boolean})=>{
+			modifies.push([id,p]);
+			if(opts.host==='modify-fails') throw new Error('host refused');
+			attrs=attrs.map(a=>a.getState_PrimitiveId()===id?attr(id,'new',p.x,p.y,p.valueVisible):a);
+			return attrs.find(a=>a.getState_PrimitiveId()===id);
 		},
 	};
 	api.sch_PrimitiveWire.get=async(id:string)=>({getState_PrimitiveId:()=>id,getState_Net:()=> 'USB_5V'});
-	return {fx,creates:()=>creates};
+	return {fx,creates:()=>creates,modifies};
 }
 
 test('group-move keeps a hidden flag-stub Name without creating a label (#514)', async t => {
@@ -570,13 +579,41 @@ test('group-move keeps a hidden flag-stub Name without creating a label (#514)',
 	assert.equal(m.creates(),0,'a hidden carrier is never redrawn as a visible label');
 });
 
-test('group-move accepts a visible label the host updated in place (#514)', async t => {
+// #516: wire.create(…, net) brings its own (hidden, midpoint) Name. Adding a
+// second label beside it left two visible Names after save/reload, so the
+// host's Name is moved to the target and shown instead of creating another.
+test('group-move reuses the host Name of a recreated wire instead of adding a duplicate (#516)', async t => {
 	const m=installLabelMove(t,{visible:true,host:'update-in-place'});
 	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
 	assert.equal(out.result.partial,undefined);
-	assert.equal(out.result.movedLabels[0].updatedInPlace,true);
+	assert.equal(out.result.movedLabels[0].reusedHostName,true);
 	assert.equal(out.result.movedLabels[0].primitiveId,'auto-name');
-	assert.equal(m.creates(),1);
+	assert.equal(m.creates(),0,'no second Name is created beside the host one');
+	assert.deepEqual(m.modifies,[['auto-name',{x:-10,y:40,valueVisible:true}]]);
+});
+
+test('group-move reports an unproven host Name move as partial without adding a label (#516)', async t => {
+	const m=installLabelMove(t,{visible:true,host:'modify-fails'});
+	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
+	assert.equal(out.result.partial,true);
+	assert.match(String(out.result.labelFailures[0].error),/host refused/);
+	assert.equal(m.creates(),0);
+});
+
+test('group-move refuses to add a label when the recreated wire already has several Names (#516)', async t => {
+	const m=installLabelMove(t,{visible:true,host:'two-names'});
+	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
+	assert.equal(out.result.partial,true);
+	assert.match(String(out.result.labelFailures[0].error),/2 Name attributes/);
+	assert.equal(m.creates(),0);
+	assert.equal(m.modifies.length,0);
+});
+
+test('group-move reports a duplicate Name that appears with the new label as partial (#516)', async t => {
+	installLabelMove(t,{visible:true,host:'duplicate'});
+	const out:any=await runAction('schematic.group.move',{primitiveIds:['h'],dx:10,dy:20});
+	assert.equal(out.result.partial,true);
+	assert.match(String(out.result.labelFailures[0].error),/2 Name attributes/);
 });
 
 test('group-move still reports a lost Name as partial (#514)', async t => {

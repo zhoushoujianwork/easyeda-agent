@@ -1,0 +1,277 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "semanticHash": "lane-blocker-cascade-three-v1",
+  "outline": {
+    "bbox": {
+      "minX": 0,
+      "minY": 0,
+      "maxX": 1200,
+      "maxY": 2000
+    },
+    "points": [
+      [
+        0,
+        0
+      ],
+      [
+        1200,
+        0
+      ],
+      [
+        1200,
+        2000
+      ],
+      [
+        0,
+        2000
+      ]
+    ],
+    "source": "polygon"
+  },
+  "stackup": {
+    "copper": [
+      {
+        "id": 1,
+        "name": "TOP",
+        "role": "signal"
+      },
+      {
+        "id": 2,
+        "name": "BOTTOM",
+        "role": "signal"
+      }
+    ]
+  },
+  "rules": {
+    "clearance": 7.87,
+    "trackTrack": 7.87,
+    "copperToEdge": 7.87,
+    "trackWidthMinimum": 9.84,
+    "viaDiameter": 31.5,
+    "viaDrill": 15.75,
+    "holeClearance": 9.84,
+    "holeToHole": 9.84,
+    "source": "fixture"
+  },
+  "components": [
+    {
+      "ref": "J1",
+      "side": 1,
+      "anchor": [
+        200,
+        700
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 100,
+        "minY": 480,
+        "maxX": 260,
+        "maxY": 960
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "NA",
+          "layer": 12,
+          "center": [
+            120,
+            760
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "NB",
+          "layer": 12,
+          "center": [
+            200,
+            920
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "NC",
+          "layer": 12,
+          "center": [
+            200,
+            520
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    },
+    {
+      "ref": "U1",
+      "side": 1,
+      "anchor": [
+        1100,
+        500
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 1040,
+        "minY": 80,
+        "maxX": 1160,
+        "maxY": 960
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "NA",
+          "layer": 12,
+          "center": [
+            1100,
+            100
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "NB",
+          "layer": 12,
+          "center": [
+            1100,
+            920
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "NC",
+          "layer": 12,
+          "center": [
+            1100,
+            520
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    }
+  ],
+  "regions": [
+    {
+      "id": "wall-0",
+      "kind": "rule",
+      "layer": 1,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          600,
+          0
+        ],
+        [
+          640,
+          0
+        ],
+        [
+          640,
+          100
+        ],
+        [
+          600,
+          100
+        ]
+      ]
+    },
+    {
+      "id": "wall-1",
+      "kind": "rule",
+      "layer": 1,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          600,
+          140
+        ],
+        [
+          640,
+          140
+        ],
+        [
+          640,
+          500
+        ],
+        [
+          600,
+          500
+        ]
+      ]
+    },
+    {
+      "id": "wall-2",
+      "kind": "rule",
+      "layer": 1,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          600,
+          540
+        ],
+        [
+          640,
+          540
+        ],
+        [
+          640,
+          900
+        ],
+        [
+          600,
+          900
+        ]
+      ]
+    },
+    {
+      "id": "wall-3",
+      "kind": "rule",
+      "layer": 1,
+      "rules": [
+        "no-wires"
+      ],
+      "points": [
+        [
+          600,
+          940
+        ],
+        [
+          640,
+          940
+        ],
+        [
+          640,
+          2000
+        ],
+        [
+          600,
+          2000
+        ]
+      ]
+    }
+  ]
+}

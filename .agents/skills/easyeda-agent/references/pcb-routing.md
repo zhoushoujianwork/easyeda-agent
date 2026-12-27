@@ -1,5 +1,7 @@
 # EasyEDA PCB — 布线 / 铺铜 / 禁布区 / 填充区域
 
+同页多项调整时，先向 command_guide 查询 `pcb via-modify`，按对应 `items[].batchPlan` 生成小批次。仅合并独立过孔的尺寸修正，保持网络和锁定状态，检查孔径、环宽与净距。只合并同一快照的已知改动，先预检、再按宿主审批执行。遇错先回读部分结果，不重放。保存重载后逐项复核，并比较 DRC 与检查警告。
+
 > 从 [`pcb.md`](pcb.md) 拆出(RFC #178):这几节只在**动铜**时才需要,不该压在每次 PCB 调用的上下文里。
 入口、坐标系、正确性检查与写后回读语义仍在 `pcb.md` —— **先读它**,再按需读本文件。
 
@@ -12,6 +14,8 @@
 命令会因缺少可靠叠层输入而拒绝非法计划。先用 `pcb layers` 检查；即时读取若带 `staleRisk`，
 可用于诊断，最终叠层证据在 save/reload 后重读。
 不把未启用的内层、图层总数或默认两层当成真实叠层。
+多层求解前，用新快照核对铜层数和启用状态。内层状态缺失、未知或启用数量与声明不符时，
+重新读取层表，不按图层 ID 顺序补足缺层。旧快照无法证明内层启用状态时重新采集。
 
 - 两层板的电源步走 `pcb power-pour`；四层及以上走 `pcb power-planes`。
   `route-critical --allow-stackup-change` 不会把正常两层板改走内电层。
@@ -23,6 +27,12 @@
   需要改变已确定的设计叠层时，应先单独确认需求并更新 S0，不能为方便布线擅改。
 
 ### Routing (copper tracks + vias)
+
+### 双层板普通信号的批量补线（实验性，离线）
+
+多条普通信号互相挡路时，先取新鲜的 `pcb dump --include-copper`，再用 `easyeda pcb route batch --board board.json --net PA2 --net PA3 --width 6 --out candidate.json`。网络和线宽（mil）换成本板实测值。每个 `--net` 会在候选中替换整网。先固定其余铜；有明确可动范围才逐项加 `--movable PA1`。避开已锁定铜、差分对、晶振、电源与地。每次使用新的输出路径。
+
+核对 JSON 中的 `failed`、`lost`、`violations` 和 `planWritten`。`rejectedLosses` 列出试算中因无法恢复而提前保留或拒绝重排的旧网，不表示工程已断线。当前网格不可达的焊盘对会跳过寻路。日志中的 reachable requests 只说明试拆后网格可达。查看 pair 结果确认两网是否能共存，最终以 JSON 为准。若提示 required vias cannot meet，先核对芯片引脚附近的过孔空间和周围可动铜，原条件下重复增加种子无法消除此间距冲突。绕行路径上的远端旧线也可能参与试算，仍仅限明确指定的可动名单。预算到期后仍需完成当前搜索和必要检查，实际耗时可能更长。不完整时回查阻挡或调整布局，不能套用上次的文件。只有完整候选可进入 `pcb plan-apply --dry-run`，另核对板版本、网络、线宽、过孔尺寸和回流，按当前授权写入。保存重载后复查原生 DRC、未布网络与既有铜。离线候选不代表工程通过。
 
 ### 离线寻路（单层或经过孔换层）与独立复验
 
@@ -139,7 +149,7 @@ RECT/圆角 RECT/OVAL/圆焊盘、直线、实心多边形铜区、禁线区和�
 1. `pcb routability` 通过（`fail` 先回布局，`incomplete` 先补几何）。
 2. 有细间距器件时：`pcb escape-plan` → `pcb fanout`，先给信号留出线通道。
 3. `pcb route-critical`：电源与差分对先布并锁定（硬性顺序，见下节“电源与差分先行”）。
-4. 其余信号逐网 `pcb route solve`（`--ignore-net` 已布网络与 GND），按候选写入走线与过孔；官方 `pcb autoroute` 只在用户明确要求时用（见下节）。
+4. 其余普通信号按上述适用范围用 `pcb route batch`，单个端点对用 `pcb route solve`，按候选写入走线与过孔；官方 `pcb autoroute` 只在用户明确要求时用（见下节）。
 5. `pcb save` → `doc reload` → `pcb drc --json` → `pcb route-diagnose --drc`。
 6. 未通网络按诊断回到布局或扇出。
 

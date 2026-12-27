@@ -73,7 +73,7 @@ typed CLI 操作嘉立创EDA专业版的原理图——每个动作可观测、�
 | 分页管理 | `sch pages` / `page-new` / `page-rename` / `page-delete` | 页集合要 reconcile 到模块计划(改名成功能名/补页/删多余空页) |
 | 分区认领 | `sch zones set/status/clear` | 模块→分区格的持久化认领,layout-lint 消费出 zone-violation |
 | 数据驱动分区规划 | `sch zone-plan` | **一个虚拟组 / zone 认领 = 一个分区**(与 `zone-arrange` 的区一一对应,同一把尺;网格带合并那条路已删),框按成员真实 bbox 撑出来;校验六项(越界/重叠/**压图签**/模块出区/标签碰撞/**贴纸边**)全 0 才许画;抬升与校验共用同一安全余量常量(治「按 A 抬按 B 校」假绿) |
-| 离线分区排布 | `sch zone-arrange --scene scene.json --auto-group [--decouple-wires \| --decouple-all-wires] --json` | 只读一份场景文件 `easyeda.sch.scene/v1`（`components` 同 `schematic.components.list` 的记录、须带 bbox 与引脚及其 `net`，`wires` 同 `schematic.wire.list`，坐标 y 向上；可选 `projectNets`），不连 daemon、不读写画布；规划与同一读数的在线规划相同，输出 `wireRead: "scene"`。不能与 `--apply`、`--plan` 同用；场景文件不带已登记的功能区，必须 `--auto-group`。`--decouple-wires` 下区内直连保留为导线，折线在 `keptWires`，画不通改端口的在 `wireFallbacks`。 |
+| 离线分区排布 | `sch zone-arrange --scene scene.json --auto-group [--decouple-wires \| --decouple-all-wires] --json` | 只读一份场景文件 `easyeda.sch.scene/v1`（`components` 同 `schematic.components.list` 的记录、须带 bbox 与引脚及其 `net`，`wires` 同 `schematic.wire.list`，坐标 y 向上；可选 `projectNets`），不连 daemon、不读写画布；规划与同一读数的在线规划相同，输出 `wireRead: "scene"`。不能与 `--apply`、`--plan` 同用；场景文件不带已登记的功能区，必须 `--auto-group`。`--decouple-wires` 下区内无标记直连优先保留为导线，折线见 `keptWires`，画不通改端口的见 `wireFallbacks`。同一区内带标记的实体直连暂不能重建，即使几何为 `pass`，有 `applyRefusal` 也不得落地。 |
 | 画分区框 | `sch zone-draw` | 虚线框+区名(`--mode partition` 整纸版式,框贴合模块内容不拉满页,给图签留缺口) |
 | 图纸/图签 | `sch sheet-geometry` / `titleblock` / `titleblock-get` | 默认查询比例估算；`--exact` 现场官方导出、`--from-svg <全页.svg>` 离线解析，二者给出精确内框/图签、单元格 `cells[]`（bbox/text/leftText）与表格描边 `lines[]` / 明细表读写 |
 
@@ -83,6 +83,7 @@ typed CLI 操作嘉立创EDA专业版的原理图——每个动作可观测、�
 |---|---|---|
 | 逐项设计检查 | `sch check` | 平台 DRC 只给聚合数,check 从图元重建逐项 finding:悬空脚/几何-网表错配/导线交叉/压引脚/零长线/悬空线/重合标志/压图签/标志互压/**多器件页未分区**(missing-partition,铁律#15 机械兜底;**证人是画布**:认页上的区标题文本——与 `zone-draw` 生成标题同一个函数——绘制记账仍读,两者**取大**,所以换机器/清 state/`--project` 名字不一致导致记账丢失时不再恒报;口径未放宽,真没画框照报)/**netport 竖排折叠**(folded-net-label) |
 | 桥接检测 | `sch bridge-check` | 树粒度:共线合并短路 BRIDGE / 孤儿桩 ORPHAN(单线视角看不全的盲区) |
+| 跨页网络与电源审计 | `sch net-audit` | 跨页合并 Connectivity IR：短接符并组不虚增器件数，识别电感/磁珠/毫欧电阻电源贯通传播链，检出悬空电源拼错（`unreferenced-power-net`）、跨页单脚网、单器件网与孤立引脚；支持 `--from` 离线运行 |
 | 官方 DRC | `sch drc` | SDK 门(可能仅聚合) |
 | S5 一条龙门 | `sch gate` | 固定顺序 layout-lint→check→bridge-check→drc 出一张报告;`--strict` 全部 WARN 也拦;`verdict=blocked`=检查器没跑成≠板子有问题 |
 

@@ -400,8 +400,72 @@ func zaaMapTermsAt(pre []zaaPinSnap, terms []zfPlacedTerm, pinSide map[string]st
 	return out, nil
 }
 
+// 端子重建会把同一棵带标记的导线树拆成多根同名桩线。用实际连通分量
+// 找出区内会丢失的实体直连；独立的同名标记不构成直连。
+func zaaGateMarkedTrees(out *zoneArrangeOut, scene *zaScene) error {
+	zoneOf := map[string]string{}
+	for _, z := range out.Zones {
+		for _, g := range z.Groups {
+			zoneOf[strings.ToUpper(g.Designator)] = z.Name
+		}
+	}
+	comps, wires := scene.comps, scene.wires
+	if scene.source != nil {
+		comps, wires = scene.source.comps, scene.source.wires
+	}
+	at := zaWireRootsAt(wires, tidyWireRoots(wires))
+	type branch struct {
+		root int
+		zone string
+	}
+	type members struct {
+		parts map[string]bool
+		pins  []string
+	}
+	marked := map[int]string{}
+	trees := map[branch]*members{}
+	for _, c := range comps {
+		if isSchMarker(c.ComponentType) && c.AnchorAvailable {
+			for r := range at(c.X, c.Y) {
+				marked[r] = c.Net
+			}
+			continue
+		}
+		d := strings.ToUpper(label(c))
+		z, ok := zoneOf[d]
+		if !ok || !zaIsPartComp(c) || zaIsShortPart(d) {
+			continue
+		}
+		for _, p := range c.Pins {
+			for r := range at(p.X, p.Y) {
+				k := branch{r, z}
+				if trees[k] == nil {
+					trees[k] = &members{parts: map[string]bool{}}
+				}
+				t := trees[k]
+				t.parts[d] = true
+				t.pins = append(t.pins, d+":"+p.Number)
+			}
+		}
+	}
+	var conflicts []string
+	for k, t := range trees {
+		if net, ok := marked[k.root]; ok && len(t.parts) > 1 {
+			conflicts = append(conflicts, fmt.Sprintf("%s %s [%s]", k.zone, net, zaWireTreeKey(t.pins)))
+		}
+	}
+	if len(conflicts) == 0 {
+		return nil
+	}
+	sort.Strings(conflicts)
+	return fmt.Errorf("带标记的区内直连会被拆成独立端子，拒绝落地：%s", strings.Join(conflicts, "、"))
+}
+
 // zaaBuildExec 由计划 + 场景快照构造全部执行指令(纯函数,断言①在此落判)。
 func zaaBuildExec(out *zoneArrangeOut, scene *zaScene, opts partitionOpts) ([]zaaMemberExec, map[string]bool, error) {
+	if err := zaMultiUnitRefusal(scene.comps); err != nil {
+		return nil, nil, err
+	}
 	partOf := map[string]layoutComp{}
 	for _, c := range scene.comps {
 		if c.ComponentType == "part" || c.ComponentType == "" || c.ComponentType == schLayoutPartType {
@@ -712,6 +776,9 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	}
 	progress.stage("gate-set")
 	if err := zaUnzonedRefusal(zaUnzonedParts(out.Zones, scene.comps)); err != nil {
+		return err
+	}
+	if err := zaaGateMarkedTrees(out, scene); err != nil {
 		return err
 	}
 	execs, sweepSet, err := zaaBuildExec(out, scene, opts)
@@ -1389,4 +1456,33 @@ func allSnaps(execs []zaaMemberExec) []zaaPinSnap {
 		out = append(out, m.Snaps...)
 	}
 	return out
+}
+
+// zaMultiUnitRefusal 拒绝落地含多单元器件(同一位号多个子件)的页面(#524)。
+// 规划与落地都按位号索引器件,同一位号的子件会合成一个、后读到的覆盖先读到的,
+// 落地会把子件叠到一起、引脚重连失败。按子件分别规划之前,这类页面的方案
+func zaMultiUnitRefusal(comps []layoutComp) error {
+	units := map[string]int{}
+	for _, c := range comps {
+		if c.ComponentType != "part" && c.ComponentType != "" {
+			continue
+		}
+		d := strings.ToUpper(strings.TrimSpace(label(c)))
+		if d == "" {
+			continue
+		}
+		units[d]++
+	}
+	var multi []string
+	for d, n := range units {
+		if n > 1 {
+			multi = append(multi, fmt.Sprintf("%s(%d 个子件)", d, n))
+		}
+	}
+	if len(multi) == 0 {
+		return nil
+	}
+	sort.Strings(multi)
+	return fmt.Errorf("本页有多单元器件 %s:紧凑布局暂不支持按子件分别摆放,落地会把子件叠在一起 —— 未改动画布;"+
+		"保留已有布局，按子件逐项核对", strings.Join(multi, "、"))
 }

@@ -105,7 +105,7 @@ mined from open-source `eext-*` extensions' real `eda.*` usage:
 | Action | CLI | What | absorb # |
 |---|---|---|---|
 | `schematic.library.get_by_lcsc` | `lib by-lcsc --lcsc C…` | Deterministically resolve LCSC C-numbers → `{libraryUuid, uuid}` (no free-text rank); `notFound` for misses. Companion script `scripts/parts-add.py` writes results back into `standard-parts.json`. | A1 |
-| (CLI only: `lib by-lcsc` + `library.device.get`) | `lib datasheet --lcsc C… [--grep RE \| --pages N-M]` | Read-only: download the datasheet PDF named by the library record (cached in `~/.easyeda-agent/datasheets`), extract text per page; page index, grep with page/line context, or page text. Output marked as untrusted reference data. | #461 |
+| (CLI only: `lib by-lcsc` + `library.device.get`) | `lib datasheet --lcsc C… [--grep RE \| --pages N-M [--image]]` | Read-only: download the datasheet PDF named by the library record (cached in `~/.easyeda-agent/datasheets`), extract text per page; page index, grep with page/line context, or page text; `--image` renders up to 6 pages to PNG with the embedded PDFium (WebAssembly, no external tool) for pinout drawings and scanned files. Output marked as untrusted reference data. | #461, #527 |
 | offline preflight | `lib device validate --spec …` | Validate datasheet identity/page evidence, land-pattern provenance, geometry, duplicate numbers, and exact Symbol-pin ↔ Footprint-pad mapping before `lib device build` performs any write. | library-builder |
 | `pcb.line.create` | `pcb track` | Create a copper track (导线) on a layer between two points (mil, y-up). **Mutates.** | A2 |
 | `pcb.via.create` | `pcb via` | Place a via (过孔) with hole + outer diameter. **Mutates.** | A2 |
@@ -244,6 +244,13 @@ Workspace → Project → **Board** → schematic + PCB. Map to `eda.dmt_Board.*
 |---|---|
 | `easyeda pcb enclosure plan` | Derive an editable enclosure spec from `pcb dump` + `pcb 3d models`: split shell (lip, auto snaps) or `--type slide` box, screw pillars at mounting holes or `--pillar`, side openings for edge connectors, `--top-cutout` openings, `--height` overrides; every item names its source. |
 | `easyeda pcb enclosure build` | Rasterize both parts (add/cut features, M2–M6 pillars, snaps, slide groove), check component/board clearance, part overlap, snaps, slide-out path and closed 2-manifold meshes; warn on spans < 0.8 mm; write STL, `preview.png`, `manifest.json`, and STEP with `--step`. |
+
+### Ecosystem-absorbed audits (offline-verified)
+
+| Command | What |
+|---|---|
+| `easyeda pcb dfm` | Read-only JLCPCB PCB/SMT DFM audit (`pkg/jlcdfm`, referenced via Apache-2.0 `easyeda/eext-jlc-order-dfm-checker`): supports `--from <board.json>` or live readback, substrate/layer/copper tiers (`FR4`/`HDI`/`RF`/`Aluminum`/`Copper`), via/PTH drill & annular ring, trace width/spacing, rotated pad-to-trace spacing (BGA aware), silkscreen legibility, optional `--same-net-pad-spacing`, and optional `--smt economy\|standard`. Reports missing observations as `unknown` (`incomplete`). Offline tests pass; live board readback pending. |
+| `easyeda sch net-audit` | Read-only cross-page schematic net & power-propagation audit (`pkg/schnetaudit`, referenced via `easyeda/eext-signal-absence-detection` and `easyeda/eext-power-net-highlighter`): merges cross-page nets and 2-pin short/net-tie symbols without inflating component count, traces power-net propagation across 2-pin `L`/`FB` inductors/beads and low-ohm shunt resistors (`< 1 Ω`), and flags `unreferenced-power-net` (typo power rails), `single-pin-net`, `single-component-net`, and `dangling-pin`. Offline tests pass; live multi-page readback pending. |
 
 ### PCB 3D models (4 actions, live-verified on Web 4.1.78; shell export only the no-shell path)
 

@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "semanticHash": "lane-two-layer-corridor-eight-v1",
+  "outline": {
+    "bbox": {
+      "minX": 0,
+      "minY": 0,
+      "maxX": 900,
+      "maxY": 620
+    },
+    "points": [
+      [
+        0,
+        0
+      ],
+      [
+        900,
+        0
+      ],
+      [
+        900,
+        620
+      ],
+      [
+        0,
+        620
+      ]
+    ],
+    "source": "polygon"
+  },
+  "stackup": {
+    "copper": [
+      {
+        "id": 1,
+        "name": "TOP",
+        "role": "signal"
+      },
+      {
+        "id": 2,
+        "name": "BOTTOM",
+        "role": "signal"
+      }
+    ]
+  },
+  "rules": {
+    "clearance": 7.87,
+    "trackTrack": 7.87,
+    "copperToEdge": 7.87,
+    "trackWidthMinimum": 9.84,
+    "viaDiameter": 31.5,
+    "viaDrill": 15.75,
+    "holeClearance": 9.84,
+    "holeToHole": 9.84,
+    "source": "fixture"
+  },
+  "components": [
+    {
+      "ref": "U1",
+      "side": 1,
+      "anchor": [
+        60.0,
+        240.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 50,
+        "minY": 90,
+        "maxX": 70,
+        "maxY": 390
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "N0",
+          "layer": 12,
+          "center": [
+            60,
+            100
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "N1",
+          "layer": 12,
+          "center": [
+            60,
+            140
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "N2",
+          "layer": 12,
+          "center": [
+            60,
+            180
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "4",
+          "net": "N3",
+          "layer": 12,
+          "center": [
+            60,
+            220
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "5",
+          "net": "N4",
+          "layer": 12,
+          "center": [
+            60,
+            260
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "6",
+          "net": "N5",
+          "layer": 12,
+          "center": [
+            60,
+            300
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "7",
+          "net": "N6",
+          "layer": 12,
+          "center": [
+            60,
+            340
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "8",
+          "net": "N7",
+          "layer": 12,
+          "center": [
+            60,
+            380
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    },
+    {
+      "ref": "J1",
+      "side": 1,
+      "anchor": [
+        840.0,
+        240.0
+      ],
+      "locked": true,
+      "bbox": {
+        "minX": 830,
+        "minY": 90,
+        "maxX": 850,
+        "maxY": 390
+      },
+      "pads": [
+        {
+          "padNumber": "1",
+          "net": "N0",
+          "layer": 12,
+          "center": [
+            840,
+            100
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "2",
+          "net": "N1",
+          "layer": 12,
+          "center": [
+            840,
+            140
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "3",
+          "net": "N2",
+          "layer": 12,
+          "center": [
+            840,
+            180
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "4",
+          "net": "N3",
+          "layer": 12,
+          "center": [
+            840,
+            220
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "5",
+          "net": "N4",
+          "layer": 12,
+          "center": [
+            840,
+            260
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "6",
+          "net": "N5",
+          "layer": 12,
+          "center": [
+            840,
+            300
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "7",
+          "net": "N6",
+          "layer": 12,
+          "center": [
+            840,
+            340
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        },
+        {
+          "padNumber": "8",
+          "net": "N7",
+          "layer": 12,
+          "center": [
+            840,
+            380
+          ],
+          "width": 12,
+          "height": 12,
+          "shape": "rect",
+          "drill": 6
+        }
+      ]
+    }
+  ]
+}
