@@ -18,10 +18,11 @@
 
 <p align="center">
   <a href="docs/showcase-boards.md"><b>Board showcase</b></a> ·
+  <a href="https://github.com/zhoushoujianwork/edadesk-pcb-benchmark"><b>Open benchmark</b></a> ·
   <a href="docs/quick-start.md"><b>Quick start</b></a> ·
   <a href="docs/FEATURES.md"><b>Features</b></a> ·
   <a href="docs/README.md"><b>Docs</b></a> ·
-  <a href="https://eda.daboluo.cc/#desktop"><b>EdaDesk Desktop</b></a> ·
+  <a href="https://eda.daboluo.cc/?ref=github_easyeda_agent#desktop"><b>EdaDesk Desktop</b></a> ·
   <a href="README.md">中文</a>
 </p>
 
@@ -47,7 +48,10 @@ and EasyEDA's native DRC, not from screenshots.
 </table>
 
 Plus a **CH340 USB-to-serial board: done in one 39-minute run, DRC 0, zero human intervention**. Requirements, timings,
-human interventions and known shortcomings for every board are in the [showcase](docs/showcase-boards.md) (Chinese).
+human interventions and known shortcomings for every board are in the [showcase](docs/showcase-boards.md) (Chinese);
+reproducible multi-model 5-board scores and full timelapses are published in
+[edadesk-pcb-benchmark](https://github.com/zhoushoujianwork/edadesk-pcb-benchmark) and the
+[live interactive leaderboard](https://eda.daboluo.cc/benchmark?ref=github_easyeda_agent).
 
 ## Get started in three steps
 
@@ -84,13 +88,20 @@ the schematic, placement, routing and silkscreen, run DRC and save.
 > The Skill still needs the local `easyeda` CLI from step 1. See [quick start](docs/quick-start.md) for proxies and
 > troubleshooting, and [mcp/README.md](mcp/README.md) for MCP clients.
 
-## Prefer a desktop app? Try EdaDesk
+## Open-source CLI vs. EdaDesk Desktop
 
-[EdaDesk](https://eda.daboluo.cc/) is an AI circuit-design workspace built on easyeda-agent: projects, AI chat and
-schematic / PCB / 3D previews in one window, with bundled tools that install and update themselves. Use a local Codex /
-Claude Code or the hosted model service, and export the AI's design process as a time-lapse GIF.
-macOS Apple Silicon and Windows x64 — [download](https://eda.daboluo.cc/#desktop) ·
-[distribution and feedback repository](https://github.com/zhoushoujianwork/edadesk-release).
+The `easyeda-agent` engine, Skill and MCP stay open source under [MIT](LICENSE). If you want an out-of-the-box desktop workbench without wiring up CLI and extension updates by hand, try **[EdaDesk Desktop](https://eda.daboluo.cc/?ref=github_easyeda_agent)** (Windows x64 & macOS Apple Silicon):
+
+| Dimension | easyeda-agent (CLI / Skill / MCP) | EdaDesk Desktop |
+|---|---|---|
+| **Best for** | Developers already using Claude Code, Codex or custom scripts | Hardware engineers wanting a zero-setup desktop workbench |
+| **Install & updates** | Manual CLI + `.eext` connector setup | One-click installer with bundled auto-updating tools |
+| **Workspace** | Terminal chat alongside EasyEDA Pro | Projects, AI chat and schematic / PCB / 3D preview in one window |
+| **Models & agents** | Bring your own local AI agent / model | Local Codex / Claude Code, BYO models or hosted model service |
+| **Design replay** | CLI logs and audit artifacts | Export full AI board-design runs as time-lapse GIFs |
+| **License & links** | MIT open source · [Quick start](docs/quick-start.md) | Separate desktop app · [Download](https://eda.daboluo.cc/?ref=github_easyeda_agent#desktop) · [GitHub Releases](https://github.com/zhoushoujianwork/edadesk-release) |
+
+> macOS Apple Silicon users can also install via Homebrew: `brew install --cask zhoushoujianwork/edadesk/edadesk`.
 
 ## What it can do
 

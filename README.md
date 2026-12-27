@@ -18,10 +18,11 @@
 
 <p align="center">
   <a href="docs/showcase-boards.md"><b>实测案例</b></a> ·
+  <a href="https://github.com/zhoushoujianwork/edadesk-pcb-benchmark"><b>开源基准评测</b></a> ·
   <a href="docs/quick-start.md"><b>快速开始</b></a> ·
   <a href="docs/FEATURES.md"><b>功能清单</b></a> ·
   <a href="docs/README.md"><b>文档导航</b></a> ·
-  <a href="https://eda.daboluo.cc/#desktop"><b>EdaDesk 桌面版</b></a> ·
+  <a href="https://eda.daboluo.cc/?ref=github_easyeda_agent#desktop"><b>EdaDesk 桌面版</b></a> ·
   <a href="README.en.md">English</a>
 </p>
 
@@ -46,7 +47,8 @@
 </table>
 
 还有一块 **CH340 USB 转串口板：39 分钟一次跑通，DRC 0，零人工干预**。每块板的需求原文、用时、人工介入和没做好的地方，
-都写在 [实测案例](docs/showcase-boards.md) 里。
+都写在 [实测案例](docs/showcase-boards.md) 里；多模型在 5 块开源板上的统一可复现评分与延时实录见
+[edadesk-pcb-benchmark](https://github.com/zhoushoujianwork/edadesk-pcb-benchmark) 与 [在线交互榜单](https://eda.daboluo.cc/benchmark?ref=github_easyeda_agent)。
 
 ## 三步开始
 
@@ -82,11 +84,20 @@ easyeda health   # 逐项列出 daemon、连接器、EasyEDA 与工程是否就�
 > Skill 仍需本机 `easyeda` CLI，按第 1 步安装即可。安装细节、代理与排障见 [快速开始](docs/quick-start.md)；
 > MCP 接入见 [mcp/README.md](mcp/README.md)。
 
-## 不想配环境？用 EdaDesk 桌面版
+## 开源 CLI 还是 EdaDesk 桌面版？
 
-[EdaDesk](https://eda.daboluo.cc/) 是基于 easyeda-agent 的 AI 电路设计工作台：工程、AI 对话、原理图/PCB/3D 预览在一个窗口里，
-内置工具自动安装与更新，可用本机 Codex / Claude Code 或官方模型服务，并能把 AI 的设计过程导出成延时 GIF。
-支持 macOS Apple Silicon 与 Windows x64，[官网下载](https://eda.daboluo.cc/#desktop) · [下载、登录与反馈说明](docs/edadesk-desktop.md)。
+`easyeda-agent` 引擎、Skill 与 MCP 始终按 [MIT 许可](LICENSE) 开源；如果你不想手动配置命令行环境，可以直接使用基于同款引擎构建的 **[EdaDesk 桌面版](https://eda.daboluo.cc/?ref=github_easyeda_agent)**（支持 Windows x64 与 macOS Apple Silicon）：
+
+| 对比维度 | easyeda-agent（CLI / Skill / MCP） | EdaDesk 桌面版（Desktop） |
+|---|---|---|
+| **适合人群** | 已在用 Claude Code / Codex / 自定义脚本的开发者 | 希望开箱即用、免配命令行与插件环境的硬件工程师 |
+| **安装与更新** | 手动安装 CLI + `.eext` 连接器 | 一键安装包，内置引擎与工具自动安装更新 |
+| **工作界面** | 终端对话 + 独立切换 EasyEDA Pro | 工程、AI 对话、原理图 / PCB / 3D 预览同屏联动 |
+| **模型与 Agent** | 自备本机 AI Agent / 模型订阅 | 支持本机 Codex / Claude Code、自带模型或官方模型服务 |
+| **过程复盘** | 命令行日志与审计产物 | 支持一键导出 AI 画板全过程延时 GIF |
+| **许可与入口** | MIT 开源 · [快速开始](docs/quick-start.md) | 独立桌面软件 · [官网下载](https://eda.daboluo.cc/?ref=github_easyeda_agent#desktop) · [GitHub Releases](https://github.com/zhoushoujianwork/edadesk-release) · [使用说明](docs/edadesk-desktop.md) |
+
+> macOS 用户也可直接通过 Homebrew 安装桌面版：`brew install --cask zhoushoujianwork/edadesk/edadesk`。
 
 ## 它能做什么
 
