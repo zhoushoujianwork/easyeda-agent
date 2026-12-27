@@ -2,6 +2,7 @@ package negotiated
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,6 +47,23 @@ func TestSingleBlockerImprovesCoverage(t *testing.T) {
 	orig := b.Clone()
 	got, err := Solve(b, []NetSpec{{Net: "NEW"}}, o)
 	if err != nil || !reflect.DeepEqual(got.Moved, []string{"OLD"}) || len(got.Lost) != 0 || len(got.Gained) != 1 || len(got.Failed) != 0 || len(got.Violations) != 0 || !reflect.DeepEqual(orig, b) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+// The original copper crosses a strip that the current rules make
+// impassable to the replacement. Keep it before starting negotiation.
+func TestRetainBlockedMovable(t *testing.T) {
+	b, o := crossing(20)
+	b.Segs = append(b.Segs, board.Seg{Net: "FIXED", X1: 0, Y1: 75, X2: 300, Y2: 75, W: 6})
+	orig := b.Clone()
+	o.Log = func(format string, args ...any) {
+		if strings.HasPrefix(format, "level ") {
+			t.Errorf("unexpected search %s", format)
+		}
+	}
+	got, err := Solve(b, []NetSpec{{Net: "NEW"}}, o)
+	if err != nil || !reflect.DeepEqual(got.RejectedLosses, []string{"OLD"}) || len(got.Moved) != 0 || len(got.Gained) != 0 || !reflect.DeepEqual(orig, b) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }

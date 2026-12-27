@@ -176,7 +176,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 			}
 			return order[i].width > order[j].width
 		})
-		end := deadline
+
 		var all []route.PlanNet
 		done := 0
 		for li, lv := range order {
@@ -198,13 +198,17 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 				}
 			}
 			p := route.BuildJoin(b, nn, fans, rules, joins)
+			var blocked []bool
 			if len(fans) == 0 && len(joins) == 0 {
-				blocked := route.BlockedPairs(p)
+				blocked = route.BlockedPairs(p)
 				count := 0
 				for _, v := range blocked {
 					if v {
 						count++
 					}
+				}
+				if count > 0 && count < len(nn) {
+					log("skip %d blocked pairs in mixed group\n", count)
 				}
 				if count == len(nn) {
 					log("fixed copper blocks all %d pairs on this grid\n", count)
@@ -229,7 +233,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 				wg.Add(1)
 				go func(i int) {
 					defer wg.Done()
-					o := route.Options{Iters: 35, RipRounds: 60, Seed: int64(i), Margin: 0, Deadline: stageEnd, LayerCost: layerCost}
+					o := route.Options{Blocked: blocked, Iters: 35, RipRounds: 60, Seed: int64(i), Margin: 0, Deadline: stageEnd, LayerCost: layerCost}
 					if planes != 0 { // nets that cut a plane lose the plane layers while the rest can still make room
 						o.BanLayers = planes
 						o.Audit = func(outs []route.NetOut) []string {
@@ -278,11 +282,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 		}
 		if planes != 0 && hasCopper {
 			var pulled []string
-			// the stages can overrun while they legalise; the repair still gets its full share
-			if t := time.Now().Add(opt.Budget / 5); t.After(end) {
-				end = t
-			}
-			all, pulled = plane.Repair(pristine, all, fans, opt.Rules, po, route.Options{Iters: 35, RipRounds: 60, Margin: 0, Deadline: end, LayerCost: layerCost})
+			all, pulled = plane.Repair(pristine, all, fans, opt.Rules, po, route.Options{Iters: 35, RipRounds: 60, Margin: 0, Deadline: deadline, LayerCost: layerCost})
 			if len(pulled) > 0 {
 				sort.Strings(pulled)
 				log("plane repair: %d net(s) cut a power plane and were rerouted off it: %v\n", len(pulled), pulled)
@@ -300,6 +300,31 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 	// Every attempt starts from the original board. Never let a failed
 	// expansion replace a checked result from a smaller neighbourhood.
 	evaluate := func(trial []NetSpec, moved []string, deadline time.Time) []string {
+		// Every expansion appends its movable nets after the requests.
+		// Re-freeze unrepairable copper and rebuild: restoring it may
+		// disconnect another pair that looked reachable on the open grid.
+		if len(fans) == 0 && len(moved) > 0 && uniformStage(trial) {
+			for {
+				blocked := screen(full, trial, opt.Rules)
+				kept := append([]NetSpec(nil), trial[:len(requested)]...)
+				for i, n := range trial[len(requested):] {
+					if blocked[len(requested)+i] {
+						log("retain fixed copper: %s cannot be rebuilt on this grid\n", n.Net)
+						rejected[n.Net] = true
+					} else {
+						kept = append(kept, n)
+					}
+				}
+				if len(kept) == len(trial) {
+					break
+				}
+				trial = kept
+				moved = names(trial[len(requested):])
+				if len(moved) == 0 || !time.Now().Before(deadline) {
+					return best.Failed
+				}
+			}
+		}
 		working := full.Clone()
 		stripSpecs(working, trial)
 		plans := attempt(working, trial, deadline)
@@ -398,18 +423,28 @@ func movableSpec(full *board.Board, n string, opt Options) NetSpec {
 	return NetSpec{Net: n, Width: math.Max(w, math.Max(opt.Rules.Width, opt.Classes.WidthFor(n)))}
 }
 
-func canUnlock(full *board.Board, specs []NetSpec, extra NetSpec, rules route.Rules) bool {
+func uniformStage(specs []NetSpec) bool {
 	for _, sp := range specs {
-		if sp.Join || sp.Width != extra.Width || sp.Level != extra.Level {
+		if sp.Join || sp.Width != specs[0].Width || sp.Level != specs[0].Level {
 			return false
 		}
 	}
+	return true
+}
+
+func screen(full *board.Board, trial []NetSpec, rules route.Rules) []bool {
 	b := full.Clone()
-	trial := append(specs, extra)
 	stripSpecs(b, trial)
-	rules.Width = extra.Width
-	p := route.Build(b, names(trial), nil, rules)
-	blocked := route.BlockedPairs(p)
+	rules.Width = trial[0].Width
+	return route.BlockedPairs(route.Build(b, names(trial), nil, rules))
+}
+
+func canUnlock(full *board.Board, specs []NetSpec, extra NetSpec, rules route.Rules) bool {
+	trial := append(specs, extra)
+	if !uniformStage(trial) {
+		return false
+	}
+	blocked := screen(full, trial, rules)
 	if blocked[len(specs)] {
 		return false
 	}

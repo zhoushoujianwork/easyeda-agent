@@ -3,6 +3,7 @@ package plane
 import (
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting/negotiated/board"
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting/negotiated/geom"
@@ -26,5 +27,10 @@ func TestBaselineRestoresPlaneAfterRemovingCandidate(t *testing.T) {
 		if restored := base.evaluate(nil); !reflect.DeepEqual(restored, clean) {
 			t.Fatalf("candidate leaked into baseline: %+v", restored)
 		}
+	}
+
+	plans, pulled := Repair(b, cut, nil, route.DefaultRules(), opts, route.Options{Deadline: time.Now().Add(-time.Second), Log: func(string, ...any) { t.Fatal("started repair after deadline") }})
+	if len(pulled) != 1 || !plans[0].Failed || len(plans[0].Lines) != 0 || len(cut[0].Lines) != 1 {
+		t.Fatalf("expired repair must remove the cut without rerouting: %+v", plans)
 	}
 }
