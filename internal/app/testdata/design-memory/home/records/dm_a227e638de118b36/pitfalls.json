@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "pitfalls": [
+    {
+      "id": "PIT-001",
+      "stage": "routing",
+      "symptom": "去耦电容 GND 焊盘被信号线围死，后补 GND 过孔无处落脚",
+      "cause": "先布信号后做 GND 扇孔",
+      "fix": "先做 GND 扇孔或短桩并锁定，再布其余信号",
+      "appliesWhen": [
+        {
+          "kind": "eq",
+          "lhs": "target.board.copperLayers",
+          "rhs": 2
+        }
+      ],
+      "evidenceRefs": [
+        "ev:pcb-drc-001"
+      ],
+      "verified": true
+    }
+  ]
+}

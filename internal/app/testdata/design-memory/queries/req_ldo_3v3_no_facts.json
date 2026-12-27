@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "brief",
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "origin": "synthetic fixture target"
+  },
+  "constraints": [
+    {
+      "id": "REQ-PWR-01",
+      "kind": "electrical",
+      "hard": true,
+      "origin": "explicit",
+      "text": "需要 3.3V 电源轨",
+      "assert": {
+        "field": "target.supply.3v3",
+        "op": "eq",
+        "value": true
+      },
+      "sourceRef": "fixture#target"
+    },
+    {
+      "id": "REQ-PWR-02",
+      "kind": "electrical",
+      "hard": true,
+      "origin": "explicit",
+      "text": "3.3V 电流需求不超过 400mA",
+      "assert": {
+        "field": "target.supply.3v3.currentMaxMa",
+        "op": "lte",
+        "value": 500,
+        "unit": "mA"
+      },
+      "sourceRef": "fixture#target"
+    }
+  ],
+  "interfaces": [],
+  "mechanical": [],
+  "manufacturing": [],
+  "openItems": [],
+  "tags": [
+    "ldo",
+    "3v3",
+    "esp32"
+  ]
+}

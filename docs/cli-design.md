@@ -56,6 +56,41 @@ easyeda <domain> <action> [flags]
 
 输入、图源与朝向见[清晰设计图交付](../.agents/skills/easyeda-agent/references/design-drawings.md)。
 
+## 设计记忆接口（部分实现：离线 PoC）
+
+离线顶层 `easyeda memory` 负责成功设计轨迹的采集、封存、校验、单元级检索与复用计划，不注册
+typed action、不调用 daemon/连接器、不写工程；`reuse-plan` 只产出计划数据，写入仍走现有授权与
+typed 流程。**已实现离线子集**：`schema`、`validate`、`search`、`match`、`show`、
+`reuse-plan`（另有 `--facts`、`--trusted-library`、`reuse-plan --stage`、`match --exit-code` 等
+PoC 参数），`capture init/add`（摘要与 `--role-map`）、`seal`、`outcome record/audit`、`usage record`
+离线平台闭环，以及 match/reuse-plan/show/outcome 自动使用事件；公开 Skill 已接入离线参考，内置
+精选库当前为空。D 盘真实主机 project2 示例副本的数据链路已验证（`partial-live-verified`,
+`locally-replayable` 记录 `dm_729f3e81845b42ee`，不进精选库）；ESP32-S3 设计对照实验与 P2 命令
+仍为 planned。目标命令范围：
+
+```text
+easyeda memory schema [target-facts|predicates|requirements|selection|connectivity|layout-plan|routing|readback-diff|units|reuse|decisions|pitfalls]
+easyeda memory capture init --out <capture-dir> [--title <标题>]
+easyeda memory capture add --capture <capture-dir> --kind <类型> --file <输出路径> [--role-map <文件>] [--tool-version k=v...]
+easyeda memory seal --from <capture-dir> [--out <record-dir>] [--allow-partial]
+easyeda memory validate <record-dir|id> [--json]
+easyeda memory search (--text <词> | --tag <标签>...) [--stage <阶段>] [--status <状态>] [--library <dir>...] [--json]
+easyeda memory match --requirements <req.json> [--connectivity <ir.json>] [--unit-kind module|decision|board] [--top 3] [--require-replayable] [--exit-code] [--json]
+easyeda memory show <id> [--unit <unit-id>] [--section <名称>] [--json]
+easyeda memory reuse-plan --memory <id> [--unit <unit-id>]... --requirements <req.json> [--connectivity <ir.json>] [--bindings <bindings.json>] --out <reuse.json>
+easyeda memory outcome record --reuse <reuse.json> --result success|failed|aborted --stage <阶段> [--attribution <归因>] [--failure-class <类>] [--note <说明>] [--evidence <文件>...]
+easyeda memory outcome audit --outcome <outcome-id> --attribution <归因> [--note <说明>]
+easyeda memory usage record --event ignored|guidance-used --memory <id> --unit <unit-id> [--reuse <reuse.json>] [--note <说明>]
+```
+
+P2 后再评估 `index`、`export/import`（脱敏便携记录）、`deprecate`、`purge`，以及记忆卡字节预算、
+通用输出解析层、`blockRef` 确定性消费和独立失败轨迹记录。P0 核心接口（受控 `target facts`、类型化
+谓词、按阶段 verdict、`attested` 信任边界、规范化内容 ID）已由 `internal/designmemory` 的 Go 类型与
+单测定稿（v0.1 冻结）；`easyeda memory` 命令本身尚未实现，不列入可用命令。记录/复用单元模型、阶段
+状态、`locally-replayable`/`attested` 证据依据、复用级别、版本漂移、建议/确认归因、使用台账、
+兼容性 verdict、退出码与验收见[设计记忆设计](design-memory-design.md)和
+[详细稿](design-memory-design-detail.md)。
+
 ## 验收分层：基础动作先行
 
 `sch`、`pcb` 等 Cobra 域同时包含基础动作和高级业务能力，不能按顶级命令名判断测试层级。

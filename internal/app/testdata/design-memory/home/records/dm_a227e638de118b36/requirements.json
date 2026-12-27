@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "brief",
+    "sha256": "510bb8bdbbccbbfa24856538bf33d65c30233d5daaac9d8d9b55a050c90138f3",
+    "origin": "synthetic fixture brief"
+  },
+  "constraints": [
+    {
+      "id": "REQ-PWR-01",
+      "kind": "electrical",
+      "hard": true,
+      "origin": "explicit",
+      "text": "需要 3.3V 电源轨驱动模组与 LED",
+      "assert": {
+        "field": "target.supply.3v3",
+        "op": "eq",
+        "value": true
+      },
+      "sourceRef": "brief#power"
+    },
+    {
+      "id": "REQ-PWR-02",
+      "kind": "electrical",
+      "hard": true,
+      "origin": "explicit",
+      "text": "3.3V 电流需求不超过 500mA",
+      "assert": {
+        "field": "target.supply.3v3.currentMaxMa",
+        "op": "lte",
+        "value": 500,
+        "unit": "mA"
+      },
+      "sourceRef": "brief#power"
+    },
+    {
+      "id": "REQ-ENV-01",
+      "kind": "environment",
+      "hard": false,
+      "origin": "assumed",
+      "text": "无低噪声或低压差指标要求",
+      "assert": {
+        "field": "target.requirements.lowNoiseLdo",
+        "op": "eq",
+        "value": false
+      },
+      "sourceRef": "fixture"
+    }
+  ],
+  "interfaces": [
+    {
+      "id": "IF-PWR",
+      "kind": "power",
+      "role": "3.3V 输出",
+      "hard": true,
+      "origin": "explicit"
+    }
+  ],
+  "mechanical": [],
+  "manufacturing": [
+    {
+      "id": "REQ-MFG-01",
+      "kind": "assembly",
+      "hard": true,
+      "origin": "assumed",
+      "text": "手焊优先，避免 0402"
+    }
+  ],
+  "openItems": [
+    "fixture 夹具不含真实客户需求"
+  ],
+  "tags": [
+    "ldo",
+    "3v3",
+    "esp32",
+    "blink",
+    "2-layer"
+  ],
+  "targetFacts": {
+    "target.board.copperLayers": 2,
+    "target.board.outline.mode": "adjustable",
+    "target.board.sizeMm.width": {
+      "value": 40,
+      "unit": "mm"
+    },
+    "target.board.sizeMm.height": {
+      "value": 30,
+      "unit": "mm"
+    },
+    "target.board.thicknessMm": {
+      "value": "1.6",
+      "unit": "mm"
+    },
+    "target.supply.3v3": true,
+    "target.supply.3v3.currentMaxMa": {
+      "value": 400,
+      "unit": "mA"
+    },
+    "target.requirements.lowNoiseLdo": false,
+    "target.interfaces.usb": true
+  }
+}
