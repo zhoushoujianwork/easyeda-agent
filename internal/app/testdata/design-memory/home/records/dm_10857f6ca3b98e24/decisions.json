@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "decisions": [
+    {
+      "id": "DEC-STACKUP-01",
+      "stage": "layout-plan",
+      "topic": "层数",
+      "question": "两层还是四层",
+      "chosen": "4-layer",
+      "rationale": [
+        "需要连续地参考面以降低输出噪声",
+        "四层便于局部电源平面与回流"
+      ],
+      "preconditions": [
+        "低噪声指标要求",
+        "3.3V 电流 ≤300mA"
+      ],
+      "rejected": [
+        {
+          "option": "2-layer",
+          "reasonRejected": "缺少连续参考面，不利于低噪声指标"
+        }
+      ],
+      "evidenceRefs": [
+        "ev:sch-layout-check-001"
+      ]
+    }
+  ]
+}

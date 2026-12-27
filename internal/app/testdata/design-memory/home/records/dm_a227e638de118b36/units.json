@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "units": [
+    {
+      "id": "ldo-3v3",
+      "kind": "module",
+      "title": "3.3V LDO 外围与局部回流（500mA 内，两层）",
+      "blockRef": null,
+      "requirementRefs": [
+        "REQ-PWR-01",
+        "REQ-PWR-02"
+      ],
+      "stageRefs": {
+        "selection": [
+          "ldo",
+          "cin",
+          "cout"
+        ],
+        "connectivity": {
+          "components": [
+            "ldo",
+            "cin",
+            "cout"
+          ],
+          "nets": [
+            "pwr:3v3",
+            "pwr:gnd",
+            "sig:vin"
+          ],
+          "modules": [
+            "ldo-module"
+          ]
+        },
+        "layout-plan": {
+          "module": "ldo-module",
+          "constraints": [
+            "con-ldo-adjacent",
+            "con-ldo-cout"
+          ],
+          "strategy": [
+            "输入/输出电容贴近对应引脚，GND 回流短直"
+          ]
+        },
+        "routing": {
+          "netPlans": [
+            "pwr:3v3"
+          ],
+          "pitfalls": [
+            "PIT-001"
+          ]
+        }
+      },
+      "reuseLevels": {
+        "selection": "guidance",
+        "connectivity": "deterministic",
+        "layout-plan": "deterministic",
+        "routing": "guidance"
+      },
+      "preconditions": [
+        "目标 3.3V 电流需求 ≤500mA",
+        "无低噪声/低压差指标要求"
+      ]
+    }
+  ]
+}

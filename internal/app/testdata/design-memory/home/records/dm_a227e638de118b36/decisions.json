@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "decisions": [
+    {
+      "id": "DEC-STACKUP-01",
+      "stage": "layout-plan",
+      "topic": "层数",
+      "question": "两层还是四层",
+      "chosen": "2-layer",
+      "rationale": [
+        "低频低密度 3.3V 小电流板可在两层完成",
+        "成本与手焊更简单"
+      ],
+      "preconditions": [
+        "无受控阻抗要求",
+        "3.3V 电流 ≤500mA"
+      ],
+      "rejected": [
+        {
+          "option": "4-layer",
+          "reasonRejected": "当前密度不需要额外参考面"
+        }
+      ],
+      "evidenceRefs": [
+        "ev:sch-layout-check-001"
+      ]
+    }
+  ]
+}
