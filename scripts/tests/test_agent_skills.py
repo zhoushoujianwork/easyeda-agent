@@ -19,6 +19,13 @@ installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
 
 
+def readlink_text(path: Path) -> str:
+    value = os.readlink(path)
+    if os.name == "nt" and value.startswith("\\\\?\\"):
+        value = value[4:]
+    return value
+
+
 class AgentSkillTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="easyeda agent skills ")
@@ -32,6 +39,17 @@ class AgentSkillTests(unittest.TestCase):
             shutil.copy2(REPO / "scripts" / name, self.checkout / "scripts" / name)
         for name in ("AGENTS.md", "go.mod"):
             shutil.copy2(REPO / name, self.checkout / name)
+        # Windows checkouts with core.symlinks=false store symlinks as small text
+        # placeholders. Materialize the two internal script symlinks in the temp
+        # checkout so installed skills execute the same way as on POSIX.
+        for skill in ("easyeda-repo-lookup", "easyeda-repo-maintain"):
+            link = self.checkout / ".agents/skills" / skill / "scripts/repo-root.py"
+            if link.exists() and not link.is_symlink():
+                target = (link.parent / link.read_text(encoding="utf-8").strip()).resolve()
+                link.unlink()
+                # Windows Python cannot open a relative file symlink as a script;
+                # use an absolute target in the temporary checkout.
+                link.symlink_to(target)
         self.target = self.root / "user skills"
 
     def cli(self, *args, checkout=None):
@@ -72,9 +90,9 @@ class AgentSkillTests(unittest.TestCase):
                 conflict = self.target / names[-1]
                 if kind == "directory":
                     conflict.mkdir()
-                    (conflict / "user-data").write_text("keep")
+                    (conflict / "user-data").write_text("keep", encoding="utf-8")
                 elif kind == "file":
-                    conflict.write_text("keep")
+                    conflict.write_text("keep", encoding="utf-8")
                 elif kind == "broken":
                     conflict.symlink_to(self.root / "missing")
                 else:
@@ -84,10 +102,10 @@ class AgentSkillTests(unittest.TestCase):
                 self.assertIn("preserved", result.stderr)
                 self.assertFalse((self.target / names[0]).is_symlink())
                 if kind == "directory":
-                    self.assertEqual((conflict / "user-data").read_text(), "keep")
+                    self.assertEqual((conflict / "user-data").read_text(encoding="utf-8"), "keep")
                     shutil.rmtree(conflict)
                 elif kind == "file":
-                    self.assertEqual(conflict.read_text(), "keep")
+                    self.assertEqual(conflict.read_text(encoding="utf-8"), "keep")
                     conflict.unlink()
                 else:
                     self.assertTrue(conflict.is_symlink())
@@ -96,6 +114,15 @@ class AgentSkillTests(unittest.TestCase):
     def test_moving_checkout_preserves_internal_discovery(self):
         moved = self.root / "moved checkout"
         self.checkout.rename(moved)
+        if os.name == "nt":
+            # The temporary checkout materializes root placeholder symlinks with
+            # absolute targets; retarget them after the move like a POSIX
+            # relative symlink would follow automatically.
+            for skill in ("easyeda-repo-lookup", "easyeda-repo-maintain"):
+                link = moved / ".agents/skills" / skill / "scripts/repo-root.py"
+                if link.is_symlink():
+                    link.unlink()
+                    link.symlink_to((moved / "scripts/agent-repo-root.py").resolve())
         result = self.cli(checkout=moved)
         self.assertEqual(result.returncode, 0, result.stderr)
         path = self.target / "easyeda-repo-lookup/scripts/repo-root.py"
@@ -104,9 +131,12 @@ class AgentSkillTests(unittest.TestCase):
         self.assertEqual(Path(result.stdout.strip()), moved)
 
     def test_wrong_repository_is_rejected(self):
-        (self.checkout / "go.mod").write_text("module example.com/another-project\n")
+        (self.checkout / "go.mod").write_text("module example.com/another-project\n", encoding="utf-8")
+        script = self.checkout / ".agents/skills/easyeda-repo-lookup/scripts/repo-root.py"
+        if os.name == "nt" and not script.is_symlink():
+            script = REPO / "scripts/agent-repo-root.py"
         result = subprocess.run(
-            [sys.executable, str(self.checkout / ".agents/skills/easyeda-repo-lookup/scripts/repo-root.py")],
+            [sys.executable, str(script)],
             text=True, capture_output=True,
         )
         self.assertNotEqual(result.returncode, 0)
@@ -119,7 +149,7 @@ class AgentSkillTests(unittest.TestCase):
         destination.symlink_to(old, target_is_directory=True)
         result = self.cli("--scope", "all", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(os.readlink(destination), str(old))
+        self.assertEqual(readlink_text(destination), str(old))
         self.assertIn("would migrate", result.stdout)
         result = self.cli("--scope", "all")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -131,14 +161,14 @@ class AgentSkillTests(unittest.TestCase):
         self.target.mkdir()
         destination = self.target / "easyeda-agent"
         destination.mkdir()
-        (destination / "SKILL.md").write_text("user's release installation")
+        (destination / "SKILL.md").write_text("user's release installation", encoding="utf-8")
         self.assertNotEqual(self.cli("--scope", "design").returncode, 0)
-        self.assertEqual((destination / "SKILL.md").read_text(), "user's release installation")
+        self.assertEqual((destination / "SKILL.md").read_text(encoding="utf-8"), "user's release installation")
         shutil.rmtree(destination)
         old = self.root / "other-checkout/skills/easyeda-agent"
         destination.symlink_to(old, target_is_directory=True)
         self.assertNotEqual(self.cli("--scope", "all").returncode, 0)
-        self.assertEqual(os.readlink(destination), str(old))
+        self.assertEqual(readlink_text(destination), str(old))
 
     def test_failed_migration_restores_old_link(self):
         sources = installer.skill_sources(self.checkout, "all")
@@ -157,7 +187,7 @@ class AgentSkillTests(unittest.TestCase):
         with patch.object(Path, "symlink_to", fail_later):
             with self.assertRaises(OSError):
                 installer.install(plan, False)
-        self.assertEqual(os.readlink(destination), str(old))
+        self.assertEqual(readlink_text(destination), str(old))
         self.assertEqual(list(self.target.iterdir()), [destination])
 
     def test_multiple_targets_are_preflighted_and_aliases_are_deduplicated(self):
@@ -206,8 +236,13 @@ class RepositoryContractTests(unittest.TestCase):
         }
         for name, target in expected.items():
             path = REPO / name
-            self.assertTrue(path.is_symlink(), name)
-            self.assertEqual(os.readlink(path), target)
+            if path.is_symlink():
+                self.assertEqual(readlink_text(path), target)
+            else:
+                # Windows checkouts with core.symlinks=false store the link
+                # target text in a regular file; verify that placeholder.
+                self.assertEqual(os.name, "nt", name)
+                self.assertEqual(path.read_text(encoding="utf-8").strip(), target, name)
             self.assertTrue(path.resolve().exists(), name)
         self.assertFalse((REPO / "skills").exists())
         self.assertFalse((REPO / ".agents/skills/easyeda-agent").is_symlink())
@@ -218,7 +253,7 @@ class RepositoryContractTests(unittest.TestCase):
                  ("README.md", "agent-collaboration.md", "release-workflow.md")]
         paths += list((REPO / ".agents/skills").glob("easyeda-repo-*/SKILL.md"))
         for path in paths:
-            for link in re.findall(r"\[[^\]]*\]\(([^)]+)\)", path.read_text()):
+            for link in re.findall(r"\[[^\]]*\]\(([^)]+)\)", path.read_text(encoding="utf-8")):
                 parsed = urlsplit(link)
                 if parsed.scheme or parsed.netloc or not parsed.path:
                     continue
