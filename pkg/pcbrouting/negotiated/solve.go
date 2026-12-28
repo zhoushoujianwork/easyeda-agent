@@ -398,6 +398,9 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 							candidate = probeDetour(full, specs, target, extra, add, opt, layerCost, limits, until, log)
 						}
 						log("pair %s + %s: gained %v, failed %v, violations %d\n", target.Net, n, candidate.Gained, candidate.Failed, len(candidate.Violations))
+						for _, lost := range candidate.RejectedLosses {
+							rejected[lost] = true
+						}
 						for _, lost := range candidate.Lost {
 							rejected[lost] = true
 						}

@@ -85,6 +85,14 @@ func TestDetourChecksBothOldNets(t *testing.T) {
 	if !reflect.DeepEqual(got.Gained, []string{"NEW"}) || !reflect.DeepEqual(got.Moved, []string{"OLD", "SIDE"}) || len(got.Plans) != 3 || len(got.Violations) != 0 || !reflect.DeepEqual(orig, b) {
 		t.Fatalf("failed=%v violations=%v moved=%v", got.Failed, got.Violations, got.Moved)
 	}
+	// 切点以外的两段铜必须保留，不能由整网回退掩盖局部失败。
+	side := got.Plans[2].Lines
+	if len(side) < 3 || !reflect.DeepEqual(side[len(side)-2:], []route.Line{
+		{Layer: 0, X1: 40, Y1: 250, X2: 82.5, Y2: 250},
+		{Layer: 0, X1: 260, Y1: 250, X2: 217.5, Y2: 250},
+	}) {
+		t.Fatalf("missing retained ends: %+v", side)
+	}
 	limits.MinWidth = func(net string) float64 {
 		if net == "SIDE" {
 			return 8
