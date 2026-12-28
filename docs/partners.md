@@ -1,6 +1,6 @@
 # 合作伙伴与推荐位说明
 
-README 和 [官网](https://easyeda-agent.daboluo.cc/) 的“合作伙伴”区是**广告**：通过其中的链接注册并付费，本项目会获得分成。
+README 的“合作伙伴”区展示**广告**。通过其中的链接注册并付费，本项目会获得分成。
 工具功能不受影响，也不限定你用哪家模型。
 
 ## 当前合作伙伴
@@ -15,7 +15,7 @@ README 和 [官网](https://easyeda-agent.daboluo.cc/) 的“合作伙伴”区�
 | OpenAI 兼容 Base URL | `https://amr-link.open-design.ai/v1` |
 | Anthropic 协议 Base URL | `https://amr-link.open-design.ai` |
 
-模型名、价格和额度规则以对方控制台为准。2026-12-22 用 GPT 和 Claude 模型试过两种接口可用；其他模型未测，也没有用它跑过完整的电路设计。
+模型名、价格和额度规则以对方控制台为准。2026-12-22 用 GPT 和 Claude 模型试过两种接口可用；DeepSeek、Gemini 和完整电路设计流程尚未实测，推广注册及付费归因尚待合作方核对。
 
 ## 展示规则
 
