@@ -11,6 +11,10 @@ import (
 // ReservePairVias 在一次性试算网格中，为前两条网络预留互不冲突的首孔。
 // 仅用于双层板。没有合适的预留位置时，调用方仍可继续常规搜索。
 func ReservePairVias(p *Problem, variant int) ([]int32, bool) {
+	return reservePairVias(p, variant, new([2]int))
+}
+
+func reservePairVias(p *Problem, variant int, source *[2]int) ([]int32, bool) {
 	if len(p.Nets) < 2 || variant < 0 || variant > 3 {
 		return nil, false
 	}
@@ -33,6 +37,7 @@ func ReservePairVias(p *Problem, variant int) ([]int32, bool) {
 				return math.Hypot(x-pad.X, y-pad.Y)
 			}
 			sort.SliceStable(sites, func(a, b int) bool { return dist(sites[a]) < dist(sites[b]) })
+			source[i] = j
 			choices[i] = sites[:min(len(sites), 1024)]
 		}
 		if len(choices[i]) == 0 {
