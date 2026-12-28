@@ -88,6 +88,12 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run test:dsh
+      - name: Verify checkout Skill link rollback on Windows
+        if: runner.os == 'Windows'
+        run: |
+          python -m unittest discover -s scripts/tests -p test_agent_skills.py -k test_windows_link_target
+          python -m unittest discover -s scripts/tests -p test_agent_skills.py -k test_failed_migration_restores_old_link
+          python -m unittest discover -s scripts/tests -p test_agent_skills.py -k test_link_creation_failure_rolls_back_only_new_links
       - name: Verify native download, version check and temporary replacement
         run: go test ./internal/selfupdate -run '^TestNativeDownloadedBinaryVerificationAndReplacement$' -count=1 -v
       - name: Verify component patch files and legacy PowerShell argument passing

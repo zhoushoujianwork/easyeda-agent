@@ -2,6 +2,7 @@
 """Link checkout Skills, preserving release installs and unrelated checkouts."""
 
 import argparse
+import ntpath
 import os
 from pathlib import Path
 
@@ -28,6 +29,20 @@ def target_dirs(target: str) -> list[Path]:
         Path(os.environ.get(f"{client.upper()}_HOME") or str(Path.home() / f".{client}")).expanduser() / "skills"
         for client in clients
     ]
+
+
+def windows_link_path(value: str) -> str:
+    """Translate the extended path form returned by Windows os.readlink."""
+    if value[:8].lower() == "\\\\?\\unc\\":
+        return "\\\\" + value[8:]
+    if value.startswith("\\\\?\\") and ntpath.splitdrive(value[4:])[0].endswith(":"):
+        return value[4:]
+    return value
+
+
+def link_target(path: Path) -> str:
+    value = os.readlink(path)
+    return windows_link_path(value) if os.name == "nt" else value
 
 
 def legacy_link(source: Path, destination: Path) -> bool:
@@ -89,7 +104,7 @@ def install(plan: list[tuple[Path, Path, bool]], dry_run: bool) -> None:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 previous = None
                 if legacy_link(source, destination):
-                    previous = os.readlink(destination)
+                    previous = link_target(destination)
                     destination.unlink()
                     created.append((source, destination, previous))
                 destination.symlink_to(source, target_is_directory=True)
@@ -99,7 +114,7 @@ def install(plan: list[tuple[Path, Path, bool]], dry_run: bool) -> None:
     except OSError:
         # Undo only links this invocation created and still owns.
         for source, destination, previous in reversed(created):
-            if destination.is_symlink() and os.readlink(destination) == str(source):
+            if destination.is_symlink() and Path(link_target(destination)) == source:
                 destination.unlink()
             if previous is not None and not destination.exists() and not destination.is_symlink():
                 destination.symlink_to(previous, target_is_directory=True)
