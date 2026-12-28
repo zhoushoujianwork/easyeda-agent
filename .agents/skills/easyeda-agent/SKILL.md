@@ -66,6 +66,11 @@ metadata:
 - 临时隐藏属性只能使用可恢复的 typed 视图接口，保存旧值、恢复并回读；不改属性内容来隐藏问题。
 - DRC、连接检查、几何和图面分别说明覆盖事实；原生 `pcb drc` 的 `passed:false` 是失败，SCH 的 INFO 不等于错误。
   离线通过、导出成功或截图不能代替现场持久化、制造或硬件验证。
+- 交付终检按同一最终 `save → doc reload` 板版本报告三级风险分级（L1 DRC 通过 / L2 启发式与预仿真风险通过 / L3 可打样建议）。
+  固定顺序为 `easyeda pcb drc --json > drc.json`（有违规时非零退出但仍写出文件，先记录退出码，不要用 `&&` 短路）
+  `→ easyeda pcb check --json --drc-evidence drc.json`，两步之间不得写入。三层必须始终逐行出现；L1 未通过或未验证时
+  L2 写“未进入（L1 未通过/未验证）”；出具 L3 时逐字附带“未做完整 SI/PI/热仿真、未做实物验证”。风险分级不改变
+  `pcb check` 的 `passed`/`--strict` 语义，详见[写后读取与完成证据](references/design-flow.md#写后读取与完成证据)。
 
 ## 阶段入口与收尾
 
@@ -79,7 +84,7 @@ metadata:
 | 原理图 | 活动页快照、真实引脚、网络和图面几何 | 用 schematic_check 的 delivery 和 findings 定位问题，缺完整结果时运行 `sch check --json`。优先局部修正标记重叠、离网引脚、分区框和图签。仅在用户明确要求重排时才规划布局变化 | 改后保存重载，核对引脚网络、图面和原生 DRC。检查未通过时说明剩余问题，禁止凭执行过某个动作判定完成 |
 | PCB 布局 | 导入后先电源网着色（`pcb config net-color --role power`，信号保持默认色），再按顺序：板框+圆角 → 螺丝孔 → 原点 → 器件布局 | `pcb layout-lint` 无重叠/出框/短路（有 `pcb tidy` 时先整理），两轮自检，展示复核包 |
 | PCB 布线 | 新 dump 作基线；重新确认无器件重叠 | 按优先级：fanout → 电源干线+GND 铺铜 → 差分 → 普通信号；GND 只走电源芯片回流与晶振包地；DRC 落盘无连接错误 |
-| 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检 |
+| 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检，输出 L1/L2/L3 风险分级 |
 
 ## 按任务读取
 

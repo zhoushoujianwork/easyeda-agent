@@ -377,6 +377,13 @@ type pcbCheckReport struct {
 	Limitations []string            `json:"limitations,omitempty"`
 	Incomplete  bool                `json:"incomplete"`
 	Coverage    pcbGeometryCoverage `json:"coverage"`
+	// CLI-layer risk grade fields; internal gather callers leave them nil.
+	Target    *riskTarget      `json:"target,omitempty"`
+	RiskGrade *riskGradeReport `json:"riskGrade,omitempty"`
+	// dfmBlockers is the structured DFM coverage proof collected while the
+	// report is gathered; it feeds riskGrade.dfmGate and is never serialized
+	// on its own (keeps legacy passed/incomplete semantics unchanged).
+	dfmBlockers []riskBlocker `json:"-"`
 }
 
 // analyzePcbCheck is the copper-only DFM core (no silkscreen). Thin wrapper over
@@ -2033,10 +2040,78 @@ func runPcbCheck(cfg *appConfig, window string, couplingW float64, checkSpec *sp
 }
 
 func runPcbCheckWithOptions(cfg *appConfig, window string, couplingW float64, checkSpec *spec.Spec, strict, asJSON bool, opts pcbCheckOptions, stdout, stderr io.Writer) error {
+	var evidence *drcEvidence
+	if strings.TrimSpace(opts.DrcEvidencePath) != "" {
+		raw, err := readDrcEvidenceFile(opts.DrcEvidencePath)
+		if err != nil {
+			return err
+		}
+		evidence, err = parseDrcEvidence(raw)
+		if err != nil {
+			return fmt.Errorf("drc evidence: %w", err)
+		}
+	}
+
+	capture := newPCBCaptureEvidence()
+	// Validate rules before any geometry/snapshot read, preserving the existing
+	// fail-fast contract for unreadable DRC rule units.
+	captureCfg := *cfg
+	captureCfg.capture = capture
+	if _, ruleErr := fetchPcbRules(&captureCfg, window); ruleErr != nil {
+		return ruleErr
+	}
+	fullSnapOpts := boardSnapshotOpts{withSilk: true, withRules: true, withLayers: true, withCopper: true}
+	captureTarget := asJSON || evidence != nil
+	var preTarget *riskTarget
+	var preErr error
+	if captureTarget {
+		preSnap, snapErr := fetchBoardSnapshot(cfg, window, fullSnapOpts)
+		if snapErr != nil {
+			preErr = fmt.Errorf("pre-check board snapshot: %w", snapErr)
+		} else {
+			preTarget, preErr = buildRiskTarget(window, preSnap)
+			if preErr != nil {
+				preErr = fmt.Errorf("pre-check board snapshot: %w", preErr)
+			}
+		}
+	}
+
+	opts.capture = capture
 	rep, err := gatherPcbCheckReportWithOptions(cfg, window, couplingW, checkSpec, stderr, opts)
 	if err != nil {
 		return err
 	}
+
+	var target *riskTarget
+	var targetErr string
+	if captureTarget {
+		if preErr != nil {
+			targetErr = preErr.Error()
+		} else if postSnap, postErr := fetchBoardSnapshot(cfg, window, fullSnapOpts); postErr != nil {
+			targetErr = "post-check board snapshot: " + postErr.Error()
+		} else if postTarget, err := buildRiskTarget(window, postSnap); err != nil {
+			targetErr = "post-check board snapshot: " + err.Error()
+		} else if fields := riskTargetMismatchFields(*preTarget, *postTarget); len(fields) > 0 {
+			targetErr = fmt.Sprintf("board target drifted during pcb check (before=%s after=%s; changed: %s)",
+				shortDigest(preTarget.SnapshotDigest), shortDigest(postTarget.SnapshotDigest), strings.Join(fields, ", "))
+		} else if err := riskCaptureMatchesTarget(capture, preTarget); err != nil {
+			targetErr = "pcb check capture identity unstable: " + err.Error()
+		} else {
+			target = preTarget
+		}
+	}
+	rep.Target = target
+	grade := evaluateRiskGrade(riskGradeInput{
+		Evidence:             evidence,
+		Target:               target,
+		TargetStabilityError: targetErr,
+		DisablePreSim:        opts.DisablePreSim,
+		PreSim:               rep.PreSim,
+		DfmBlockers:          rep.dfmBlockers,
+		Summary:              rep.Summary,
+		Incomplete:           rep.Incomplete,
+	})
+	rep.RiskGrade = &grade
 
 	if asJSON {
 		enc := json.NewEncoder(stdout)
@@ -2070,6 +2145,15 @@ func gatherPcbCheckReport(cfg *appConfig, window string, couplingW float64, chec
 }
 
 func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW float64, checkSpec *spec.Spec, stderr io.Writer, opts pcbCheckOptions) (*pcbCheckReport, error) {
+	if opts.capture != nil {
+		copyCfg := *cfg
+		copyCfg.capture = opts.capture
+		cfg = &copyCfg
+	}
+	var dfmBlockers []riskBlocker
+	addDfmBlocker := func(code, message string) {
+		dfmBlockers = append(dfmBlockers, riskBlocker{Code: code, Message: message})
+	}
 	rules, ruleErr := fetchPcbRules(cfg, window)
 	if ruleErr != nil {
 		return nil, ruleErr
@@ -2087,6 +2171,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	arcs, aerr := fetchPcbArcs(cfg, window)
 	if aerr != nil {
 		fmt.Fprintf(stderr, "warning: arc fetch failed, dangling-end check runs without arc-awareness (%v)\n", aerr)
+		addDfmBlocker(riskBlockerDfmArcsUnavailable, "copper arc inventory unavailable: "+aerr.Error())
 		arcs = nil
 	}
 	vias, err := fetchPcbVias(cfg, window)
@@ -2099,6 +2184,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	silk, err := fetchPcbSilk(cfg, window)
 	if err != nil {
 		fmt.Fprintf(stderr, "warning: silkscreen-flipped check skipped (%v) — update the connector to enable it\n", err)
+		addDfmBlocker(riskBlockerDfmSilkUnavailable, "silkscreen inventory unavailable: "+err.Error())
 		silk = nil
 	}
 	// Declared differential pairs + equal-length groups (#176) tell the 3W rule
@@ -2111,6 +2197,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	constraintsKnown := derr == nil
 	if derr != nil {
 		fmt.Fprintf(stderr, "warning: differential-pair/equal-length constraints unavailable (%v) — the 3W rule cannot tell an intentional pair from crosstalk\n", derr)
+		addDfmBlocker(riskBlockerDfmConstraintsUnavailable, "differential-pair/equal-length constraints unavailable: "+derr.Error())
 		diffPairs, declaredGroups = nil, nil
 	}
 
@@ -2118,6 +2205,13 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	rep.Coverage = coverage
 	rep.Incomplete = !coverage.Complete
 	rep.Limitations = append(rep.Limitations, coverage.Limitations...)
+	if !coverage.Complete {
+		msg := "geometry coverage incomplete"
+		if len(coverage.Limitations) > 0 {
+			msg = strings.Join(coverage.Limitations, "; ")
+		}
+		addDfmBlocker(riskBlockerDfmGeometryCoverage, msg)
+	}
 	if aerr != nil {
 		rep.Incomplete = true
 		rep.Limitations = append(rep.Limitations, "copper arc inventory unavailable: "+aerr.Error())
@@ -2135,6 +2229,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	slots, serr := fetchPcbSlots(cfg, window)
 	if serr != nil {
 		fmt.Fprintf(stderr, "warning: clearance check runs without slot/cutout data (%v)\n", serr)
+		addDfmBlocker(riskBlockerDfmSlotDataUnavailable, "slot/cutout data unavailable: "+serr.Error())
 		slots = nil
 	}
 	addClearanceFindings(&rep, findClearanceViolations(tracks, pads, vias, slots, clearance, rules.clearanceTrackTrackMil))
@@ -2144,6 +2239,9 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 		rep.Summary.Clearance++
 	}
 	rep.Limitations = append(rep.Limitations, holeLimits...)
+	if len(holeLimits) > 0 {
+		addDfmBlocker(riskBlockerDfmHoleClearanceIncomplete, joinCapped(holeLimits, 8))
+	}
 	// R15 (#118): netless embedded vias re-materialize on every reload, so this
 	// tripwire fires whenever a re-bond is due (fix: `pcb via-bond`).
 	for _, f := range findNetlessViaInPad(pads, vias) {
@@ -2159,6 +2257,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	// gap by that much (live: an 11 mil gap read as 16 and passed an 11.8 rule).
 	if ob, drawn, oerr := fetchPcbOutlineBBox(cfg, window); oerr != nil {
 		fmt.Fprintf(stderr, "warning: copper-near-edge check skipped (%v)\n", oerr)
+		addDfmBlocker(riskBlockerDfmOutlineUnavailable, "copper-near-edge check skipped: "+oerr.Error())
 	} else if drawn {
 		outline := &layoutBBox{MinX: ob.MinX, MinY: ob.MinY, MaxX: ob.MaxX, MaxY: ob.MaxY}
 		edgeClr := rules.copperToEdgeMil
@@ -2169,16 +2268,25 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.CopperNearEdge++
 		}
+	} else {
+		addDfmBlocker(riskBlockerDfmOutlineUnavailable, "board outline not drawn; copper-near-edge and silk-off-board checks not judged")
 	}
 
 	// Zone-violation is a LIVE-only rule (issue #126): claimed parts must sit in
 	// their S0 functional zone's board sub-rect. Only runs when the project has
-	// zone claims (`pcb zones set`); degrades gracefully on any fetch failure.
-	if zones, _, zerr := loadZoneClaims(cfg, window); zerr == nil && len(zones) > 0 {
+	// zone claims (`pcb zones set`); any read failure is recorded as a structured
+	// DFM coverage blocker instead of an unqualified pass.
+	zones, _, zerr := loadZoneClaims(cfg, window)
+	if zerr != nil {
+		fmt.Fprintf(stderr, "warning: zone-violation check skipped (%v)\n", zerr)
+		addDfmBlocker(riskBlockerDfmZoneCheckUnavailable, "zone-violation check skipped: "+zerr.Error())
+	} else if len(zones) > 0 {
 		if board, berr := fetchBoardRect(cfg, window); berr != nil {
 			fmt.Fprintf(stderr, "warning: zone-violation check skipped (%v)\n", berr)
+			addDfmBlocker(riskBlockerDfmZoneCheckUnavailable, "zone-violation check skipped: "+berr.Error())
 		} else if parts, perr := fetchZoneParts(cfg, window); perr != nil {
 			fmt.Fprintf(stderr, "warning: zone-violation check skipped (%v)\n", perr)
+			addDfmBlocker(riskBlockerDfmZoneCheckUnavailable, "zone-violation check skipped: "+perr.Error())
 		} else {
 			for _, f := range findZoneViolations(zones, board, parts) {
 				rep.Findings = append(rep.Findings, f)
@@ -2200,6 +2308,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	// 地拦人（docs/concepts.md 的三层置信度表）。
 	if connSnap, cerr := fetchBoardSnapshot(cfg, window, boardSnapshotOpts{}); cerr != nil {
 		fmt.Fprintf(stderr, "warning: connector layout checks skipped (%v)\n", cerr)
+		addDfmBlocker(riskBlockerDfmConnectorUnavailable, "connector layout checks skipped: "+cerr.Error())
 	} else {
 		conns := collectBoardConnectors(connSnap, checkSpec)
 		for _, f := range findInternalOnEdge(conns, connSnap.Outline) {
@@ -2226,12 +2335,14 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	if ants, regions, copperLayers, aerr := fetchAntennaContext(cfg, window, silk); aerr != nil {
 		rep.Incomplete = true
 		rep.Limitations = append(rep.Limitations, "antenna keep-out check incomplete: "+aerr.Error())
+		addDfmBlocker(riskBlockerDfmAntennaIncomplete, "antenna keep-out check incomplete: "+aerr.Error())
 		fmt.Fprintf(stderr, "warning: antenna keep-out check incomplete (%v)\n", aerr)
 	} else {
 		for _, f := range findAntennaKeepout(ants, regions, copperLayers) {
 			if f.Type == "antenna-keepout-incomplete" {
 				rep.Incomplete = true
 				rep.Limitations = append(rep.Limitations, f.Message)
+				addDfmBlocker(riskBlockerDfmAntennaIncomplete, f.Message)
 			}
 			rep.Findings = append(rep.Findings, f)
 			rep.Summary.AntennaKeepout++
@@ -2244,8 +2355,10 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	if board, drawn, oerr := fetchPcbOutlineBBox(cfg, window); oerr != nil {
 		rep.Incomplete = true
 		rep.Limitations = append(rep.Limitations, "silk-off-board check incomplete: "+oerr.Error())
+		addDfmBlocker(riskBlockerDfmOutlineUnavailable, "silk-off-board check incomplete: "+oerr.Error())
 	} else if !drawn {
 		rep.Limitations = append(rep.Limitations, "silk-off-board not judged: no board outline drawn yet")
+		addDfmBlocker(riskBlockerDfmOutlineUnavailable, "silk-off-board not judged: no board outline drawn yet")
 	} else {
 		for _, f := range findSilkOffBoard(silk, board) {
 			rep.Findings = append(rep.Findings, f)
@@ -2263,6 +2376,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	poursKnown := false
 	if pours, perr := fetchPcbPours(cfg, window); perr != nil {
 		fmt.Fprintf(stderr, "warning: pour/plane + power-distribution checks skipped (%v)\n", perr)
+		addDfmBlocker(riskBlockerDfmPourInventory, "pour/plane + power-distribution checks skipped: "+perr.Error())
 	} else {
 		prePours = pours
 		poursKnown = true
@@ -2272,6 +2386,7 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 		var planes []pcbPlaneLayer
 		if lerr != nil {
 			fmt.Fprintf(stderr, "warning: plane data unavailable (%v)\n", lerr)
+			addDfmBlocker(riskBlockerDfmStackupUnavailable, "plane data unavailable: "+lerr.Error())
 			stackup = pcbStackupInfo{Limitations: []string{"stackup read failed: " + lerr.Error()}}
 		} else {
 			planes = stackup.Planes
@@ -2323,14 +2438,16 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 	tallyPcbCheckLevels(&rep)
 	rep.Passed = rep.Summary.Total == 0 && !rep.Incomplete
 	rep.Limitations = uniqueStrings(rep.Limitations)
+	rep.dfmBlockers = normalizeRiskBlockers(dfmBlockers)
 	if !opts.DisablePreSim {
 		preCfg := opts.PreSimConfig
 		if opts.PreSimAll {
 			preCfg.IncludeNameHeuristics = true
 		}
 		preCfg = preCfg.withDefaults()
-		derivedDecls, declNotes := presimBlockDeclarations(checkSpec, presimBoardNetSet(pads, tracks, arcs, vias))
+		derivedDecls, declNotes, declBlockers := presimBlockDeclarationsDetailed(checkSpec, presimBoardNetSet(pads, tracks, arcs, vias))
 		preCfg.NetDeclarations = mergePresimDeclarations(derivedDecls, preCfg.NetDeclarations)
+		cov := coverage
 		in := pcbPreSimInput{
 			Pads: pads, Tracks: tracks, Arcs: arcs, Vias: vias, Rules: rules,
 			DeclaredPairs:            diffPairs,
@@ -2341,7 +2458,13 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 			Planes:                   prePlanes,
 			PoursKnown:               poursKnown,
 			InputLimitations:         declNotes,
+			InputBlockers:            declBlockers,
+			Coverage:                 &cov,
+			ArcsUnavailable:          aerr != nil,
 			Config:                   preCfg,
+		}
+		if aerr != nil {
+			in.ArcsError = aerr.Error()
 		}
 		// pcb.report is only required when declared constraints/declarations
 		// need length/skew/spread measurement or name heuristics need lengths.
@@ -2352,6 +2475,11 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 			areas, ok, lims := fetchPcbPouredGNDFills(cfg, window)
 			in.GNDFills, in.PouredFillsKnown = areas, ok
 			in.InputLimitations = append(in.InputLimitations, lims...)
+			if !ok {
+				for _, lim := range lims {
+					in.InputBlockers = append(in.InputBlockers, riskBlocker{Code: riskBlockerPresimMaterializedGNDUnavailable, Message: lim})
+				}
+			}
 		} else if presimRuleEnabled(preCfg, "return-path-risk") && poursKnown && in.Stackup.OrderKnown && presimHasKnownReferencePlane(in.Planes) {
 			in.PouredFillsKnown = true // full plane reference, no fill boundaries needed
 		}
@@ -2739,6 +2867,7 @@ func renderPcbCheckReport(rep pcbCheckReport, w io.Writer) {
 	s := rep.Summary
 	fmt.Fprintf(w, "PCB check (DFM): %d track(s), %d via(s), %d pad(s) — %d issue(s)\n",
 		rep.TrackCount, rep.ViaCount, rep.PadCount, s.Total)
+	renderRiskGradeBlock(rep.RiskGrade, rep.Target, w)
 	for _, limitation := range rep.Limitations {
 		fmt.Fprintf(w, "  LIMIT %s\n", limitation)
 	}

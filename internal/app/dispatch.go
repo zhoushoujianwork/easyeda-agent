@@ -92,6 +92,10 @@ type appConfig struct {
 	// is the mechanism that removes the doc-switch race — a long op (autoLayout)
 	// can no longer scatter the wrong page because the foreground drifted.
 	doc string
+	// capture, when non-nil, observes every action response issued through
+	// requestAction with the shared identity/ordering evidence checks (used by
+	// `pcb check` to reject mixed-board reads). Nil for ordinary commands.
+	capture *pcbCaptureEvidence
 }
 
 // portRange parses the ports string and returns (start, end, err).
@@ -561,12 +565,19 @@ func requestActionTimed(cfg *appConfig, action, window string, payload any, time
 	// 等它排空就行」。这里统一等(见 queue_blocked_retry.go):这是所有动作的
 	// 唯一底层出口,--doc guard 的 pages.list 也从这里走 —— 而恢复段正是被
 	// 那道 guard 挡在门外的(2026-08-26 U2 七条连接因此丢失)。
+	started := time.Now()
 	var res *actionResult
 	err := retryWhileQueueBlocked(action, func() error {
 		var e error
 		res, e = requestActionOnce(cfg, action, window, payload, timeout)
 		return e
 	}, queueBlockRetryPolicy{Stderr: queueWaitProgress})
+	if cfg != nil && cfg.capture != nil {
+		// Record identity drift on the shared evidence; callers inspect
+		// capture.IdentityVerified/mismatch after the read phase instead of
+		// aborting mid-collection.
+		_ = cfg.capture.observe(action, started, res, err)
+	}
 	return res, err
 }
 
