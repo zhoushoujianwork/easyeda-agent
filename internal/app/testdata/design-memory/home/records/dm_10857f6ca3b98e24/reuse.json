@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "slots": {
+    "components": [
+      {
+        "id": "ldo",
+        "required": true,
+        "partClass": "sot-223-ldo",
+        "pinRoles": {
+          "1": [
+            "pwr:gnd"
+          ],
+          "2": [
+            "pwr:3v3"
+          ],
+          "3": [
+            "sig:vin"
+          ]
+        }
+      },
+      {
+        "id": "cin",
+        "required": false,
+        "partClass": "mlcc-0805"
+      },
+      {
+        "id": "cout",
+        "required": false,
+        "partClass": "mlcc-0805"
+      }
+    ],
+    "nets": [
+      {
+        "id": "sig:vin",
+        "role": "power",
+        "scope": "local"
+      },
+      {
+        "id": "pwr:3v3",
+        "role": "power",
+        "scope": "global"
+      },
+      {
+        "id": "pwr:gnd",
+        "role": "ground",
+        "scope": "global"
+      }
+    ]
+  },
+  "stageReuse": {
+    "selection": "guidance",
+    "connectivity": "deterministic",
+    "layout-plan": "deterministic",
+    "routing": "guidance",
+    "readback-diff": "not-reusable"
+  },
+  "predicates": [
+    {
+      "id": "rail-3v3",
+      "kind": "eq",
+      "lhs": "target.supply.3v3",
+      "rhs": true,
+      "required": true
+    },
+    {
+      "id": "current-le-300",
+      "kind": "lte",
+      "lhs": "target.supply.3v3.currentMaxMa",
+      "rhs": {
+        "value": 300,
+        "unit": "mA"
+      },
+      "required": true
+    },
+    {
+      "id": "layers-4",
+      "kind": "eq",
+      "lhs": "target.board.copperLayers",
+      "rhs": 4,
+      "required": true
+    },
+    {
+      "id": "low-noise",
+      "kind": "eq",
+      "lhs": "target.requirements.lowNoiseLdo",
+      "rhs": true,
+      "required": true
+    }
+  ],
+  "adaptations": [],
+  "forbidden": [
+    "layout-plan.pcb.instance",
+    "routing.result.copper",
+    "readback-diff-as-proof"
+  ]
+}

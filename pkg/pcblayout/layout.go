@@ -91,7 +91,10 @@ type Report struct {
 }
 
 func (r Request) Validate(board pcbmodel.Board) error {
-	if err := board.Validate(true); err != nil {
+	// Placement itself is stackup-agnostic; accept up to four declared copper
+	// layers here. Routing still refuses via spans it cannot model (pcbsolve
+	// validates that), so this does not silently claim multilayer routing.
+	if err := board.ValidateLayers(4); err != nil {
 		return err
 	}
 	if r.MinGap < 0 || r.MaxStates < 1 || r.MaxStates > 2000000 || r.MaxCandidates < 1 || r.MaxCandidates > 100 {
@@ -251,19 +254,31 @@ func ApplyGroup(board pcbmodel.Board, group Group, move Move) (pcbmodel.Board, b
 			return board, false, fmt.Errorf("member %s is missing", ref)
 		}
 	}
-	out.Tracks = append([]pcbmodel.Track(nil), board.Tracks...)
+	// Copying must not change nil-ness: independent provenance checks compare
+	// the derived board with reflect.DeepEqual, where a nil slice and an empty
+	// but non-nil slice are different facts.
+	if board.Tracks != nil {
+		out.Tracks = make([]pcbmodel.Track, len(board.Tracks))
+		copy(out.Tracks, board.Tracks)
+	}
 	for i, t := range out.Tracks {
 		if trackIDs[t.ID] {
 			out.Tracks[i] = tr.Track(t)
 		}
 	}
-	out.Vias = append([]pcbmodel.Via(nil), board.Vias...)
+	if board.Vias != nil {
+		out.Vias = make([]pcbmodel.Via, len(board.Vias))
+		copy(out.Vias, board.Vias)
+	}
 	for i, v := range out.Vias {
 		if viaIDs[v.ID] {
 			out.Vias[i] = tr.Via(v)
 		}
 	}
-	out.Regions = append([]pcbmodel.Region(nil), board.Regions...)
+	if board.Regions != nil {
+		out.Regions = make([]pcbmodel.Region, len(board.Regions))
+		copy(out.Regions, board.Regions)
+	}
 	for i, region := range out.Regions {
 		if regionIDs[region.ID] {
 			out.Regions[i] = tr.Region(region)

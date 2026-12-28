@@ -92,6 +92,19 @@ func TestLayoutOrderingPrefersNoMoveThenMinimumDistance(t *testing.T) {
 	}
 }
 
+func TestApplyGroupPreservesEmptyCopperSlices(t *testing.T) {
+	b := boardFixture()
+	b.Tracks, b.Vias, b.Regions = []pcbmodel.Track{}, []pcbmodel.Via{}, []pcbmodel.Region{}
+	group := pcblayout.Group{ID: "core", AnchorRef: "U1", Refs: []string{"U1"}, Offsets: []pcblayout.Offset{{Y: 10}}}
+	moved, changed, err := pcblayout.ApplyGroup(b, group, pcblayout.Move{Group: "core", Refs: []string{"U1"}, Pivot: pcbmodel.Point{50, 100}, DY: 10})
+	if err != nil || !changed {
+		t.Fatalf("apply: %v changed=%v", err, changed)
+	}
+	if moved.Tracks == nil || moved.Vias == nil || moved.Regions == nil {
+		t.Fatal("rigid transform collapsed empty copper slices to nil; provenance comparisons would fail")
+	}
+}
+
 func TestOppositeSideComponentsDoNotCreateAssemblyOverlap(t *testing.T) {
 	b := boardFixture()
 	back := b.Components[0]

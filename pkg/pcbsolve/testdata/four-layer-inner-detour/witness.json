@@ -1,0 +1,14 @@
+[
+  {
+    "demandId": "detour",
+    "routes": [
+      {"id": "detour/entry", "net": "A", "layer": 1, "width": 4, "points": [[30, 80], [60, 80]]},
+      {"id": "detour/middle", "net": "A", "layer": 15, "width": 4, "points": [[60, 80], [240, 80]]},
+      {"id": "detour/exit", "net": "A", "layer": 1, "width": 4, "points": [[240, 80], [270, 80]]}
+    ],
+    "vias": [
+      {"id": "detour/via-1", "net": "A", "at": [60, 80], "diameter": 16, "drill": 8, "fromLayer": 1, "toLayer": 15},
+      {"id": "detour/via-2", "net": "A", "at": [240, 80], "diameter": 16, "drill": 8, "fromLayer": 15, "toLayer": 1}
+    ]
+  }
+]

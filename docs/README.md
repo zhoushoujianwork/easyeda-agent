@@ -13,6 +13,8 @@
 | 了解合作推荐位的规则、联系合作 | [合作伙伴与推荐位说明](partners.md) |
 | 理解工作原理 | [架构](architecture.md) · [协议](protocol.md) · [概念表](concepts.md) |
 
+[工程插件设计](agent-plugin.md)说明如何将现有 Skill、CLI 和 MCP 组合成可复用能力包。当前安装仍按快速开始执行。
+
 下面是面向贡献者和维护者的完整索引。
 
 按当前问题选择入口，不需要先读全部文档。操作电路使用公开设计 Skill；查询或维护源码可以
@@ -34,6 +36,7 @@
 | 让 Agent 设计或修复电路 | [SKILL.md](../.agents/skills/easyeda-agent/SKILL.md) | 该入口的任务路由与参考 |
 | 交付清晰原理图和 PCB 正反面 | [设计图交付](../.agents/skills/easyeda-agent/references/design-drawings.md) | 实际回读图、官方图、离线图册与验证范围 |
 | 找到可改参数的相近案例 | [样例索引](../.agents/skills/easyeda-agent/references/examples/index.md) | 具体样例的来源、参数及回读 |
+| 沉淀并复用完整成功设计轨迹（设计记忆） | [设计记忆设计](design-memory-design.md) | [字段、检索、命令与测试](design-memory-design-detail.md)、[现场 Pilot 运行手册](design-memory-pilot.md)；离线闭环、Skill PoC 与 D 环境真实主机链路（partial-live-verified）已验，ESP32 对照/精选库 pending |
 | 确认能做什么、不能做什么 | [FEATURES.md](FEATURES.md) | [cli/README.md](cli/README.md) |
 | 理解概念与职责 | [concepts.md](concepts.md)、[architecture.md](architecture.md) | [schematic-connectivity-model.md](schematic-connectivity-model.md) |
 | 比较 PCB Layout/Router 算法、最优性与二层验证方案 | [调研与验证计划](pcb-layout-solver-research.md) | 开源源码、MCP/Skill 对照与分层测试；计划不代表已验收 |
@@ -43,6 +46,7 @@
 | 基于已有 PCB 做 3D 模型核对、修正和导出 | [PCB 3D 建模设计](pcb-3d-design.md) | [字段、动作与测试](pcb-3d-design-detail.md) |
 | 整板布线：扇出、官方自动布线与未通诊断 | [整板布线流水线](pcb-route-pipeline-design.md) | [命令与测试约定](pcb-route-pipeline-design-detail.md) |
 | 社区贡献 PCB 布局布线算法 | [PCB 求解社区设计](pcb-solver-community-design.md) | [数学模型与 PR 验收](pcb-solver-community-design-detail.md)、[概念表](concepts.md) |
+| 设计或优化离线 lane 规划、逃逸端口与分层车道分配 | [焊盘几何逃逸与分层车道路由设计](pad-escape-routing-design.md) | [pcbsolve 当前能力](../pkg/pcbsolve/README.md)、[lane 回归夹具](../pkg/pcbsolve/testdata/lane/README.md) |
 | 维护 Skill 和知识 | [skill-design.md](skill-design.md)、[编写约定](../.agents/skills/README.md) | [Agent 协作设计](agent-collaboration.md) |
 | 判断是否需要发布新版本 | [下一版本发布评估](releases/next-release.md) | 修复范围、版本建议和待补验收 |
 | 准备已获批准的版本发布 | [release-workflow.md](release-workflow.md) | [v1.8.0 发布准备](releases/release-1.8.md)、[仓库发布授权规则](../AGENTS.md) |

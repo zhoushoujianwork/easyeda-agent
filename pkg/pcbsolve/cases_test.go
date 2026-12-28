@@ -36,9 +36,15 @@ func TestFileCases(t *testing.T) {
 	}
 	var dirs []string
 	for _, e := range entries {
-		if e.IsDir() {
-			dirs = append(dirs, e.Name())
+		if !e.IsDir() {
+			continue
 		}
+		// testdata/lane holds lane-planning fixtures judged by their own test
+		// and does not carry the frozen solvecase expect.json contract.
+		if _, err := os.Stat(filepath.Join("testdata", e.Name(), "expect.json")); err != nil {
+			continue
+		}
+		dirs = append(dirs, e.Name())
 	}
 	sort.Strings(dirs)
 	if len(dirs) < 3 {

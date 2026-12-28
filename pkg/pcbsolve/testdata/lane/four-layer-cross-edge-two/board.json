@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "units": "mil",
+  "semanticHash": "lane-four-layer-cross-edge-two-v1",
+  "outline": {"bbox": {"minX": 0, "minY": 0, "maxX": 400, "maxY": 400}, "points": [[0, 0], [400, 0], [400, 400], [0, 400]], "source": "polygon"},
+  "stackup": {"copper": [
+    {"id": 1, "name": "TOP", "role": "signal"},
+    {"id": 15, "name": "IN1", "role": "signal"},
+    {"id": 16, "name": "IN2", "role": "signal"},
+    {"id": 2, "name": "BOTTOM", "role": "signal"}
+  ]},
+  "rules": {"clearance": 7.87, "trackTrack": 7.87, "copperToEdge": 7.87, "trackWidthMinimum": 9.84, "viaDiameter": 31.5, "viaDrill": 15.75, "holeClearance": 9.84, "holeToHole": 9.84, "source": "fixture"},
+  "components": [
+    {"ref": "U1", "side": 1, "anchor": [20, 200], "locked": true, "bbox": {"minX": 10, "minY": 190, "maxX": 30, "maxY": 210}, "pads": [{"padNumber": "1", "net": "A", "layer": 12, "center": [20, 200], "width": 12, "height": 12, "shape": "rect", "drill": 6}]},
+    {"ref": "U2", "side": 1, "anchor": [380, 200], "locked": true, "bbox": {"minX": 370, "minY": 190, "maxX": 390, "maxY": 210}, "pads": [{"padNumber": "1", "net": "A", "layer": 12, "center": [380, 200], "width": 12, "height": 12, "shape": "rect", "drill": 6}]},
+    {"ref": "U3", "side": 1, "anchor": [200, 20], "locked": true, "bbox": {"minX": 190, "minY": 10, "maxX": 210, "maxY": 30}, "pads": [{"padNumber": "1", "net": "B", "layer": 12, "center": [200, 20], "width": 12, "height": 12, "shape": "rect", "drill": 6}]},
+    {"ref": "U4", "side": 1, "anchor": [200, 380], "locked": true, "bbox": {"minX": 190, "minY": 370, "maxX": 210, "maxY": 390}, "pads": [{"padNumber": "1", "net": "B", "layer": 12, "center": [200, 380], "width": 12, "height": 12, "shape": "rect", "drill": 6}]}
+  ]
+}

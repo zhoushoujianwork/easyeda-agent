@@ -245,6 +245,13 @@ Workspace → Project → **Board** → schematic + PCB. Map to `eda.dmt_Board.*
 | `easyeda pcb enclosure plan` | Derive an editable enclosure spec from `pcb dump` + `pcb 3d models`: split shell (lip, auto snaps) or `--type slide` box, screw pillars at mounting holes or `--pillar`, side openings for edge connectors, `--top-cutout` openings, `--height` overrides; every item names its source. |
 | `easyeda pcb enclosure build` | Rasterize both parts (add/cut features, M2–M6 pillars, snaps, slide groove), check component/board clearance, part overlap, snaps, slide-out path and closed 2-manifold meshes; warn on spans < 0.8 mm; write STL, `preview.png`, `manifest.json`, and STEP with `--step`. |
 
+### Ecosystem-absorbed audits (offline-verified)
+
+| Command | What |
+|---|---|
+| `easyeda pcb dfm` | Read-only JLCPCB PCB/SMT DFM audit (`pkg/jlcdfm`, referenced via Apache-2.0 `easyeda/eext-jlc-order-dfm-checker`): supports `--from <board.json>` or live readback, substrate/layer/copper tiers (`FR4`/`HDI`/`RF`/`Aluminum`/`Copper`), via/PTH drill & annular ring, trace width/spacing, rotated pad-to-trace spacing (BGA aware), silkscreen legibility, optional `--same-net-pad-spacing`, and optional `--smt economy\|standard`. Reports missing observations as `unknown` (`incomplete`). Offline tests pass; live board readback pending. |
+| `easyeda sch net-audit` | Read-only cross-page schematic net & power-propagation audit (`pkg/schnetaudit`, referenced via `easyeda/eext-signal-absence-detection` and `easyeda/eext-power-net-highlighter`): merges cross-page nets and 2-pin short/net-tie symbols without inflating component count, traces power-net propagation across 2-pin `L`/`FB` inductors/beads and low-ohm shunt resistors (`< 1 Ω`), and flags `unreferenced-power-net` (typo power rails), `single-pin-net`, `single-component-net`, and `dangling-pin`. Offline tests pass; live multi-page readback pending. |
+
 ### PCB 3D models (4 actions, live-verified on Web 4.1.78; shell export only the no-shell path)
 
 | Action | What |

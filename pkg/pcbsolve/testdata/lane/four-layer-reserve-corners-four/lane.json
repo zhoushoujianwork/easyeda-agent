@@ -1,0 +1,12 @@
+{
+  "pitch": 20,
+  "width": 9.84,
+  "seed": 0,
+  "avoidVias": false,
+  "reserveCorners": true,
+  "reserveViaTracks": true,
+  "exactFallback": true,
+  "assignFlow": 4,
+  "exactRoutes": 4,
+  "requireCheck": true
+}

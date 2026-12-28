@@ -130,6 +130,7 @@ func newSchCmd(cfg *appConfig, stdout, stderr io.Writer) *cobra.Command {
 	sch.AddCommand(newSchCbbPlaceCmd(cfg, stdout, stderr, &window))
 	sch.AddCommand(newSchCbbProjectPlaceCmd(cfg, stdout, stderr, &window))
 	sch.AddCommand(newSchConnectivityCmd(cfg, &window, stdout, stderr))
+	sch.AddCommand(newSchNetAuditCmd(cfg, &window, stdout, stderr))
 	sch.AddCommand(newSchConnectivityDiffCmd(stdout))
 	sch.AddCommand(newSchDesignDiffCmd(stdout, stderr))
 	sch.AddCommand(newSchPlanCmd(stdout))
@@ -1912,10 +1913,6 @@ check for a faster read.`,
 				if err := dispatch(cfg, "schematic.read", window, payload, stdout, stderr); err != nil {
 					return err
 				}
-				if !allPages {
-					// stderr: stdout is the JSON snapshot callers parse.
-					hintSchCompactPending(cfg, window, stderr, "（sch read 自带的检查不能代替 `sch check`）")
-				}
 				return nil
 			},
 		}
@@ -1936,7 +1933,6 @@ check for a faster read.`,
 			if err := dispatch(cfg, "schematic.save", window, nil, stdout, stderr); err != nil {
 				return err
 			}
-			hintSchCompactPending(cfg, window, stderr, "")
 			return nil
 		},
 	})
@@ -2226,7 +2222,6 @@ the selection). Without --ids it exports the whole active page.`,
 	sch.AddCommand(newSchFrameCmd(cfg, &window, stdout, stderr))
 	sch.AddCommand(newSchZonePlanCmd(cfg, &window, stdout, stderr))
 	sch.AddCommand(newSchZoneArrangeCmd(cfg, &window, stdout, stderr))
-	sch.AddCommand(newSchCompactWaiveCmd(cfg, &window, stdout))
 	// 持久化编组(用户点名;#173 的 sch 侧):平台无编组 API(真机探测坐实),
 	// easyeda-agent 自己按 documentUuid 持久化组关系,group-move / align /
 	// distribute / autolayout 消费。

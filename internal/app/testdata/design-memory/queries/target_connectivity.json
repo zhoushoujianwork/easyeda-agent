@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "fixture": "target draft connectivity",
+  "components": [
+    "u-mcu",
+    "u-ldo"
+  ]
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 )
@@ -79,48 +80,15 @@ func TestMarkerOverlapFindingNamesDestagger(t *testing.T) {
 	}
 }
 
-// The schematic close-out compaction is a step, not a finding: it rides on the
-// report only when the run set it (single page, no blocking finding), names the
-// runnable two-step command with --auto-group --decouple-wires (a page without
-// registered zones refuses the bare command), and never changes Total.
-func TestRenderCheckReportPrintsCompactNextStepOnlyWhenSet(t *testing.T) {
-	var clean bytes.Buffer
-	renderCheckReport(checkReport{Passed: true}, &clean)
-	if strings.Contains(clean.String(), "zone-arrange") {
-		t.Fatalf("report without NextSteps advertises zone-arrange:\n%s", clean.String())
+func TestSchematicReviewFollowsActualFindings(t *testing.T) {
+	if steps := schematicReviewSteps(checkSummary{}); len(steps) != 0 {
+		t.Fatal(steps)
 	}
-	var b bytes.Buffer
-	renderCheckReport(checkReport{Passed: true, NextSteps: schCompactNextSteps}, &b)
-	out := b.String()
-	for _, w := range []string{"下一步", "sch zone-arrange --auto-group --decouple-wires --out zone-plan.json", "--apply --plan zone-plan.json", "doc reload", "先于画分区框", "只规划不算做过", "sch compact-waive --reason"} {
-		if !strings.Contains(out, w) {
-			t.Errorf("next step missing %q:\n%s", w, out)
-		}
+	steps := strings.Join(schematicReviewSteps(checkSummary{MarkerOverlaps: 2}), " ")
+	if !strings.Contains(steps, "destagger") || !strings.Contains(steps, "connectivity") || strings.Contains(steps, "zone-arrange") {
+		t.Fatal(steps)
 	}
-	if !strings.Contains(out, "✓ no findings") {
-		t.Errorf("next step replaced the verdict line:\n%s", out)
-	}
-}
-
-// 还欠紧凑布局:首行写明未通过,不再出现“✓”,并以非 0 退出(不带 --strict 也一样)。
-func TestCheckReportSaysNotPassedWhileCompactionOwed(t *testing.T) {
-	rep := checkReport{Passed: true, NextSteps: schCompactNextSteps,
-		Findings: []checkFinding{{Type: "compact-layout-pending", Level: "warn"}}}
-	rep.Summary.CompactLayoutPending = 1
-	var b bytes.Buffer
-	renderCheckReport(rep, &b)
-	out := b.String()
-	if !strings.HasPrefix(out, "✗ 未通过") {
-		t.Fatalf("首行要写明未通过:\n%s", out)
-	}
-	if strings.Contains(out, "✓") {
-		t.Fatalf("还欠紧凑布局却打了 ✓:\n%s", out)
-	}
-	if err := schCompactPendingError(rep); err == nil || !strings.Contains(err.Error(), "原理图未完成") {
-		t.Fatalf("还欠紧凑布局要以非 0 退出:%v", err)
-	}
-	rep.Summary.CompactLayoutPending = 0
-	if err := schCompactPendingError(rep); err != nil {
-		t.Fatalf("不欠时不该报错:%v", err)
+	if cmd, _, err := newRootCmd(io.Discard, io.Discard).Find([]string{"sch", "compact-waive"}); err == nil && cmd.Name() == "compact-waive" {
+		t.Fatal("retired waiver still registered")
 	}
 }

@@ -136,34 +136,14 @@ type checkSummary struct {
 	// number contradicts the same-page supermajority — the mechanically
 	// detectable core of a reversed tantalum that once sailed through this gate.
 	PolarityConventionOutliers int `json:"polarityConventionOutliers"`
-	// CompactLayoutPending: the page still owes the close-out compaction
-	// (zone-arrange --apply) and has no written waiver.
-	CompactLayoutPending int `json:"compactLayoutPending"`
-	Total                int `json:"total"`
+	Total                      int `json:"total"`
 }
 
 type checkReport struct {
-	Passed   bool           `json:"passed"`
-	Summary  checkSummary   `json:"summary"`
-	Findings []checkFinding `json:"findings"`
-	// NextSteps is the workflow step that follows a check with no blocking
-	// finding on one page: the schematic close-out compaction. It is a step,
-	// not a finding — it never counts toward Total, Passed or --strict.
-	NextSteps []string `json:"nextSteps,omitempty"`
-}
-
-// schCompactNextSteps is the close-out a drawn page owes once `sch check` has
-// no blocking finding: one compaction pass with the same planner the EdaDesk
-// 布局方案 button uses (--auto-group --decouple-wires, so a page the agent drew
-// without registered zones still plans), applied only from the reviewed plan,
-// then save → reload → readback. Agents that never read the Skill's stage
-// table still see it here; it says when to skip so a re-check does not loop.
-var schCompactNextSteps = []string{
-	"原理图收尾第一步：紧凑布局。先于画分区框、填图签；missing-partition / missing-titleblock 等交付项不阻塞它，落地后再补。本页还没落地过紧凑布局，或之后又改过器件/连线，就做：",
-	"easyeda sch zone-arrange --auto-group --decouple-wires --out zone-plan.json   # 只规划不写，看 verdict 与 applyRefusal",
-	"easyeda sch zone-arrange --auto-group --decouple-wires --apply --plan zone-plan.json   # verdict=pass 且无 applyRefusal 就紧接着落地，自带 save",
-	"doc reload → sch check / sch connectivity 回读对账，再 `sch zone-draw --mode partition` 画框、`sch titleblock` 填图签",
-	"只规划不算做过；区内直连会保留为导线，不是豁免理由。方案落不了地时用 `sch compact-waive --reason \"<理由>\"` 书面豁免（能落地会被拒绝，除非用户明确要求保留现布局 --by-user），并在总结里写出豁免和理由。落地或豁免后 sch check 不再报，增删器件后重新需要",
+	Passed    bool           `json:"passed"`
+	Summary   checkSummary   `json:"summary"`
+	Findings  []checkFinding `json:"findings"`
+	NextSteps []string       `json:"nextSteps,omitempty"`
 }
 
 // runSchCheck runs the reconstructed design check, renders it, and (only with
@@ -196,10 +176,7 @@ func runSchCheck(cfg *appConfig, window string, allPages, strict, asJSON bool, o
 	// so `sch check` is the single delivery gate. Best-effort: a components.list
 	// failure leaves the electrical findings intact.
 	mergeMarkerGeomFindings(cfg, window, allPages, overlapEps, &rep, stderr)
-	if !allPages {
-		rec, parts, known := schCompactState(cfg, window)
-		applyCompactFinding(&rep, rec, parts, known)
-	}
+	rep.NextSteps = schematicReviewSteps(rep.Summary)
 
 	if asJSON {
 		// Wrap the reconstructed report in the same {id,type,version,ok,result}
@@ -220,21 +197,7 @@ func runSchCheck(cfg *appConfig, window string, allPages, strict, asJSON bool, o
 			return fmt.Errorf("sch check: %d blocking finding(s) (--strict; info 级不计入)", n)
 		}
 	}
-	// 收尾紧凑布局没落地也没书面豁免:原理图不算完成。不带 --strict 也以非 0
-	// 退出 —— 只在文字里提示时,agent 把它当成普通警告跳过(DEV 复测 5 次实录)。
-	if err := schCompactPendingError(rep); err != nil {
-		return err
-	}
 	return nil
-}
-
-// schCompactPendingError is the exit error for a page that still owes the
-// close-out compaction, or nil.
-func schCompactPendingError(rep checkReport) error {
-	if rep.Summary.CompactLayoutPending == 0 {
-		return nil
-	}
-	return fmt.Errorf("sch check: 原理图未完成 —— 还欠收尾紧凑布局(compact-layout-pending);按上面“下一步”规划并 --apply 落地,方案落不了地时用 `sch compact-waive --plan <方案> --reason …` 书面豁免")
 }
 
 func renderCheckNextSteps(rep checkReport, w io.Writer) {
@@ -309,11 +272,8 @@ func checkLevelTag(level string) string {
 func renderCheckReport(rep checkReport, w io.Writer) {
 	defer renderCheckNextSteps(rep, w)
 	s := rep.Summary
-	if s.CompactLayoutPending > 0 {
-		fmt.Fprintln(w, "✗ 未通过:原理图未完成 —— 还欠收尾紧凑布局(compact-layout-pending),落地或书面豁免前不能当作完成")
-	}
-	fmt.Fprintf(w, "sch check: %d finding(s) — %d floating pin(s)/%d comp, %d geom-net mismatch(es), %d net-marker mismatch(es), %d multi-net wire(s), %d wire-contact(s), %d wire-crossing(s), %d wire-over-pin(s), %d zero-length wire(s), %d dangling wire(s), %d duplicate-net-marker(s), %d titleblock-overlap(s), %d out-of-sheet, %d marker-overlap(s), %d missing-deliverable(partition/titleblock), %d folded-net-label(s), %d redundant-net-marker(s), %d reversed-net-flag(s), %d polarity-convention outlier(s), %d compact-layout-pending\n",
-		s.Total, s.FloatingPins, s.ComponentsWithFloating, s.GeomNetMismatches, s.NetMarkerMismatches, s.MultiNetWires, s.WireContacts, s.WireCrossings, s.WireOverPins, s.ZeroLengthWires, s.DanglingWires, s.DuplicateNetMarkers, s.TitleblockOverlaps, s.OutOfSheet, s.MarkerOverlaps, s.MissingPartitions, s.FoldedNetLabels, s.RedundantNetMarkers, s.ReversedNetFlags, s.PolarityConventionOutliers, s.CompactLayoutPending)
+	fmt.Fprintf(w, "sch check: %d finding(s) — %d floating pin(s)/%d comp, %d geom-net mismatch(es), %d net-marker mismatch(es), %d multi-net wire(s), %d wire-contact(s), %d wire-crossing(s), %d wire-over-pin(s), %d zero-length wire(s), %d dangling wire(s), %d duplicate-net-marker(s), %d titleblock-overlap(s), %d out-of-sheet, %d marker-overlap(s), %d missing-deliverable(partition/titleblock), %d folded-net-label(s), %d redundant-net-marker(s), %d reversed-net-flag(s), %d polarity-convention outlier(s)\n",
+		s.Total, s.FloatingPins, s.ComponentsWithFloating, s.GeomNetMismatches, s.NetMarkerMismatches, s.MultiNetWires, s.WireContacts, s.WireCrossings, s.WireOverPins, s.ZeroLengthWires, s.DanglingWires, s.DuplicateNetMarkers, s.TitleblockOverlaps, s.OutOfSheet, s.MarkerOverlaps, s.MissingPartitions, s.FoldedNetLabels, s.RedundantNetMarkers, s.ReversedNetFlags, s.PolarityConventionOutliers)
 
 	for _, f := range rep.Findings {
 		tag := checkLevelTag(f.Level)
@@ -361,10 +321,6 @@ func renderCheckReport(rep checkReport, w io.Writer) {
 		}
 	}
 
-	if rep.Passed && s.CompactLayoutPending > 0 {
-		fmt.Fprintln(w, "✗ 没有阻塞项,但还欠收尾紧凑布局 —— 原理图未完成,按下一步落地")
-		return
-	}
 	if rep.Passed {
 		if len(rep.Findings) == 0 {
 			fmt.Fprintln(w, "✓ no findings")
@@ -427,4 +383,19 @@ func renderCheckReport(rep checkReport, w io.Writer) {
 	if s.PolarityConventionOutliers > 0 {
 		fmt.Fprintln(w, "→ polarity: verify the flagged caps' rail pin against the page majority (钽/电解 reverse = thermal-runaway/fire risk); MLCC numbering is arbitrary — ignore if non-polarized (#183)")
 	}
+}
+
+// 只根据当前图面的实际问题给出局部修正建议，不改变检查结论。
+func schematicReviewSteps(s checkSummary) []string {
+	var steps []string
+	if s.MarkerOverlaps > 0 {
+		steps = append(steps, "按 marker-overlap 中的标记和位置，用 sch destagger 先预演，只修冲突的标记。核对引脚网格、网名和连接，保留无关区域。")
+	}
+	if s.MissingPartitions > 0 {
+		steps = append(steps, "按实际缺项补功能分区框或图签，保留已有器件与连线位置。")
+	}
+	if len(steps) > 0 {
+		steps = append(steps, "在授权范围内调整后 sch save、doc reload，再核对 sch connectivity、sch check 和原生 DRC。")
+	}
+	return steps
 }

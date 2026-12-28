@@ -550,6 +550,7 @@ func newPcbCmd(cfg *appConfig, stdout, stderr io.Writer) *cobra.Command {
 	pcb.AddCommand(newPcbManufactureExportCmd(cfg, &window, stdout, stderr, "placement"))
 	pcb.AddCommand(newPcb3DCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbEnclosureCmd(stdout, stderr))
+	pcb.AddCommand(newPcbDfmCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbConfigCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbNetPathCmd(cfg, &window, stdout, stderr))
 	pcb.AddCommand(newPcbRouteCmd(stdout, stderr))
@@ -2800,7 +2801,7 @@ fit early. --dry-run previews the computed frame.`,
 	{
 		var net, rectCSV string
 		var pitch, hole, diameter, margin float64
-		var dryRun bool
+		var dryRun, avoidCopper bool
 		c := &cobra.Command{
 			Use:   "via-stitch",
 			Short: "Place a grid of net vias in a rectangle (thermal vias / GND stitching)",
@@ -2808,7 +2809,8 @@ fit early. --dry-run previews the computed frame.`,
 power-IC center pad (connect it down to the GND plane), or GND stitching that ties
 top & bottom pours together. --rect is "x0,y0,x1,y1" (mil, y-up); vias are inset by
 --margin from the rect edges. Run 'pcb pour-rebuild' afterwards so the planes reflow
-onto the new vias.`,
+onto the new vias. --avoid-copper reads the current board before filtering the grid.
+Use --dry-run to preview that same geometry check without placing any vias.`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb via-stitch --net GND --rect "2300,-1750,2500,-1550" --pitch 40
   easyeda pcb via-stitch --net GND --rect "0,-2600,3100,-400" --pitch 200 --dry-run`,
@@ -2827,8 +2829,8 @@ onto the new vias.`,
 				if y1 < y0 {
 					y0, y1 = y1, y0
 				}
-				if pitch <= 0 {
-					return fmt.Errorf("--pitch must be > 0")
+				if !allFinite(x0, y0, x1, y1, pitch, margin) || pitch <= 0 || margin < 0 {
+					return fmt.Errorf("rect and margin must be finite, pitch positive and margin nonnegative")
 				}
 				// Grid points, inset by margin, centered in the rect.
 				var pts [][2]float64
@@ -2842,23 +2844,56 @@ onto the new vias.`,
 				if len(pts) == 0 {
 					return fmt.Errorf("rect too small for --margin %.0f / --pitch %.0f (no via fits)", margin, pitch)
 				}
+				vHole, vDia := hole, diameter
+				originalCount := len(pts)
+				if avoidCopper {
+					snapshot, err := fetchBoardSnapshot(cfg, window, boardSnapshotOpts{withCopper: true, withRules: true, withLayers: true})
+					if err != nil {
+						return fmt.Errorf("--avoid-copper: %w", err)
+					}
+					if snapshot.Rules == nil {
+						return fmt.Errorf("--avoid-copper requires measured via rules")
+					}
+					if vHole == 0 {
+						if !containsString(snapshot.Rules.Measured, pcbRuleFieldViaDrill) {
+							return fmt.Errorf("--avoid-copper requires a measured default drill or --hole")
+						}
+						vHole = snapshot.Rules.ViaDrillMil
+					}
+					if vDia == 0 {
+						if !containsString(snapshot.Rules.Measured, pcbRuleFieldViaDiameter) {
+							return fmt.Errorf("--avoid-copper requires a measured default outer diameter or --diameter")
+						}
+						vDia = snapshot.Rules.ViaDiameterMil
+					}
+					pts, err = filterViaStitchSites(snapshot, net, pts, pitch, vHole, vDia)
+					if err != nil {
+						return err
+					}
+				}
 				if dryRun {
+					out := map[string]any{"dryRun": true, "net": net, "count": len(pts), "pitch": pitch, "points": pts}
+					if avoidCopper {
+						out["skipped"] = originalCount - len(pts)
+					}
 					enc := json.NewEncoder(stdout)
 					enc.SetIndent("", "  ")
-					return enc.Encode(map[string]any{"dryRun": true, "net": net, "count": len(pts), "pitch": pitch, "points": pts})
+					return enc.Encode(out)
 				}
-				// Via sizes default to the board's live rule (JLCPCB fab: 2L 0.4/0.8mm,
-				// 4L 0.3/0.6mm); --hole/--diameter override. (#32)
-				vsRules, ruleErr := fetchPcbRules(cfg, window)
-				if ruleErr != nil {
-					return ruleErr
+				if avoidCopper && len(pts) == 0 {
+					return fmt.Errorf("--avoid-copper: no grid site clears the measured PCB geometry")
 				}
-				vHole, vDia := hole, diameter
-				if vHole == 0 {
-					vHole = vsRules.viaDrillMil
-				}
-				if vDia == 0 {
-					vDia = vsRules.viaDiameterMil
+				if !avoidCopper {
+					rules, err := fetchPcbRules(cfg, window)
+					if err != nil {
+						return err
+					}
+					if vHole == 0 {
+						vHole = rules.viaDrillMil
+					}
+					if vDia == 0 {
+						vDia = rules.viaDiameterMil
+					}
 				}
 				placed, failed := 0, 0
 				for _, p := range pts {
@@ -2877,7 +2912,11 @@ onto the new vias.`,
 				}
 				enc := json.NewEncoder(stdout)
 				enc.SetIndent("", "  ")
-				return enc.Encode(map[string]any{"ok": true, "net": net, "placed": placed, "failed": failed, "pitch": pitch})
+				out := map[string]any{"ok": true, "net": net, "placed": placed, "failed": failed, "pitch": pitch}
+				if avoidCopper {
+					out["skipped"] = originalCount - len(pts)
+				}
+				return enc.Encode(out)
 			},
 		}
 		c.Flags().StringVar(&net, "net", "GND", "net to bind the vias to")
@@ -2887,6 +2926,7 @@ onto the new vias.`,
 		c.Flags().Float64Var(&hole, "hole", 0, "via hole diameter (mil; 0 = connector default 12)")
 		c.Flags().Float64Var(&diameter, "diameter", 0, "via outer diameter (mil; 0 = connector default 24)")
 		c.Flags().BoolVar(&dryRun, "dry-run", false, "print the via grid without placing")
+		c.Flags().BoolVar(&avoidCopper, "avoid-copper", false, "filter grid sites using measured two-layer PCB copper and keep-outs")
 		_ = c.MarkFlagRequired("rect")
 		pcb.AddCommand(c)
 	}
@@ -4323,9 +4363,9 @@ short/overlap/off-board errors still exit non-zero.`,
 	// asymmetry, duplicated overlapping copper — purely from placed primitives
 	// (tracks + vias + pads). Read-only. Core in pcb_check.go.
 	{
-		var strict, asJSON bool
+		var strict, asJSON, preSim, preSimAll bool
 		var couplingW float64
-		var checkSpecPath string
+		var checkSpecPath, preSimConfigPath string
 		c := &cobra.Command{
 			Use:   "check",
 			Short: "DFM audit: acute angles / dangling copper / bad vias / neck-down / 3W coupling (read-only)",
@@ -4359,12 +4399,100 @@ Rules:
 
 Complements 'pcb drc' (rule clearance) and 'pcb layout-lint' (placement/routability).
 Exit code: 0 by default (informational). --strict exits non-zero on any WARN/ERROR
-so it can gate the flow. Arcs are out of scope for v1 (line/via/pad only).`,
+so it can gate the flow. DFM routing rules are line/via/pad based; pre-sim
+return-path coverage also includes copper arcs.
+
+Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
+  Runs after the DFM audit and prints/emits a SEPARATE advisory report (JSON
+  'preSim'). By default only DECLARED intent and GEOMETRY checks are included:
+    • critical-net-length — declared diff-pair skew/length, declared equal-length
+                            group spread (from pcb.report), and declared clock/
+                            single_high_speed/diff_pair nets (config netDeclarations
+                            or block signals resolved through --spec modules)
+    • return-path-risk    — exact materialized GND fill-polygon interval
+                            coverage under straight tracks and flattened arc
+                            polylines (pcb.poured.list; 5 offsets center, ±w/4,
+                            ±w/2; covered = centerline AND >=3/5 offsets;
+                            uncovered runs merge via a same-net/same-layer
+                            connectivity graph with 0.05mil endpoint snapping,
+                            T-junction splits and longest-path branch traversal;
+                            gaps must run >= minReferenceGapMil, default 100mil)
+                            with configurable referenceModel: adjacent (default;
+                            immediate neighbor GND layers), adjacent-coplanar
+                            (neighbor layers + same-layer GND fill within
+                            coplanarMaxGapMil), or nearest-plane (all GND layers
+                            through voids + coplanar); optional referenceNets
+                            filters allowed GND-like reference nets (GND or VSS
+                            family aliases) and netReferenceDomains maps a
+                            signal net or '*' wildcard pattern (e.g. EL_CH*) to
+                            allowed reference nets (exact net wins; most
+                            specific pattern wins); evidence reports
+                            gndFillNets/gndPlaneNets/referenceModel/
+                            referenceNetScope/referenceDomainKey; GND
+                            PLANE layers treated as continuous, negative-plane
+                            voids not exposed; blind PLANE degrades per
+                            path/layer with evidence + limitation; large fills
+                            use an edge-grid index);
+                            falls back to stackup-order layer presence with a
+                            dynamic limitation when fills are unavailable
+  Low-confidence name-heuristic rules are EXCLUDED by default and enabled with
+  --pre-sim-all or pre-sim config includeNameHeuristics:true:
+    • clock/high-speed name-based length (critical-net-length, low confidence)
+    • analog rail decoupling/routing (power-noise-risk, low confidence)
+    • explicit high-current input rail no-pour width (thermal-risk, low confidence)
+  Declared net properties upgrade those checks out of name heuristics (source=
+  declared, default-included). --spec modules with a block id also derive
+  declarations from block signals (type/track_width_mil/max_via; unmatched block
+  nets are listed in limitations); explicit --pre-sim-config netDeclarations win:
+    "netDeclarations": {
+      "VBUS": {"type":"high_current","currentA":2,"trackWidthMil":40,"maxVias":2},
+      "AVDD": {"type":"analog_sensitive","maxLengthMil":500},
+      "MY_CLK": {"type":"clock","maxLengthMil":500}
+    }
+  types: analog_sensitive | high_current | clock | single_high_speed | diff_pair.
+  currentA: for high_current without trackWidthMil, derives required width via
+  IPC-2221 using currentCopperThicknessOz (default 1oz) and currentMaxTempRiseC
+  (default 10°C); currentOuterCopperThicknessOz / currentInnerCopperThicknessOz
+  override per side (0/omitted inherits currentCopperThicknessOz), outer/inner
+  layer adjusted; explicit trackWidthMil wins. For analog_sensitive, currentA
+  remains evidence only. maxVias:0 is an explicit
+  no-transition budget (omitted uses maxLayerTransitions). diff_pair pairWith
+  declares explicit pair membership without pcb.constraint.list; otherwise pair
+  membership comes from constraints/report. Declarations whose net is absent
+  from pads/tracks/arcs/vias are ignored with a limitation; a pairWith target
+  absent from the board is also limited and not paired.
+  Disable the layer entirely with --pre-sim=false. All hints are INFO-level in a
+  separate report: they never enter the DFM summary, never change 'passed', and
+  never block --strict. Each hint carries category, source
+  (declared|geometry|name-heuristic), confidence, quantified evidence and an
+  actionable suggestion. Reuses existing data/rules (pcb.report lengths/skew,
+  return-via-far distance, decap/width/power-not-poured budgets). pcb.report is
+  requested only when declared constraints/clock-highspeed declarations/name
+  heuristics need lengths/skew; pcb.poured.list only when a GND pour boundary
+  exists. Text output groups hints by rule + confidence (high first); repeated
+  medium/low hints render as compact one-liners and full evidence/suggestions
+  stay in JSON preSim.findings. Zero-hint text output is one compact line
+  (dynamic limitation count; details in JSON preSim.limitations; static
+  boundaries in preSim.scope).
+  Not judged: via-density clusters; via stitching/layer spans (pcb.via.list has
+  no layer span; return-via-far owns via-to-ground-via distance); power-device
+  copper-area/thermal-via sufficiency; negative-plane voids are not exposed by
+  the API (same-layer coplanar reference only applies in adjacent-coplanar /
+  nearest-plane reference models).
+  --pre-sim-config <json> overrides thresholds / disabledRules / includeNameHeuristics
+  / netDeclarations / currentCopperThicknessOz / currentOuterCopperThicknessOz /
+  currentInnerCopperThicknessOz / currentMaxTempRiseC / minReferenceGapMil /
+  referenceModel / coplanarMaxGapMil / referenceNets / netReferenceDomains
+  (exact net names or '*' wildcard patterns; VSS aliases count as ground)
+  (coverageStepMil is accepted for compatibility and ignored by exact geometry).`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb check
   easyeda pcb check --json
   easyeda pcb check --strict
-  easyeda pcb check --coupling-w 2.5`,
+  easyeda pcb check --coupling-w 2.5
+  easyeda pcb check --pre-sim-all
+  easyeda pcb check --pre-sim=false
+  easyeda pcb check --pre-sim-all --pre-sim-config pre-sim.json --json`,
 			RunE: func(cmd *cobra.Command, args []string) error {
 				var checkSpec *spec.Spec
 				if checkSpecPath != "" {
@@ -4377,12 +4505,33 @@ so it can gate the flow. Arcs are out of scope for v1 (line/via/pad only).`,
 						return perr
 					}
 				}
-				return runPcbCheck(cfg, window, couplingW, checkSpec, strict, asJSON, stdout, stderr)
+				opts := pcbCheckOptions{DisablePreSim: !preSim, PreSimAll: preSimAll}
+				if preSimAll && !preSim {
+					return fmt.Errorf("--pre-sim-all requires the pre-sim layer (remove --pre-sim=false)")
+				}
+				if preSimConfigPath != "" {
+					if !preSim {
+						return fmt.Errorf("--pre-sim-config requires the pre-sim layer (remove --pre-sim=false)")
+					}
+					raw, rerr := os.ReadFile(preSimConfigPath)
+					if rerr != nil {
+						return fmt.Errorf("read pre-sim config: %w", rerr)
+					}
+					cfgPreSim, perr := parsePcbPreSimConfig(raw)
+					if perr != nil {
+						return fmt.Errorf("pre-sim config: %w", perr)
+					}
+					opts.PreSimConfig = cfgPreSim
+				}
+				return runPcbCheckWithOptions(cfg, window, couplingW, checkSpec, strict, asJSON, opts, stdout, stderr)
 			},
 		}
 		c.Flags().BoolVar(&strict, "strict", false, "exit non-zero when there are issues (gate mode)")
 		c.Flags().BoolVar(&asJSON, "json", false, "emit the report as JSON")
 		c.Flags().Float64Var(&couplingW, "coupling-w", 3.0, "3W-rule factor: flag different-net parallel traces closer than this × trace width")
+		c.Flags().BoolVar(&preSim, "pre-sim", true, "run the separate advisory pre-simulation layer (default ON, high/medium confidence only; disable with --pre-sim=false)")
+		c.Flags().BoolVar(&preSimAll, "pre-sim-all", false, "also include low-confidence name-heuristic rules in the pre-sim layer")
+		c.Flags().StringVar(&preSimConfigPath, "pre-sim-config", "", "JSON config for the pre-sim layer (thresholds, disabledRules, includeNameHeuristics)")
 		c.Flags().StringVar(&checkSpecPath, "spec", "", "S0 spec JSON — lets the connector rules (internal-on-edge) read the declared facing\n"+
 			"instead of guessing. A spec-declared internal connector reports WARN; a heuristic\n"+
 			"guess only reports INFO, because being wrong about someone's intent should not\n"+

@@ -1,10 +1,11 @@
 package pcbsolve_test
 
-// A4 model negatives at the solver boundary. The production joint solver only
-// supports two signal layers; multi-layer boards, blind/buried via spans and
-// inner-layer copper must be rejected with a diagnostic instead of being
-// silently approximated. A "no candidates found" report is not an acceptable
-// substitute for an explicit unsupported rejection.
+// A4 model negatives at the solver boundary. The production solver supports
+// 2..4 declared copper layers, including inner-layer tracks, copper regions
+// and through vias. Stackups beyond four layers and blind/buried via spans
+// must be rejected with a diagnostic instead of being silently approximated.
+// A "no candidates found" report is not an acceptable substitute for an
+// explicit unsupported rejection.
 
 import (
 	"context"
@@ -41,17 +42,16 @@ func TestMultilayerStackupsFailClosedWithDiagnostic(t *testing.T) {
 		name    string
 		copper  []pcbmodel.Layer
 		mutate  func(*pcbmodel.Board)
-		wantSub string
+		wantSub []string
 	}{
-		{name: "four-layer with planes", copper: negativeFourLayer(), wantSub: "declares 4"},
-		{name: "six-layer with planes", copper: negativeSixLayer(), wantSub: "declares 6"},
+		{name: "six-layer with planes", copper: negativeSixLayer(), wantSub: []string{"declares 6", "unsupported"}},
 		{
 			name:   "four-layer blind via",
 			copper: negativeFourLayer(),
 			mutate: func(board *pcbmodel.Board) {
 				board.Vias = []pcbmodel.Via{{ID: "blind", Net: "A", At: pcbmodel.Point{100, 100}, From: 1, To: 15, Diameter: 16, Drill: 8}}
 			},
-			wantSub: "declares 4",
+			wantSub: []string{"blind/buried", "unsupported", "1->15"},
 		},
 		{
 			name:   "four-layer buried via",
@@ -59,23 +59,7 @@ func TestMultilayerStackupsFailClosedWithDiagnostic(t *testing.T) {
 			mutate: func(board *pcbmodel.Board) {
 				board.Vias = []pcbmodel.Via{{ID: "buried", Net: "A", At: pcbmodel.Point{100, 100}, From: 15, To: 16, Diameter: 16, Drill: 8}}
 			},
-			wantSub: "declares 4",
-		},
-		{
-			name:   "four-layer inner-layer track",
-			copper: negativeFourLayer(),
-			mutate: func(board *pcbmodel.Board) {
-				board.Tracks = []pcbmodel.Track{{ID: "inner", Net: "A", Layer: 15, Width: 4, Points: []pcbmodel.Point{{60, 100}, {120, 100}}}}
-			},
-			wantSub: "declares 4",
-		},
-		{
-			name:   "four-layer inner-layer copper region",
-			copper: negativeFourLayer(),
-			mutate: func(board *pcbmodel.Board) {
-				board.Regions = []pcbmodel.Region{{ID: "pour", Kind: "copper", Net: "GND", Layer: 15, Points: []pcbmodel.Point{{60, 60}, {120, 60}, {120, 120}, {60, 120}}}}
-			},
-			wantSub: "declares 4",
+			wantSub: []string{"blind/buried", "unsupported", "15->16"},
 		},
 	}
 	for _, test := range cases {
@@ -85,20 +69,59 @@ func TestMultilayerStackupsFailClosedWithDiagnostic(t *testing.T) {
 			if test.mutate != nil {
 				test.mutate(&board)
 			}
-			// The model itself can describe this board; only the two-layer
-			// solver refuses it.
+			// The model itself can describe this board; only the solver refuses
+			// the unsupported stackup or via span.
 			if err := board.Validate(false); err != nil {
 				t.Fatalf("model rejected a well-formed multilayer board before the solver did: %v", err)
 			}
 			report, err := pcbsolve.Solve(context.Background(), board, req)
 			if err == nil {
-				t.Fatalf("two-layer solver claimed %s", test.name)
+				t.Fatalf("solver claimed %s", test.name)
 			}
 			if report.Status != pcbsolve.Fail || len(report.Candidates) != 0 {
 				t.Fatalf("%s rejection must be an explicit failure without candidates: %+v", test.name, report)
 			}
-			if !strings.Contains(err.Error(), "two-layer") || !strings.Contains(err.Error(), test.wantSub) || !strings.Contains(err.Error(), "unsupported") {
-				t.Fatalf("%s diagnostic %q must name the two-layer boundary, declared count and unsupported state", test.name, err)
+			for _, sub := range test.wantSub {
+				if !strings.Contains(err.Error(), sub) {
+					t.Fatalf("%s diagnostic %q does not mention %q", test.name, err, sub)
+				}
+			}
+		})
+	}
+}
+
+func TestFourLayerInnerCopperIsAccepted(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*pcbmodel.Board)
+	}{
+		{name: "four-layer with planes"},
+		{
+			name: "four-layer inner-layer track",
+			mutate: func(board *pcbmodel.Board) {
+				board.Tracks = []pcbmodel.Track{{ID: "inner", Net: "A", Layer: 15, Width: 4, Points: []pcbmodel.Point{{60, 100}, {120, 100}}}}
+			},
+		},
+		{
+			name: "four-layer inner-layer copper region",
+			mutate: func(board *pcbmodel.Board) {
+				board.Regions = []pcbmodel.Region{{ID: "pour", Kind: "copper", Net: "GND", Layer: 15, Points: []pcbmodel.Point{{60, 60}, {120, 60}, {120, 120}, {60, 120}}}}
+			},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			board, req := solveBoard(), solveRequest()
+			board.Stackup.Copper = negativeFourLayer()
+			if test.mutate != nil {
+				test.mutate(&board)
+			}
+			if err := board.Validate(false); err != nil {
+				t.Fatalf("model rejected a well-formed four-layer board: %v", err)
+			}
+			report, err := pcbsolve.Solve(context.Background(), board, req)
+			if err != nil || report.Status != pcbsolve.Pass || len(report.Candidates) == 0 {
+				t.Fatalf("four-layer solve failed: %v %+v", err, report)
 			}
 		})
 	}
@@ -120,14 +143,21 @@ func TestTwoLayerBoardWithUndeclaredInnerCopperFailsClosed(t *testing.T) {
 	}
 }
 
-func TestLayoutAndCheckRejectMultilayerInput(t *testing.T) {
+func TestLayoutAndCheckRejectUnsupportedStackupAndViaSpans(t *testing.T) {
 	board, req := solveBoard(), solveRequest()
-	board.Stackup.Copper = negativeFourLayer()
+	board.Stackup.Copper = negativeSixLayer()
 
-	if _, err := pcblayout.Generate(board, req.Layout); err == nil || !strings.Contains(err.Error(), "two-layer") {
-		t.Fatalf("layout generator did not fail closed on a four-layer board: %v", err)
+	if _, err := pcblayout.Generate(board, req.Layout); err == nil || !strings.Contains(err.Error(), "declares 6") || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("layout generator did not fail closed on a six-layer board: %v", err)
 	}
-	if err := pcbsolve.Check(context.Background(), board, req, pcbsolve.Candidate{}); err == nil || !strings.Contains(err.Error(), "two-layer") {
-		t.Fatalf("candidate check did not fail closed on a four-layer board: %v", err)
+	if err := pcbsolve.Check(context.Background(), board, req, pcbsolve.Candidate{}); err == nil || !strings.Contains(err.Error(), "declares 6") || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("candidate check did not fail closed on a six-layer board: %v", err)
+	}
+
+	board, req = solveBoard(), solveRequest()
+	board.Stackup.Copper = negativeFourLayer()
+	board.Vias = []pcbmodel.Via{{ID: "blind", Net: "A", At: pcbmodel.Point{100, 100}, From: 1, To: 15, Diameter: 16, Drill: 8}}
+	if err := pcbsolve.Check(context.Background(), board, req, pcbsolve.Candidate{}); err == nil || !strings.Contains(err.Error(), "blind/buried") || !strings.Contains(err.Error(), "unsupported") {
+		t.Fatalf("candidate check did not fail closed on a blind via span: %v", err)
 	}
 }

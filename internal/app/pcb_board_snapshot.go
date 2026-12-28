@@ -525,12 +525,31 @@ func (o *boardOutline) containsPoint(x, y float64) bool {
 // 各自再发一遍 action。Partial 记录哪些部分没取到（后台文档 / 旧连接器 / 平台
 // 报错），下游据此降级并在报告里说明——**绝不能因为某段数据缺失就静默跳过一整维
 // 却仍然给满分**，那会让"好板得高分"的校准判据失去意义。
+// boardStackupLayer records one enabled copper layer from pcb.layers.list.
+// Type is the EasyEDA layer type (TOP, BOTTOM, SIGNAL or PLANE). PLANE layers
+// may carry an explicit Net when the host reports it; otherwise the adapter
+// infers the net only when exactly one copper pour/region on that layer names
+// a net and fails closed when that evidence is ambiguous.
+type boardStackupLayer struct {
+	ID   int    `json:"id"`
+	Name string `json:"name,omitempty"`
+	Type string `json:"type,omitempty"`
+	Net  string `json:"net,omitempty"`
+}
+
+type boardStackup struct {
+	CopperLayerCount int                 `json:"copperLayerCount"`
+	Layers           []boardStackupLayer `json:"layers"`
+	Source           string              `json:"source,omitempty"`
+}
+
 type boardSnapshot struct {
 	Components             []boardComp          `json:"components"`
 	ComponentsAvailability string               `json:"componentsAvailability,omitempty"`
 	Outline                *boardOutline        `json:"outline,omitempty"`
 	Silk                   []pcbSilkText        `json:"silk,omitempty"`
 	CopperLayers           int                  `json:"copperLayers,omitempty"`
+	Stackup                *boardStackup        `json:"stackup,omitempty"`
 	Rules                  *boardRules          `json:"rules,omitempty"`
 	Copper                 *boardCopperSnapshot `json:"copper,omitempty"`
 	// FootprintHoles are drills drawn as footprint fills (NPTH pegs), read
@@ -1078,9 +1097,14 @@ func fetchBoardSnapshot(cfg *appConfig, window string, opts boardSnapshotOpts) (
 		snap.Availability["layers"] = "unknown"
 		lres, lerr := capture.read(cfg, "pcb.layers.list", window, nil)
 		if lerr == nil && lres != nil {
-			if n, ok := asFloatOK(lres.Result["copperLayerCount"]); ok && n > 0 {
+			if n, ok := asFloatOK(lres.Result["copperLayerCount"]); ok && n > 0 && float64(int(n)) == n {
 				snap.CopperLayers = int(n)
 				snap.Availability["layers"] = "available"
+			}
+			if rawLayers, ok := lres.Result["layers"].([]any); ok && snap.CopperLayers > 0 {
+				if stackup, ok := parseBoardStackup(rawLayers, snap.CopperLayers); ok {
+					snap.Stackup = stackup
+				}
 			}
 		}
 		if snap.CopperLayers == 0 {
@@ -1110,6 +1134,92 @@ func fetchBoardSnapshot(cfg *appConfig, window string, opts boardSnapshotOpts) (
 		snap.SemanticSHA256 = semantic
 	}
 	return snap, nil
+}
+
+// parseBoardStackup builds the ordered enabled copper stackup from one
+// pcb.layers.list response. It keeps only the copper count's enabled layers:
+// TOP, all enabled inner copper layers by id, and BOTTOM. Unknown or
+// contradictory layer evidence returns ok=false so callers fail closed instead
+// of guessing a stackup.
+func parseBoardStackup(raw []any, copperCount int) (*boardStackup, bool) {
+	if copperCount < 2 || copperCount > 4 {
+		return nil, false
+	}
+	type layerItem struct {
+		id   int
+		name string
+		typ  string
+		net  string
+	}
+	seen := map[int]bool{}
+	var inner []layerItem
+	var top, bottom *layerItem
+	for _, entry := range raw {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		idValue, ok := asFloatOK(m["id"])
+		if !ok || idValue != math.Trunc(idValue) {
+			continue
+		}
+		id := int(idValue)
+		if seen[id] {
+			return nil, false
+		}
+		typ := strings.ToUpper(strings.TrimSpace(asString(m["type"])))
+		if typ == "" {
+			continue
+		}
+		if id != 1 && id != 2 && !(id >= 15 && id <= 46) {
+			continue
+		}
+		item := layerItem{id: id, name: asString(m["name"]), typ: typ, net: strings.TrimSpace(asString(m["net"]))}
+		status, known := asFloatOK(m["layerStatus"])
+		if !known || (status != 0 && status != 1 && status != 2) {
+			return nil, false
+		}
+		seen[id] = true
+		if status == 0 {
+			continue
+		}
+		if id == 1 {
+			item.typ = "TOP"
+			copyItem := item
+			top = &copyItem
+			continue
+		}
+		if id == 2 {
+			item.typ = "BOTTOM"
+			copyItem := item
+			bottom = &copyItem
+			continue
+		}
+		if item.typ != "SIGNAL" && item.typ != "PLANE" {
+			continue
+		}
+		inner = append(inner, item)
+	}
+	if top == nil || bottom == nil {
+		return nil, false
+	}
+	// Disabled slots are still present in the host table. Never substitute a
+	// lower-numbered slot when the declared count disagrees with that table.
+	if len(inner) != copperCount-2 {
+		return nil, false
+	}
+	sort.Slice(inner, func(i, j int) bool { return inner[i].id < inner[j].id })
+	layers := make([]boardStackupLayer, 0, copperCount)
+	layers = append(layers, boardStackupLayer{ID: top.id, Name: top.name, Type: "TOP"})
+	for i, item := range inner {
+		name := item.name
+		if name == "" {
+			name = fmt.Sprintf("Inner%d", i+1)
+		}
+		layers = append(layers, boardStackupLayer{ID: item.id, Name: name, Type: item.typ, Net: item.net})
+	}
+	layers = append(layers, boardStackupLayer{ID: bottom.id, Name: bottom.name, Type: "BOTTOM"})
+	return &boardStackup{CopperLayerCount: copperCount, Layers: layers, Source: "pcb.layers.list"}, true
 }
 
 func (s *boardSnapshot) fetchCopper(cfg *appConfig, window string, capture *pcbCaptureEvidence) {
@@ -1197,6 +1307,10 @@ func (s *boardSnapshot) fetchFootprintHoles(cfg *appConfig, window string, captu
 }
 
 func boardSnapshotSemanticSHA256(s *boardSnapshot) (string, error) {
+	return hashBoardSnapshot(s, true)
+}
+
+func hashBoardSnapshot(s *boardSnapshot, sortCollections bool) (string, error) {
 	if s == nil {
 		return "", fmt.Errorf("nil board snapshot")
 	}
@@ -1228,7 +1342,14 @@ func boardSnapshotSemanticSHA256(s *boardSnapshot) (string, error) {
 		return "", err
 	}
 	dropPouredFills(tree)
-	canonical, err := json.Marshal(roundSemanticNumbers(tree))
+	rounded := roundSemanticNumbers(tree)
+	// The host returns object lists in nondeterministic order across reloads
+	// (components, pour definitions, lines, vias). Sort only collections whose
+	// order is not semantic; polygon/outline point order stays untouched.
+	if sortCollections {
+		canonicalizeBoardSnapshotOrder(rounded)
+	}
+	canonical, err := json.Marshal(rounded)
 	if err != nil {
 		return "", err
 	}
@@ -1250,6 +1371,66 @@ func dropPouredFills(tree any) {
 			delete(m, "fills")
 		}
 	}
+}
+
+// canonicalizeBoardSnapshotOrder sorts only unordered object collections before
+// hashing. Outline/polygon coordinate arrays are ordered geometry and are left
+// untouched. Numbers must already be rounded so the sort keys are stable.
+func canonicalizeBoardSnapshotOrder(tree any) {
+	root, ok := tree.(map[string]any)
+	if !ok {
+		return
+	}
+	if comps, ok := root["components"].([]any); ok {
+		for _, raw := range comps {
+			cm, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			if pads, ok := cm["pads"].([]any); ok {
+				sortJSONValues(pads)
+			}
+			if failures, ok := cm["padFailures"].([]any); ok {
+				sortJSONValues(failures)
+			}
+		}
+		sortJSONValues(comps)
+	}
+	if silk, ok := root["silk"].([]any); ok {
+		sortJSONValues(silk)
+	}
+	if partial, ok := root["partial"].([]any); ok {
+		sortJSONValues(partial)
+	}
+	if copper, ok := root["copper"].(map[string]any); ok {
+		for _, key := range []string{"lines", "arcs", "vias", "pours", "poured", "regions", "fills"} {
+			if arr, ok := copper[key].([]any); ok {
+				sortJSONValues(arr)
+			}
+		}
+	}
+}
+
+// sortJSONValues orders objects by their full canonical JSON, including duplicate IDs.
+func sortJSONValues(arr []any) {
+	if len(arr) < 2 {
+		return
+	}
+	keys := make([]string, len(arr))
+	for i, v := range arr {
+		b, _ := json.Marshal(v)
+		keys[i] = string(b)
+	}
+	idx := make([]int, len(arr))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return keys[idx[a]] < keys[idx[b]] })
+	sorted := make([]any, len(arr))
+	for i, j := range idx {
+		sorted[i] = arr[j]
+	}
+	copy(arr, sorted)
 }
 
 // roundSemanticNumbers rounds every JSON number to 1e-3 (normalising -0 to 0).
