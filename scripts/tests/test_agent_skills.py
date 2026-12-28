@@ -19,11 +19,17 @@ installer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(installer)
 
 
-def readlink_text(path: Path) -> str:
-    value = os.readlink(path)
-    if os.name == "nt" and value.startswith("\\\\?\\"):
-        value = value[4:]
-    return value
+class WindowsLinkPathTests(unittest.TestCase):
+    def test_windows_link_target_preserves_drive_unc_and_relative(self):
+        cases = {
+            r"\\?\C:\agent checkout\skill": r"C:\agent checkout\skill",
+            r"\\?\UNC\host\share\skill": r"\\host\share\skill",
+            r"..\relative\skill": r"..\relative\skill",
+            r"\\?\Volume{sample}\skill": r"\\?\Volume{sample}\skill",
+        }
+        for target, expected in cases.items():
+            with self.subTest(target=target):
+                self.assertEqual(installer.windows_link_path(target), expected)
 
 
 class AgentSkillTests(unittest.TestCase):
@@ -149,7 +155,7 @@ class AgentSkillTests(unittest.TestCase):
         destination.symlink_to(old, target_is_directory=True)
         result = self.cli("--scope", "all", "--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(readlink_text(destination), str(old))
+        self.assertEqual(Path(installer.link_target(destination)), old)
         self.assertIn("would migrate", result.stdout)
         result = self.cli("--scope", "all")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -168,7 +174,7 @@ class AgentSkillTests(unittest.TestCase):
         old = self.root / "other-checkout/skills/easyeda-agent"
         destination.symlink_to(old, target_is_directory=True)
         self.assertNotEqual(self.cli("--scope", "all").returncode, 0)
-        self.assertEqual(readlink_text(destination), str(old))
+        self.assertEqual(Path(installer.link_target(destination)), old)
 
     def test_failed_migration_restores_old_link(self):
         sources = installer.skill_sources(self.checkout, "all")
@@ -187,7 +193,7 @@ class AgentSkillTests(unittest.TestCase):
         with patch.object(Path, "symlink_to", fail_later):
             with self.assertRaises(OSError):
                 installer.install(plan, False)
-        self.assertEqual(readlink_text(destination), str(old))
+        self.assertEqual(Path(installer.link_target(destination)), old)
         self.assertEqual(list(self.target.iterdir()), [destination])
 
     def test_multiple_targets_are_preflighted_and_aliases_are_deduplicated(self):
@@ -237,7 +243,7 @@ class RepositoryContractTests(unittest.TestCase):
         for name, target in expected.items():
             path = REPO / name
             if path.is_symlink():
-                self.assertEqual(readlink_text(path), target)
+                self.assertEqual(installer.link_target(path), target)
             else:
                 # Windows checkouts with core.symlinks=false store the link
                 # target text in a regular file; verify that placeholder.
