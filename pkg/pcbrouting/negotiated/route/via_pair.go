@@ -19,7 +19,7 @@ func PairViaConflict(p *Problem) bool {
 	var boxes [2][]viaBox
 	for i, n := range p.Nets {
 		for j, pad := range n.Pads {
-			if b, ok := firstViaBox(p, int16(i+1), pad, n.Pads[1-j]); ok {
+			if b, ok := firstViaBox(p, int16(i+1), pad, n.Pads[1-j], nil); ok {
 				boxes[i] = append(boxes[i], b)
 			}
 		}
@@ -41,7 +41,7 @@ type viaBox struct{ left, right, bottom, top int }
 // Flood from a single-layer pad without changing layers. Every legal
 // diagonal has an orthogonal detour on the static grid. Ignore congestion,
 // turns and the destination layer of each via to overestimate the options.
-func firstViaBox(p *Problem, id int16, src, dst PadCells) (viaBox, bool) {
+func firstViaBox(p *Problem, id int16, src, dst PadCells, sites *[]int32) (viaBox, bool) {
 	if src.Virtual || dst.Virtual || len(src.Cells) == 0 || len(dst.Cells) == 0 {
 		return viaBox{}, false
 	}
@@ -75,6 +75,9 @@ func firstViaBox(p *Problem, id int16, src, dst PadCells) (viaBox, bool) {
 		c := q[h]
 		x, y := c%p.NX, c/p.NX
 		if v := p.Sv[c]; v == 0 || v == id {
+			if sites != nil {
+				*sites = append(*sites, int32(c))
+			}
 			box.left, box.right = min(box.left, x), max(box.right, x)
 			box.bottom, box.top = min(box.bottom, y), max(box.top, y)
 		}

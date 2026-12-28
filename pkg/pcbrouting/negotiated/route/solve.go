@@ -480,6 +480,9 @@ func (s *solver) routeOnce(id int) bool {
 						step = 1.4142
 					}
 					cost := step * s.o.LayerCost[l] * (1 + float64(s.ht[l][c2])) * (1 + s.pen*float64(s.to[l][c2]))
+					if guide := in.guide[l]; guide != nil && !guide[c2] {
+						cost *= 1.5
+					}
 					switch turn {
 					case 1:
 						cost += 1.5

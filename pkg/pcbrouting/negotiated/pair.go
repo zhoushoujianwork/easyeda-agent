@@ -59,10 +59,19 @@ func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rul
 	}
 	if route.PairViaConflict(p) {
 		log("skip %s + %s: required vias cannot meet %.2f mil centre spacing\n", target.Net, extra.Net, rules.ViaD+rules.Clr)
-		return Result{Failed: []string{target.Net}}
+		return Result{Failed: []string{target.Net}, viaConflict: true}
 	}
 	outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
+	return checkedLocal(b, requests, p, outs, st, limits)
+}
+
+func checkedLocal(b *board.Board, requests []NetSpec, p *route.Problem, outs []route.NetOut, st route.Stats, limits check.Limits) Result {
 	plans := route.ToPlan(p, outs)
+	moved := []string{}
+	for _, pn := range plans[1:] {
+		moved = append(moved, pn.Net)
+	}
+
 	if st.Unrouted != 0 {
 		var failed []string
 		for _, pn := range plans {
@@ -70,15 +79,15 @@ func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rul
 				failed = append(failed, pn.Net)
 			}
 		}
-		_, lost := changes(plans, []string{extra.Net})
+		_, lost := changes(plans, moved)
 		return Result{Failed: failed, Lost: lost}
 	}
 	if vs := check.Plan(b, plans, limits); len(vs) > 0 {
 		return Result{Violations: vs}
 	}
-	r := Result{Gained: []string{target.Net}, Moved: []string{extra.Net}}
+	r := Result{Gained: []string{plans[0].Net}, Moved: moved}
 	for _, s := range requests {
-		if s.Net == target.Net {
+		if s.Net == plans[0].Net {
 			r.Plans = append(r.Plans, plans[0])
 			continue
 		}
@@ -86,6 +95,48 @@ func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rul
 		r.Plans = append(r.Plans, route.PlanNet{Net: s.Net, Width: s.Width, Failed: true})
 	}
 	sort.Strings(r.Failed)
-	r.Plans = append(r.Plans, plans[1])
+	r.Plans = append(r.Plans, plans[1:]...)
 	return r
+}
+
+// 仅试拆名单中第二条可动旧线。若无法释放足够的换层空间，回到普通邻域搜索。
+func probeDetour(full *board.Board, requests []NetSpec, target, extra NetSpec, near []string, opt Options, costs [route.NL]float64, limits check.Limits, deadline time.Time, log func(string, ...any)) Result {
+	if !full.DualLayer {
+		return Result{}
+	}
+	rules := opt.Rules
+	rules.Width = target.Width
+	for _, name := range near {
+		if !time.Now().Before(deadline) {
+			break
+		}
+		if name == extra.Net || len(full.PadsOf(name)) != 2 {
+			continue
+		}
+		trial := []NetSpec{target, extra, movableSpec(full, name, opt)}
+		if !uniformStage(trial) {
+			continue
+		}
+		b := full.Clone()
+		stripSpecs(b, trial)
+		p := route.Build(b, names(trial), nil, rules)
+		for variant := 0; variant < 4 && time.Now().Before(deadline); variant++ {
+			if variant > 0 {
+				p = route.Build(b, names(trial), nil, rules)
+			}
+			sites, ok := route.ReservePairVias(p, variant)
+			if !ok {
+				break
+			}
+			blocked := route.BlockedPairs(p)
+			if blocked[0] || blocked[1] || blocked[2] || !time.Now().Before(deadline) {
+				continue
+			}
+			route.GuideTracks(p, full.Segs, name)
+			log("via reservation %v for %s + %s, detour %s\n", sites, target.Net, extra.Net, name)
+			outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
+			return checkedLocal(b, requests, p, outs, st, limits)
+		}
+	}
+	return Result{Failed: []string{target.Net}}
 }

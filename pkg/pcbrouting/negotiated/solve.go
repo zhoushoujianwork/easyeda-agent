@@ -90,6 +90,7 @@ type Options struct {
 }
 
 type Result struct {
+	viaConflict                 bool
 	Plans                       []route.PlanNet
 	Moved, Gained, Lost, Failed []string
 	Violations                  []check.Violation
@@ -383,7 +384,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 					continue
 				}
 				log("try %s with reachable requests %v\n", n, names(unlocked))
-				if len(specs) == 1 {
+				if len(specs) == 1 && len(add) < 2 {
 					evaluate(append(specs, extra), []string{n}, stop)
 				} else {
 					for i, target := range unlocked {
@@ -393,6 +394,9 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 						}
 						until := time.Now().Add(remaining / time.Duration(len(unlocked)-i))
 						candidate := probePair(full, specs, target, extra, opt.Rules, layerCost, limits, until, log)
+						if candidate.viaConflict && len(add) > 1 {
+							candidate = probeDetour(full, specs, target, extra, add, opt, layerCost, limits, until, log)
+						}
 						log("pair %s + %s: gained %v, failed %v, violations %d\n", target.Net, n, candidate.Gained, candidate.Failed, len(candidate.Violations))
 						for _, lost := range candidate.Lost {
 							rejected[lost] = true
