@@ -48,10 +48,11 @@ type PadCells struct {
 }
 
 type NetIn struct {
-	Name string
-	Join bool // route the listed pads to the net's existing copper
-	Pads []PadCells
-	Fan  []Fanout
+	guide [NL][]bool
+	Name  string
+	Join  bool // route the listed pads to the net's existing copper
+	Pads  []PadCells
+	Fan   []Fanout
 }
 
 // Problem is the rasterised board: owner maps say who may put a track centre
