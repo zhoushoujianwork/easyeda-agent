@@ -61,6 +61,8 @@ func (r Report) Worst() string {
 }
 
 type term struct {
+	pad  int // 原板焊盘序号，只有非过孔端子使用
+	via  int // 原板通孔序号加一，焊盘为零
 	key  string
 	x, y float64
 	rect geom.Rect
@@ -223,12 +225,12 @@ func prepare(b *board.Board, pl board.Plane, o Options) baseline {
 	e := o.Clr + o.Neck/2
 	bit := uint8(1) << pl.Layer
 	var terms []term
-	for _, pd := range b.Pads {
+	for i, pd := range b.Pads {
 		if pd.Layers&bit == 0 {
 			continue
 		}
 		if pd.Net == pl.Net {
-			terms = append(terms, term{key: pd.Key, x: pd.X, y: pd.Y, rect: pd.Rect})
+			terms = append(terms, term{pad: i, key: pd.Key, x: pd.X, y: pd.Y, rect: pd.Rect})
 		} else {
 			rs.markRect(pd.Rect, e, 1)
 		}
@@ -243,10 +245,10 @@ func prepare(b *board.Board, pl board.Plane, o Options) baseline {
 			rs.mark(geom.Pt{X: s.X1, Y: s.Y1}, geom.Pt{X: s.X2, Y: s.Y2}, s.W/2+e, 1)
 		}
 	}
-	for _, v := range b.Vias {
+	for i, v := range b.Vias {
 		c := geom.Pt{X: v.X, Y: v.Y}
 		if v.Net == pl.Net {
-			terms = append(terms, term{key: fmt.Sprintf("via(%.1f,%.1f)", v.X, v.Y), x: v.X, y: v.Y, rect: geom.Rect{X0: v.X, Y0: v.Y, X1: v.X, Y1: v.Y}, r: v.D / 2})
+			terms = append(terms, term{via: i + 1, key: fmt.Sprintf("via(%.1f,%.1f)", v.X, v.Y), x: v.X, y: v.Y, rect: geom.Rect{X0: v.X, Y0: v.Y, X1: v.X, Y1: v.Y}, r: v.D / 2})
 		} else {
 			rs.mark(c, c, v.D/2+e, 1)
 		}
@@ -259,9 +261,8 @@ func prepare(b *board.Board, pl board.Plane, o Options) baseline {
 	return baseline{grid: *rs, layer: pl.Layer, net: pl.Net, opts: o, terms: terms, was: was}
 }
 
-func (base baseline) evaluate(plans []route.PlanNet) Report {
-	rep := Report{Layer: base.layer, Net: base.net, Culprits: map[string]int{}}
-	o, terms, was := base.opts, base.terms, base.was
+func (base baseline) rasterize(plans []route.PlanNet) (raster, []string, []int32) {
+	o := base.opts
 	e := o.Clr + o.Neck/2
 	rs := base.grid
 	rs.cell = append([]int32(nil), rs.cell...)
@@ -282,7 +283,13 @@ func (base baseline) evaluate(plans []route.PlanNet) Report {
 			rs.mark(c, c, o.ViaD/2+e, v)
 		}
 	}
-	after := rs.label()
+	return rs, nets, rs.label()
+}
+
+func (base baseline) evaluate(plans []route.PlanNet) Report {
+	rep := Report{Layer: base.layer, Net: base.net, Culprits: map[string]int{}}
+	terms, was := base.terms, base.was
+	rs, nets, after := base.rasterize(plans)
 	now := make([]int32, len(terms))
 	used := map[int32]bool{}
 	for i, t := range terms {

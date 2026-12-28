@@ -835,3 +835,5 @@ MCU GND anchor 精确相接、尺寸/位置符合模块设计的过孔。候选 
 via-in-pad 许可。`routing.demands[].existingViasOnly` 还要求列出的 PID、网络、位置及
 `existingViaInPadAnchors` 焊盘归属与 fresh 快照一致；这些孔只作为既有 witness，不计入
 候选新增过孔，不能仅靠同名网络代替实际入口铜路径。
+
+遇到 `plane cut` 时，先核对受影响层和铜皮端子。跨层诊断即使找到替代路径，也不能保证回流质量或豁免逐层检查与原生 DRC。仅凭双层焊盘标记无法确认孔壁导通。
