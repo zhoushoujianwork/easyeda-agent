@@ -103,6 +103,15 @@ The `easyeda-agent` engine, Skill and MCP stay open source under [MIT](LICENSE).
 
 > macOS Apple Silicon users can also install via Homebrew: `brew install --cask zhoushoujianwork/edadesk/edadesk`.
 
+## Partners
+
+The link below is an **ad**: if you sign up through it and pay, this project earns a commission. It does not affect how the
+tools work, and you can use any model provider you like.
+
+- **[OpenDesign Router ↗](https://router.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_140&ref=ad993c06e2d8474dabd34e9917d5702c)** (Ad): one key for GPT, Claude, DeepSeek, Gemini and other models, with OpenAI- and Anthropic-compatible APIs.
+
+Want to partner with us? See [partner guidelines and contact](docs/partners.md) (Chinese).
+
 ## What it can do
 
 | Scenario | Capability |
