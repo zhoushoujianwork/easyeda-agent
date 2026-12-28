@@ -73,13 +73,16 @@ type NetOut struct {
 }
 
 type Stats struct {
-	TimedOut     bool
-	Iterations   int
-	SoftConflict int // nets still in conflict when negotiation stopped
-	Unrouted     int
+	PriorityTried bool // tried reserving earlier routes on the first negotiation pass
+	TimedOut      bool
+	Iterations    int
+	SoftConflict  int // nets still in conflict when negotiation stopped
+	Unrouted      int
 }
 
 type netState struct {
+	potential []float32
+
 	cells  []int32
 	lays   []int8
 	starts []int // path start offsets into cells
@@ -423,7 +426,10 @@ func (s *solver) routeOnce(id int) bool {
 				bx0, bx1, by0, by1 = math.Min(bx0, x), math.Max(bx1, x), math.Min(by0, y), math.Max(by1, y)
 			}
 		}
-		heur := func(x, y int) float32 {
+		heur := func(x, y, l int) float32 {
+			if t.potential != nil {
+				return t.potential[l*N+y*nx+x]
+			}
 			dx := math.Max(math.Max(bx0-float64(x), float64(x)-bx1), 0)
 			dy := math.Max(math.Max(by0-float64(y), float64(y)-by1), 0)
 			return float32(math.Max(dx, dy) + 0.4142*math.Min(dx, dy))
@@ -443,7 +449,7 @@ func (s *solver) routeOnce(id int) bool {
 			for _, st := range s.tree {
 				si := (int32(st.L)*int32(N)+st.C)*9 + 8
 				s.g[si], s.stamp[si], s.prev[si] = 0, s.cur, -1
-				s.push(heur(int(st.C)%nx, int(st.C)/nx), si)
+				s.push(heur(int(st.C)%nx, int(st.C)/nx, int(st.L)), si)
 			}
 			for len(s.heap) > 0 {
 				h := s.pop()
@@ -454,7 +460,7 @@ func (s *solver) routeOnce(id int) bool {
 				c := lc % int32(N)
 				g := s.g[st]
 				x, y := int(c)%nx, int(c)/nx
-				if h.f > g+heur(x, y)+1e-3 {
+				if h.f > g+heur(x, y, l)+1e-3 {
 					continue
 				}
 				if s.istgt[l][c] != 0 {
@@ -511,7 +517,7 @@ func (s *solver) routeOnce(id int) bool {
 					s2 := (int32(l)*int32(N)+c2)*9 + int32(k)
 					if s.stamp[s2] != s.cur || ng < s.g[s2] {
 						s.stamp[s2], s.g[s2], s.prev[s2] = s.cur, ng, st
-						s.push(ng+heur(a, b), s2)
+						s.push(ng+heur(a, b, l), s2)
 					}
 				}
 				if o := p.Sv[c]; (o == 0 || o == nid) && !(s.hard && s.vo[c] != 0) && !s.nearOwnVia(t, in, c) {
@@ -529,7 +535,7 @@ func (s *solver) routeOnce(id int) bool {
 						s2 := (int32(l2)*int32(N)+c)*9 + 8
 						if s.stamp[s2] != s.cur || ng < s.g[s2] {
 							s.stamp[s2], s.g[s2], s.prev[s2] = s.cur, ng, st
-							s.push(ng+heur(x, y), s2)
+							s.push(ng+heur(x, y, l2), s2)
 						}
 					}
 				}
@@ -571,23 +577,43 @@ func (s *solver) routeOnce(id int) bool {
 	return t.failed
 }
 
+type strategy int
+
+const (
+	standard strategy = iota
+	sharedClearance
+	priorityLanes
+)
+
 // Solve routes every net of the problem.
 func Solve(p *Problem, o Options) ([]NetOut, Stats) {
 	o.defaults()
-	out, st := solve(p, o, false)
-	if !o.RetryCorridor || st.Unrouted == 0 || st.TimedOut || o.Audit != nil || (!o.Deadline.IsZero() && !time.Now().Before(o.Deadline)) {
+	out, st := solve(p, o, standard)
+	if !o.RetryCorridor || o.Audit != nil {
 		return out, st
 	}
-	alt, next := solve(p, o, true)
-	next.Iterations += st.Iterations
-	if next.Unrouted < st.Unrouted {
-		return alt, next
+	// 依次重试共享间距和优先占道。只在上一次仍有缺线时启动，沿用同一截止时间。
+	for _, pass := range []strategy{sharedClearance, priorityLanes} {
+		if st.Unrouted == 0 || st.TimedOut || (!o.Deadline.IsZero() && !time.Now().Before(o.Deadline)) {
+			break
+		}
+		priority := pass == priorityLanes
+		if priority && !pairedSplice(p) {
+			break
+		}
+		alt, next := solve(p, o, pass)
+		next.Iterations += st.Iterations
+		if next.Unrouted < st.Unrouted {
+			out, st = alt, next
+		} else {
+			st.Iterations, st.TimedOut = next.Iterations, next.TimedOut
+		}
+		st.PriorityTried = priority
 	}
-	st.Iterations, st.TimedOut = next.Iterations, next.TimedOut
 	return out, st
 }
 
-func solve(p *Problem, o Options, corridor bool) ([]NetOut, Stats) {
+func solve(p *Problem, o Options, mode strategy) ([]NetOut, Stats) {
 	r := p.Rules
 	N := p.NX * p.NY
 	s := &solver{p: p, o: o, n: N}
@@ -692,6 +718,10 @@ func solve(p *Problem, o Options, corridor bool) ([]NetOut, Stats) {
 		}
 		st.Iterations = it + 1
 		s.pen = 0
+		if mode == priorityLanes && it == 0 {
+			// 首轮就对先走网络的线距和过孔范围加价，允许必要的临时冲突。
+			s.pen = 8
+		}
 		if it > 0 {
 			s.pen = math.Min(o.PresCap, o.PresInit*math.Pow(o.PresGrow, float64(it-1)))
 		}
@@ -704,6 +734,15 @@ func solve(p *Problem, o Options, corridor bool) ([]NetOut, Stats) {
 					continue
 				}
 			}
+			if mode == priorityLanes && it == 0 {
+				if !late() {
+					s.nets[i].potential = s.potential(i)
+				}
+				if late() {
+					// 不把半轮试算当成合法方案，交还上一轮结果。
+					return nil, Stats{TimedOut: true, Iterations: st.Iterations, Unrouted: nn}
+				}
+			}
 			if s.routeNet(i) && !s.nets[i].dead {
 				nfail++
 			}
@@ -713,8 +752,8 @@ func solve(p *Problem, o Options, corridor bool) ([]NetOut, Stats) {
 		for i := 0; i < nn; i++ {
 			tracks, vias := s.nets[i].fT, s.nets[i].fV
 			s.occupy(i, -1)
-			if c := s.conflicts(i, !corridor); c > 0 {
-				if corridor {
+			if c := s.conflicts(i, mode == standard); c > 0 {
+				if mode != standard {
 					s.recordCorridor(tracks, vias)
 				}
 				nconf++
