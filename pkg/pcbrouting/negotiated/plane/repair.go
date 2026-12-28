@@ -19,7 +19,7 @@ func Layers(b *board.Board) (m uint8) {
 // pull strips, in place, a small set of planned nets whose removal leaves no plane
 // terminal detached, and returns their names. It takes the net bordering the islands
 // most until the planes are whole, then puts back every net the planes survive.
-func pull(b *board.Board, plans []route.PlanNet, at map[string]int, o Options) []string {
+func pull(b *board.Board, plans []route.PlanNet, at map[string]int, o Options, onCut func(string, Report)) []string {
 	// Cache at most two grids; extra pours are evaluated one at a time.
 	var fixed []baseline
 	for _, pl := range b.Planes[:min(2, len(b.Planes))] {
@@ -52,15 +52,20 @@ func pull(b *board.Board, plans []route.PlanNet, at map[string]int, o Options) [
 		plans[i].Lines, plans[i].Vias, plans[i].Failed = []route.Line{}, [][2]float64{}, true
 		pulled = append(pulled, worst)
 	}
-	clean := func() bool {
+	clean := func(restoring string) bool {
+		ok := true
 		for _, rep := range evaluate() {
 			if len(rep.Detached) > 0 {
-				return false
+				if onCut == nil || restoring == "" {
+					return false
+				}
+				onCut(restoring, rep)
+				ok = false
 			}
 		}
-		return true
+		return ok
 	}
-	if len(pulled) == 0 || !clean() {
+	if len(pulled) == 0 || !clean("") {
 		return pulled
 	}
 	var kept []string
@@ -68,7 +73,7 @@ func pull(b *board.Board, plans []route.PlanNet, at map[string]int, o Options) [
 		n := pulled[k]
 		gone := plans[at[n]]
 		plans[at[n]] = saved[n]
-		if !clean() {
+		if !clean(n) {
 			plans[at[n]] = gone
 			kept = append(kept, n)
 		}
@@ -84,7 +89,30 @@ func Culprits(b *board.Board, plans []route.PlanNet, o Options) []string {
 	for i, p := range plans {
 		at[p.Net] = i
 	}
-	return pull(b, plans, at, o)
+	return pull(b, plans, at, o, nil)
+}
+
+// CulpritLayers 在逐网放回候选时记录新断开的铜皮层。不能恢复干净基线时保留全层限制。
+func CulpritLayers(b *board.Board, plans []route.PlanNet, o Options, log func(string, ...any)) map[string]uint8 {
+	plans = append([]route.PlanNet(nil), plans...)
+	at := map[string]int{}
+	for i, p := range plans {
+		at[p.Net] = i
+	}
+	masks := map[string]uint8{}
+	pulled := pull(b, plans, at, o, func(name string, rep Report) {
+		masks[name] |= 1 << rep.Layer
+		if log != nil {
+			d := rep.Detached[0]
+			log("plane cut %q L%d by %q: %d detached, first %q at (%g,%g) mil", rep.Net, rep.Layer, name, len(rep.Detached), d.Terminal, d.X, d.Y)
+		}
+	})
+	for _, name := range pulled {
+		if masks[name] == 0 {
+			masks[name] = Layers(b)
+		}
+	}
+	return masks
 }
 
 // Repair makes a plan safe for the board's power planes. While the plan detaches plane
@@ -105,7 +133,7 @@ func Repair(b *board.Board, plans []route.PlanNet, fans []route.Fanout, rules ro
 	tried := map[string]bool{}
 	var all []string
 	for round := 0; round < 4; round++ {
-		pulled := pull(b, plans, at, o)
+		pulled := pull(b, plans, at, o, nil)
 		if len(pulled) == 0 {
 			break
 		}

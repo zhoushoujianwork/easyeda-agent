@@ -25,10 +25,12 @@ type Options struct {
 	// (they cut a power plane there). The solver bans those layers for the named nets
 	// and reroutes them while the others can still make room. A net named again after
 	// it was banned is given up.
-	Audit     func(outs []NetOut) []string
-	BanLayers uint8
-	Deadline  time.Time // stop negotiating and ripping after this; the best legal state so far is returned
-	Log       func(format string, a ...any)
+	Audit func(outs []NetOut) []string
+	// AuditLayers 指定每条网络影响的铜皮层，优先于 Audit。
+	AuditLayers func([]NetOut) map[string]uint8
+	BanLayers   uint8
+	Deadline    time.Time // stop negotiating and ripping after this; the best legal state so far is returned
+	Log         func(format string, a ...any)
 }
 
 func (o *Options) defaults() {
@@ -589,7 +591,7 @@ const (
 func Solve(p *Problem, o Options) ([]NetOut, Stats) {
 	o.defaults()
 	out, st := solve(p, o, standard)
-	if !o.RetryCorridor || o.Audit != nil {
+	if !o.RetryCorridor || o.Audit != nil || o.AuditLayers != nil {
 		return out, st
 	}
 	// 依次重试共享间距和优先占道。只在上一次仍有缺线时启动，沿用同一截止时间。
@@ -679,7 +681,7 @@ func solve(p *Problem, o Options, mode strategy) ([]NetOut, Stats) {
 	}
 	// audit bans the plane layers for the nets the callback names and returns their indices
 	audit := func() []int {
-		if o.Audit == nil || o.BanLayers == 0 {
+		if (o.Audit == nil && o.AuditLayers == nil) || o.BanLayers == 0 {
 			return nil
 		}
 		outs := make([]NetOut, nn)
@@ -687,21 +689,30 @@ func solve(p *Problem, o Options, mode strategy) ([]NetOut, Stats) {
 			t := &s.nets[i]
 			outs[i] = mkOut(i, t.cells, t.lays, t.starts, t.vias, t.failed)
 		}
-		idx := map[string]int{}
-		for i := range p.Nets {
-			idx[p.Nets[i].Name] = i
+		var masks map[string]uint8
+		if o.AuditLayers != nil {
+			masks = o.AuditLayers(outs)
+		} else {
+			masks = map[string]uint8{}
+			for _, name := range o.Audit(outs) {
+				masks[name] = o.BanLayers
+			}
 		}
 		var hit []int
-		for _, name := range o.Audit(outs) {
-			i, ok := idx[name]
-			if !ok {
+		for i, in := range p.Nets {
+			mask := masks[in.Name] & o.BanLayers
+			if mask == 0 {
 				continue
 			}
 			t := &s.nets[i]
-			if t.ban&o.BanLayers == o.BanLayers {
-				t.dead = true // already off the plane layers: its vias alone cut the plane
+			if t.ban&mask == mask {
+				// 已禁走该层仍有切断，可能是过孔。退回原来的全层限制。
+				if t.ban == o.BanLayers {
+					t.dead = true
+				}
+				mask = o.BanLayers
 			}
-			t.ban |= o.BanLayers
+			t.ban |= mask
 			hit = append(hit, i)
 		}
 		if len(hit) > 0 {
@@ -796,6 +807,9 @@ func solve(p *Problem, o Options, mode strategy) ([]NetOut, Stats) {
 			break
 		}
 	}
+	if st.SoftConflict > 0 {
+		s.logHotspots()
+	}
 	// --- legalise: drop the worst offenders until what is left is clean
 	for {
 		worst, wc := -1, 0
@@ -884,7 +898,8 @@ func solve(p *Problem, o Options, mode strategy) ([]NetOut, Stats) {
 		}
 		return
 	}
-	for guard := 0; guard < 2*nn+2; guard++ { // the legal state must not cut a plane before it can be kept
+	auditLimit := (NL+1)*nn + 2
+	for guard := 0; guard < auditLimit; guard++ { // the legal state must not cut a plane before it can be kept
 		hit := audit()
 		if len(hit) == 0 {
 			break
@@ -894,7 +909,7 @@ func solve(p *Problem, o Options, mode strategy) ([]NetOut, Stats) {
 	}
 	audits := 0
 	for round := 0; ; round++ {
-		if countFailed() < bestFail && audits < 2*nn+2 && !late() {
+		if countFailed() < bestFail && audits < auditLimit && !late() {
 			if hit := audit(); len(hit) > 0 { // an improvement that cuts a plane is not one
 				audits++
 				drop(hit)

@@ -23,6 +23,8 @@ easyeda pcb route batch --board board.json --net PA2 --net PA3 --movable PA1 --w
 - `Solve` 克隆输入，按级别、线宽分组。每组比较不同顺序的搜索结果，允许按邻域扩大可动集合。程序调用方要检查 Failed、Lost、Violations，不能只看错误返回值。
 - `route` 提供方向感知的八方向搜索、协商拥塞、局部拆线重布，以及 Diagnose、Blockers、SuggestMoves、Congestion。拥塞代价参考 McMurchie 与 Ebeling 的 PathFinder 方法。
 - `board` 将快照投影成算法数据。焊盘采用外接矩形，异形焊盘和孔的几何可能有近似。过孔直径按至少 24 mil 估算，实际写入尺寸须另核。暂不用于差分、阻抗、长度匹配或电源地的验收。
+- 整网协商结束时，`hotspot` 按网络和路径顺序列出最多八段冲突范围或孔位。每个种子独立记录，重复经过同一处会重复计数。
+- 铜皮审查逐条放回试拆的网络，`plane cut` 记录放回后受影响的层、断开端子数和首个端子的位置。协商器先限制该网络使用受影响的层。若禁用这些层后仍切断同一层铜皮，或无法恢复干净的对照方案，则退回全部铺铜层限制。重布后继续复核所有铜皮。运行 `go test ./pkg/pcbrouting/negotiated/plane -run ^$ -bench BenchmarkPlaneLayers -benchtime=1x` 可对比 30 个信号列位置与 4 种地铜分布组合。
 - `check` 和 `plane` 复核已生成铜的距离、连通和回流变化。未布通的网络没有可检查路径，单独统计。实测规则、铺铜形状和实板几何以编辑器为准。
 
 使用 `make pcb-solver-test` 和 `go test ./internal/app -run TestPCBRouteBatch` 运行合成板离线回归。测试覆盖层数、固定铜净距、受困焊盘、已有网络损失和输出保护。
