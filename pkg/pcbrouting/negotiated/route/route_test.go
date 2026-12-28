@@ -1,6 +1,7 @@
 package route_test
 
 import (
+	"math/rand"
 	"testing"
 	"time"
 
@@ -403,4 +404,64 @@ func TestMeasuredClearanceAgainstFixedTrack(t *testing.T) {
 	if p.St[0][p.Cell(100, 100)] != -1 {
 		t.Fatal("fixed track clearance ignored")
 	}
+}
+
+// 两条直线之间的第三条线从右侧穿入，需为平行线和换层留出间距。
+func TestRetryCorridor(t *testing.T) {
+	b := newBoard(150, 150)
+	b.DualLayer = true
+	pad(b, "A.1", "A", 0, 60, 120, 10, 10)
+	pad(b, "A.2", "A", 0, 60, 30, 10, 10)
+	pad(b, "B.1", "B", 0, 120, 120, 10, 10)
+	pad(b, "B.2", "B", 0, 60, 90, 10, 10)
+	pad(b, "C.1", "C", 0, 90, 30, 10, 10)
+	pad(b, "C.2", "C", 0, 90, 120, 10, 10)
+	p := route.Build(b, []string{"A", "B", "C"}, nil, route.DefaultRules())
+	opts := route.Options{Iters: 4, RipRounds: 2, LayerCost: [3]float64{3, 3, 1.5}, RetryCorridor: true}
+	out, st := route.Solve(p, opts)
+	if st.Unrouted != 0 {
+		t.Fatal(st)
+	}
+	if vs := check.Plan(b, route.ToPlan(p, out), lim); len(vs) != 0 {
+		t.Fatal(vs)
+	}
+
+	opts.Deadline = time.Now().Add(-time.Second)
+	if _, late := route.Solve(p, opts); !late.TimedOut || late.Iterations != 1 {
+		t.Fatal(late)
+	}
+}
+
+// 固定随机种子，每轮对比同一批 120 个双层三网样本，统计完整且通过离线检查的方案。
+func BenchmarkCorridorRetry(b *testing.B) {
+	var baseline, recovered, lost int
+	for i := 0; i < b.N; i++ {
+		rng := rand.New(rand.NewSource(1))
+		for sample := 0; sample < 120; sample++ {
+			board := newBoard(150, 150)
+			board.DualLayer = true
+			nets := []string{"A", "B", "C"}
+			for j, k := range rng.Perm(16)[:6] {
+				pad(board, string(rune('a'+j)), nets[j/2], 0, float64(30+30*(k%4)), float64(30+30*(k/4)), 10, 10)
+			}
+			p := route.Build(board, nets, nil, route.DefaultRules())
+			valid := func(retry bool) bool {
+				out, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, LayerCost: [3]float64{3, 3, 1.5}, RetryCorridor: retry})
+				return st.Unrouted == 0 && len(check.Plan(board, route.ToPlan(p, out), lim)) == 0
+			}
+			before, after := valid(false), valid(true)
+			if before {
+				baseline++
+			}
+			if before && !after {
+				lost++
+			}
+			if !before && after {
+				recovered++
+			}
+		}
+	}
+	b.ReportMetric(float64(baseline)/float64(b.N), "baseline/op")
+	b.ReportMetric(float64(recovered)/float64(b.N), "recovered/op")
+	b.ReportMetric(float64(lost)/float64(b.N), "lost/op")
 }

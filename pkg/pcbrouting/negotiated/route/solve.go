@@ -8,6 +8,8 @@ import (
 
 // Options tune the search. Zero values are replaced by defaults.
 type Options struct {
+	RetryCorridor bool // retry failed local solves with shared clearance history
+
 	Blocked   []bool  // fixed-copper exclusions from BlockedPairs, in problem order
 	Iters     int     // negotiation iterations
 	ViaCost   float64 // cost of a via in grid steps
@@ -263,6 +265,22 @@ func (s *solver) conflicts(id int, addHist bool) int {
 		}
 	}
 	return n
+}
+
+// 使用移除前的去重列表和移除后的占用计数，避免把自身的线距算成竞争。
+func (s *solver) recordCorridor(tracks [NL][]int32, vias []int32) {
+	for l, cells := range tracks {
+		for _, c := range cells {
+			if s.to[l][c] != 0 {
+				s.ht[l][c] += float32(s.o.HistGain)
+			}
+		}
+	}
+	for _, c := range vias {
+		if s.vo[c] != 0 {
+			s.hv[c] += float32(s.o.HistGain)
+		}
+	}
 }
 
 func (s *solver) clear(id int) {
@@ -556,6 +574,20 @@ func (s *solver) routeOnce(id int) bool {
 // Solve routes every net of the problem.
 func Solve(p *Problem, o Options) ([]NetOut, Stats) {
 	o.defaults()
+	out, st := solve(p, o, false)
+	if !o.RetryCorridor || st.Unrouted == 0 || st.TimedOut || o.Audit != nil || (!o.Deadline.IsZero() && !time.Now().Before(o.Deadline)) {
+		return out, st
+	}
+	alt, next := solve(p, o, true)
+	next.Iterations += st.Iterations
+	if next.Unrouted < st.Unrouted {
+		return alt, next
+	}
+	st.Iterations, st.TimedOut = next.Iterations, next.TimedOut
+	return out, st
+}
+
+func solve(p *Problem, o Options, corridor bool) ([]NetOut, Stats) {
 	r := p.Rules
 	N := p.NX * p.NY
 	s := &solver{p: p, o: o, n: N}
@@ -679,8 +711,12 @@ func Solve(p *Problem, o Options) ([]NetOut, Stats) {
 		}
 		nconf, cells := 0, 0
 		for i := 0; i < nn; i++ {
+			tracks, vias := s.nets[i].fT, s.nets[i].fV
 			s.occupy(i, -1)
-			if c := s.conflicts(i, true); c > 0 {
+			if c := s.conflicts(i, !corridor); c > 0 {
+				if corridor {
+					s.recordCorridor(tracks, vias)
+				}
 				nconf++
 				cells += c
 			}

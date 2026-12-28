@@ -210,7 +210,12 @@ func probeSplice(full, base *board.Board, requests, trial []NetSpec, grid *route
 			break
 		}
 		log("splice %s: %.1f mil, anchors %v, retained %d tracks and %d vias\n", name, radius, cut.ends, len(cut.keep.Lines), len(cut.keep.Vias))
-		outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
+		outs, st := route.Solve(p, route.Options{
+			RetryCorridor: fixed != nil, Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs,
+		})
+		if st.Iterations > 4 {
+			log("corridor retry %s + %s: %d unrouted after %d iterations\n", trial[0].Net, trial[1].Net, st.Unrouted, st.Iterations)
+		}
 		plans := route.ToPlan(p, outs)
 		plans[2].Lines = append(plans[2].Lines, cut.keep.Lines...)
 		plans[2].Vias = append(plans[2].Vias, cut.keep.Vias...)
