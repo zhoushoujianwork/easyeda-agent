@@ -66,7 +66,10 @@ func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rul
 }
 
 func checkedLocal(b *board.Board, requests []NetSpec, p *route.Problem, outs []route.NetOut, st route.Stats, limits check.Limits) Result {
-	plans := route.ToPlan(p, outs)
+	return checkedPlans(b, requests, route.ToPlan(p, outs), st, limits)
+}
+
+func checkedPlans(b *board.Board, requests []NetSpec, plans []route.PlanNet, st route.Stats, limits check.Limits) Result {
 	moved := []string{}
 	for _, pn := range plans[1:] {
 		moved = append(moved, pn.Net)
@@ -132,10 +135,16 @@ func probeDetour(full *board.Board, requests []NetSpec, target, extra NetSpec, n
 			if blocked[0] || blocked[1] || blocked[2] || !time.Now().Before(deadline) {
 				continue
 			}
+			local := probeSplice(full, b, requests, trial, p, variant, costs, limits, time.Now().Add(time.Until(deadline)/2), log)
+			if len(local.Gained) > 0 || !time.Now().Before(deadline) {
+				return local
+			}
 			route.GuideTracks(p, full.Segs, name)
 			log("via reservation %v for %s + %s, detour %s\n", sites, target.Net, extra.Net, name)
 			outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
-			return checkedLocal(b, requests, p, outs, st, limits)
+			result := checkedLocal(b, requests, p, outs, st, limits)
+			result.RejectedLosses = local.Lost
+			return result
 		}
 	}
 	return Result{Failed: []string{target.Net}}
