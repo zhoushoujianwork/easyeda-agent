@@ -237,8 +237,8 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 					o := route.Options{Blocked: blocked, Iters: 35, RipRounds: 60, Seed: int64(i), Margin: 0, Deadline: stageEnd, LayerCost: layerCost}
 					if planes != 0 { // nets that cut a plane lose the plane layers while the rest can still make room
 						o.BanLayers = planes
-						o.Audit = func(outs []route.NetOut) []string {
-							return plane.Culprits(b, route.ToPlan(p, outs), po)
+						o.AuditLayers = func(outs []route.NetOut) map[string]uint8 {
+							return plane.CulpritLayers(b, route.ToPlan(p, outs), po, o.Log)
 						}
 					}
 					if opt.Log != nil {
