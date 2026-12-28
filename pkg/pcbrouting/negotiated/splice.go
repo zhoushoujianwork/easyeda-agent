@@ -213,7 +213,9 @@ func probeSplice(full, base *board.Board, requests, trial []NetSpec, grid *route
 		outs, st := route.Solve(p, route.Options{
 			RetryCorridor: fixed != nil, Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs,
 		})
-		if st.Iterations > 4 {
+		if st.PriorityTried {
+			log("priority retry %s + %s: %d unrouted after %d iterations\n", trial[0].Net, trial[1].Net, st.Unrouted, st.Iterations)
+		} else if st.Iterations > 4 {
 			log("corridor retry %s + %s: %d unrouted after %d iterations\n", trial[0].Net, trial[1].Net, st.Unrouted, st.Iterations)
 		}
 		plans := route.ToPlan(p, outs)
