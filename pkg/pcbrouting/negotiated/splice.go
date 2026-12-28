@@ -186,24 +186,28 @@ func probeSplice(full, base *board.Board, requests, trial []NetSpec, grid *route
 			work.Vias = append(work.Vias, board.Via{Net: name, X: v[0], Y: v[1], D: grid.Rules.ViaD})
 		}
 		p := route.Build(work, names(trial), nil, grid.Rules)
-		if _, ok := route.ReservePairVias(p, variant); !ok {
+		fans, ok := route.EscapePair(p, variant, deadline)
+		if !ok {
 			continue
 		}
-		p.Nets[2].Pads = nil
-		for _, a := range cut.ends {
-			c := p.Cell(a.x, a.y)
-			if v := p.St[a.layer][c]; v != 0 && v != 3 {
-				break
+		var fixed *route.Problem
+		if len(fans) == 2 && time.Now().Before(deadline) {
+			candidate := route.Build(work, names(trial), fans, grid.Rules)
+			if cut.reachable(candidate) {
+				log("pair escape %s + %s: vias %v %v\n", fans[0].Pad, fans[1].Pad, fans[0].Via, fans[1].Via)
+				fixed = candidate
 			}
-			p.Nets[2].Pads = append(p.Nets[2].Pads, route.PadCells{Virtual: true, X: a.x, Y: a.y, Cells: []int32{c}, Masks: []uint8{1 << a.layer}})
 		}
-		if len(p.Nets[2].Pads) != 2 {
-			continue
+		if fixed != nil {
+			p = fixed
+		} else {
+			if !time.Now().Before(deadline) || !cut.reachable(p) {
+				continue
+			}
+			log("pair escape unavailable for %s + %s, keep reservation\n", trial[0].Net, trial[1].Net)
 		}
-
-		blocked := route.BlockedPairs(p)
-		if blocked[0] || blocked[1] || blocked[2] || !time.Now().Before(deadline) {
-			continue
+		if !time.Now().Before(deadline) {
+			break
 		}
 		log("splice %s: %.1f mil, anchors %v, retained %d tracks and %d vias\n", name, radius, cut.ends, len(cut.keep.Lines), len(cut.keep.Vias))
 		outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
@@ -219,4 +223,26 @@ func probeSplice(full, base *board.Board, requests, trial []NetSpec, grid *route
 		return result
 	}
 	return Result{}
+}
+
+// 固定引线后，原切点和三个网络仍须可达。使用候选自己的网格，避免污染回退方案。
+func (cut splice) reachable(p *route.Problem) bool {
+	for _, n := range p.Nets[:2] {
+		if len(n.Pads) != 2 {
+			return false
+		}
+	}
+	p.Nets[2].Pads = nil
+	for _, a := range cut.ends {
+		c := p.Cell(a.x, a.y)
+		if v := p.St[a.layer][c]; v != 0 && v != 3 {
+			return false
+		}
+		p.Nets[2].Pads = append(p.Nets[2].Pads, route.PadCells{Virtual: true, X: a.x, Y: a.y, Cells: []int32{c}, Masks: []uint8{1 << a.layer}})
+	}
+	if len(p.Nets[2].Pads) != 2 {
+		return false
+	}
+	blocked := route.BlockedPairs(p)
+	return !blocked[0] && !blocked[1] && !blocked[2]
 }
