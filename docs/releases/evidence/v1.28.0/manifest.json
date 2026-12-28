@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 3,
+  "version": "v1.28.0",
+  "result": "pass",
+  "independentReview": "pass",
+  "acceptanceScope": "cli-fixes",
+  "deferredScope": "full-design-e2e",
+  "deferredUntil": "follow-up",
+  "scopeDecision": {
+    "approvedBy": "user",
+    "version": "v1.28.0",
+    "date": "2026-12-27",
+    "summary": "用户明确批准今天按定向范围发布 v1.28.0，要求独立复核和发布检查通过。范围包括正式版点灯板原生 DRC、开发版连接器现场验证和全量自动测试。完整同版 B00–B10、A00–A06 与真实多层板复测延期。"
+  },
+  "sha256": {
+    "baseline.md": "49e86550023bea761b53b318c54ad04d326dae448c244e59c26ba91d6126a26e",
+    "test-cases.md": "2222e418f6087934bf338091d51c4aaa0972f4f43382a4143e65b269db5b4a15",
+    "test-report.md": "7d15e7283ce00d8050a4a2b86ac9246650a3b80b557e2af9e41335078a3da080"
+  }
+}

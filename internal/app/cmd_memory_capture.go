@@ -56,7 +56,15 @@ var memoryCaptureNotesOrder = []string{
 }
 
 func memoryReadCapture(dir string) (*memoryCaptureDoc, error) {
-	raw, err := os.ReadFile(filepath.Join(dir, "capture.json"))
+	if _, err := memorySafeRecordPath(dir, "capture.json"); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	raw, err := root.ReadFile("capture.json")
 	if err != nil {
 		return nil, err
 	}
@@ -86,8 +94,24 @@ func memoryReadCapture(dir string) (*memoryCaptureDoc, error) {
 }
 
 func memoryWriteCapture(dir string, doc *memoryCaptureDoc) error {
-	raw := jsonMarshalIndentNoEscape(doc)
-	return os.WriteFile(filepath.Join(dir, "capture.json"), raw, 0o644)
+	target, err := memorySafeRecordPath(dir, "capture.json")
+	if err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(dir, ".capture-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, writeErr := temp.Write(jsonMarshalIndentNoEscape(doc))
+	closeErr := temp.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(temp.Name(), target)
 }
 
 func newMemoryCaptureInitCmd(stdout io.Writer) *cobra.Command {

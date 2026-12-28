@@ -1487,7 +1487,7 @@ func TestMemoryMatchIncludeGuidanceExposesGuidanceOnlyUnits(t *testing.T) {
 	}
 	units.Units = append(units.Units, memoryUnit{
 		ID: "rule-guidance-test", Kind: "decision", Title: "Rule guidance test",
-		ReuseLevels: map[string]string{"routing": "guidance"},
+		ReuseLevels:   map[string]string{"routing": "guidance"},
 		Preconditions: []string{"apply test rule"},
 	})
 	raw, err := json.Marshal(units)
@@ -1527,5 +1527,15 @@ func TestMemoryMatchIncludeGuidanceExposesGuidanceOnlyUnits(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("--include-guidance did not expose guidance-only unit")
+	}
+}
+
+func TestMemorySafeRecordPathRejectsIntermediateSymlink(t *testing.T) {
+	record, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(record, "raw")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, err := memorySafeRecordPath(record, filepath.Join("raw", "capture.json")); err == nil {
+		t.Fatal("accepted a path through an intermediate symlink")
 	}
 }

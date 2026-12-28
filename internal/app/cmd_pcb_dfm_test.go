@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -127,6 +128,58 @@ func TestPcbDfmIncompleteSnapshots(t *testing.T) {
 			if err != nil || rep.OK || rep.Verdict != "incomplete" || rep.Summary.Unknown == 0 {
 				t.Fatalf("expected incomplete, got %s (%v)", rep.Verdict, err)
 			}
+		})
+	}
+}
+
+// 使用脱敏重建的排针快照（mil）。DFM 必须从原始孔元组重算，不能信任旧投影。
+func TestPcbDfmRoundHoleReadback(t *testing.T) {
+	raw, err := os.ReadFile("testdata/pcb_dfm/pth.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*boardPad)
+		want   string
+	}{
+		{"round", func(p *boardPad) { p.HoleGeometry = nil }, "pass"},
+		{"ellipse", func(p *boardPad) { p.Shape = []any{"ELLIPSE", 66.9, 66.9}; p.Hole = []any{"ROUND", 4.3308} }, "pass"},
+		{"thin ring", func(p *boardPad) { p.Hole = []any{"ROUND", 62.0} }, "fail"},
+		{"missing offset", func(p *boardPad) { p.HoleOffsetY = nil }, "unknown"},
+		{"missing tuple", func(p *boardPad) { p.Hole = nil }, "unknown"},
+		{"slot", func(p *boardPad) { p.Hole = []any{"SLOT", 30.0, 64.0} }, "unknown"},
+		{"polygonal land", func(p *boardPad) { p.Shape = []any{"NGON", 66.9, 6.0} }, "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var snap boardSnapshot
+			if err := json.Unmarshal(raw, &snap); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(&snap.Components[0].Pads[0])
+			input, err := boardSnapshotToJlcDfmInput(&snap)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(input.Pads) != 1 || !input.Pads[0].ThroughHole {
+				t.Fatalf("lost PTH pad: %+v", input.Pads)
+			}
+			if tc.want == "pass" && math.Abs(input.Pads[0].DrillMM-1.1000232) > 1e-8 {
+				t.Fatalf("drill = %v mm", input.Pads[0].DrillMM)
+			}
+			rep, err := jlcdfm.Check(input, jlcdfm.Options{Material: "FR4"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range rep.Items {
+				if item.ID == "pcb.pth_pad_ring" {
+					if item.Status != tc.want {
+						t.Fatalf("want %s, got %+v", tc.want, item)
+					}
+					return
+				}
+			}
+			t.Fatal("missing PTH ring check")
 		})
 	}
 }

@@ -151,3 +151,76 @@ func TestPCBLayoutDiagnoseFourLayerLanePlan(t *testing.T) {
 		t.Fatalf("4-layer plan layers = %+v", report.Lane.Demands)
 	}
 }
+
+func TestStackupRejectsUnprovenInnerLayers(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		statuses []any
+	}{
+		{"disabled-first", []any{0.0, 1.0, 0.0}},
+		{"excess", []any{1.0, 2.0, 1.0}},
+		{"missing", []any{1.0, nil}},
+		{"unknown", []any{1.0, 3.0}},
+		{"ambiguous-extra", []any{1.0, 2.0, nil}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := []any{
+				map[string]any{"id": 1.0, "type": "SIGNAL", "layerStatus": 1.0},
+				map[string]any{"id": 2.0, "type": "SIGNAL", "layerStatus": 1.0},
+			}
+			for i, status := range tc.statuses {
+				row := map[string]any{"id": float64(15 + i), "type": "SIGNAL"}
+				if status != nil {
+					row["layerStatus"] = status
+				}
+				table = append(table, row)
+			}
+			got, ok := parseBoardStackup(table, 4)
+			if ok || got != nil {
+				t.Fatalf("contradictory layer evidence produced %+v", got)
+			}
+			if _, err := snapshotCopperStackup(&boardSnapshot{CopperLayers: 4, Stackup: got}); err == nil {
+				t.Fatal("solver accepted unproven stackup")
+			}
+		})
+	}
+}
+
+func TestStackupSkipsDisabledSlotsAndOrdersEnabledLayers(t *testing.T) {
+	table := []any{
+		map[string]any{"id": 1.0, "type": "SIGNAL", "layerStatus": 1.0},
+		map[string]any{"id": 2.0, "type": "SIGNAL", "layerStatus": 1.0},
+		map[string]any{"id": 15.0, "type": "SIGNAL", "layerStatus": 0.0},
+		map[string]any{"id": 46.0, "type": "SIGNAL", "layerStatus": 2.0},
+		map[string]any{"id": 16.0, "type": "PLANE", "layerStatus": 1.0, "net": "GND"},
+	}
+	got, ok := parseBoardStackup(table, 4)
+	if !ok || len(got.Layers) != 4 || got.Layers[1].ID != 16 || got.Layers[1].Net != "GND" || got.Layers[2].ID != 46 {
+		t.Fatalf("wrong enabled layer order or lost plane net: %+v", got)
+	}
+	if _, ok := parseBoardStackup(table, 3); ok {
+		t.Fatal("three-layer count ignored extra enabled layer")
+	}
+}
+
+func TestBoardSnapshotToModelAcceptsVerifiedLegacyHash(t *testing.T) {
+	snap := fourLayerStackupSnapshot(t)
+	snap.Partial = []string{"z", "a"}
+	legacy, err := hashBoardSnapshot(&snap, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := boardSnapshotSemanticSHA256(&snap)
+	if err != nil || current == legacy {
+		t.Fatalf("test requires a changed hash, current=%s legacy=%s err=%v", current, legacy, err)
+	}
+	snap.SemanticSHA256 = legacy
+	board, err := boardSnapshotToModel(&snap)
+	if err != nil || board.SemanticHash != legacy {
+		t.Fatalf("legacy identity lost: %v %q", err, board.SemanticHash)
+	}
+	snap.Partial[0] = "changed"
+	if _, err := boardSnapshotToModel(&snap); err == nil {
+		t.Fatal("modified legacy snapshot was accepted")
+	}
+}

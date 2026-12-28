@@ -234,8 +234,19 @@ func memorySafeRecordPath(dir, rel string) (string, error) {
 	if err != nil || back == ".." || strings.HasPrefix(back, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("path escapes record directory: %q", rel)
 	}
-	if st, err := os.Lstat(full); err == nil && st.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("symlink is not allowed: %q", rel)
+	current := dir
+	for _, part := range strings.Split(clean, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("symlink is not allowed: %q", rel)
+		}
 	}
 	return full, nil
 }
@@ -306,7 +317,13 @@ func auditMemoryRecord(dir string, origin designmemory.LibraryOrigin, evidenceDi
 	addIssue := func(format string, args ...any) {
 		res.Issues = append(res.Issues, fmt.Sprintf(format, args...))
 	}
-	rawManifest, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	recordRoot, err := os.OpenRoot(dir)
+	if err != nil {
+		addIssue("manifest-unreadable: %v", err)
+		return nil, res
+	}
+	defer recordRoot.Close()
+	rawManifest, err := recordRoot.ReadFile("manifest.json")
 	if err != nil {
 		addIssue("manifest-unreadable: %v", err)
 		return nil, res
@@ -360,12 +377,12 @@ func auditMemoryRecord(dir string, origin designmemory.LibraryOrigin, evidenceDi
 			}
 			return memoryDoc{}, false
 		}
-		full, err := memorySafeRecordPath(dir, ref.File)
+		_, err := memorySafeRecordPath(dir, ref.File)
 		if err != nil {
 			addIssue("%s: %v", name, err)
 			return memoryDoc{}, false
 		}
-		raw, err := os.ReadFile(full)
+		raw, err := recordRoot.ReadFile(ref.File)
 		if err != nil {
 			addIssue("%s: file-unreadable: %v", name, err)
 			return memoryDoc{}, false

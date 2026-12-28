@@ -90,7 +90,7 @@
 |---|---|---|
 | 铺铜 | `pcb pour` / `pour-fit` / `pour-rebuild` | 规则感知内缩；显式 priority 是原生每层插入顺序，0 最高、只接受 0..已有数量，验证同层顺移；SDK getter 仅诊断。`pour-fit --replace` 默认清跨层同网 pour(顶/底要显式关) |
 | 4 层电源树 | `pcb power-planes` | GND+电源各占专用内平面+每焊盘过孔缝合;GND 内层翻成真 PLANE 的验证配方 |
-| 缝合/填充 | `pcb via-stitch` / `pcb fill` | 接地缝合过孔阵 / 静态填充；fill 创建核对 fresh ID、网、层、模式、锁定和请求几何，未验证结果保留 ID 并停止 Apply |
+| 缝合/填充 | `pcb via-stitch` / `pcb fill` | 接地缝合过孔阵 / 静态填充。双层板可用 `via-stitch --avoid-copper --dry-run` 按实测板框、铜、规则区和间距筛选；fill 创建核对 fresh ID、网、层、模式、锁定和请求几何，未验证结果保留 ID 并停止 Apply |
 | 禁布区 | `pcb region` / `pcb antenna-keepout` / `lib footprint region` | 板级禁铺/禁走线区；天线创建要求完整规则/层/polygon回读，失败非零并保留实际PID；[证明与例外](../../.agents/skills/easyeda-agent/references/pcb.md#天线禁铜区域)；封装副本可写 region 并保存回读，实例绑定仍须现场核对 |
 | 挖槽 | `pcb slot` | 板内挖空(MULTI 层) |
 
@@ -112,7 +112,7 @@ PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令�
 |---|---|---|
 | 叠层 | `pcb stackup` | 2–32 铜层 + 内层类型(信号↔内电层) |
 | 规则 | `pcb drc-rules` / `drc-rules-set --from` / `net-class list/create` / `net-classes` | 完整规则与真实 EasyEDA 网络类可写入、回读和失败回滚；复数 `net-classes` 是路由器的启发式线宽表，不能冒充持久化网络类 |
-| 检查 | `pcb drc` / `pcb check` / `pcb dfm` / `pcb net-path` | 官方 DRC + 重建的逐项检查 + 嘉立创下单前 PCB/SMT 工艺 DFM 体检（支持 `--from` 离线快照或实时板级回读，`--material`/`--smt`/`--same-net-pad-spacing`，缺测报 `unknown`/`incomplete`） + 指定焊盘间的只读铜路径证据；dangling pad anchor 按 shape/rotation，legacy 尺寸只用保守几何并在 `limitations` 说明(报错带 `[规范 §N]` 指向手册章节) |
+| 检查 | `pcb drc` / `pcb check` / `pcb dfm` / `pcb net-path` | 官方 DRC + 重建的逐项检查（`pcb check` 默认附独立 advisory 仿真前启发式层：默认仅高/中置信度声明约束+配置/块信号 `netDeclarations`+真实铺铜填充宽度感知覆盖几何；`--pre-sim-all` 加低置信度名称启发式；含 source/confidence/evidence/suggestion，不影响 `passed`/`--strict`） + 嘉立创下单前 PCB/SMT 工艺 DFM 体检（支持 `--from` 离线快照或实时板级回读，`--material`/`--smt`/`--same-net-pad-spacing`，缺测报 `unknown`/`incomplete`） + 指定焊盘间的只读铜路径证据；dangling pad anchor 按 shape/rotation，legacy 尺寸只用保守几何并在 `limitations` 说明(报错带 `[规范 §N]` 指向手册章节) |
 | 历史流程记录 | `workflow status/advance` | 兼容读取/记录 `outline_confirmed`、`pre_route_passed`、`post_route_checked`；typed action 不再据此拒绝执行 |
 
 ## 二、待支持 / 路线

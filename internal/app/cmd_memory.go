@@ -18,8 +18,8 @@ func newMemoryCmd(stdout, stderr io.Writer) *cobra.Command {
 		Short: "Offline design-memory schema, validation, retrieval and reuse planning",
 		Long: `Offline design-memory commands: schema, validate, search, match, show and reuse-plan.
 
-Everything here is local and read-only except reuse-plan writing its output file;
-no daemon, connector, EasyEDA action or network call is involved. Records live in
+These commands run offline. Capture, seal, reuse-plan and ledger commands write local files.
+Match and selected lookups also record local usage events. Records live in
 ~/.easyeda-agent/design-memory/records (EASYEDA_MEMORY_DIR overrides the root) or
 in explicit --library / --trusted-library directories. Only builtin and trusted
 library origins can use attestation.json for "attested"; local and imported copies

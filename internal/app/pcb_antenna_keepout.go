@@ -152,8 +152,7 @@ func antennaEdgeSpan(rect [4]float64, bb layoutBBox, board *layoutBBox) [4]float
 	if board == nil {
 		return rect
 	}
-	// A module mounted at the board edge may overhang it (facemo Luna live:
-	// module bbox extended 235 mil past the board edge, so abs-diff missed it).
+	// A module mounted at the board edge may extend past the outline.
 	// Treat edge beyond the board as at-the-edge as well as within the tolerance
 	// inside the board; mid-board antennas remain far from the edge.
 	nearTop := bb.MaxY >= board.MaxY-antennaEdgeTolMil
