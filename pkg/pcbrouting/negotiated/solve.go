@@ -400,9 +400,15 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 		// A detour can depend on copper outside the pad bounding box.
 		// Probe only allowlisted signals, with nearby ones first.
 		if round == 0 && len(best.Gained) == 0 && len(fans) == 0 && uniformStage(specs) && (len(specs) > 1 || len(movable) > 1 || len(add) == 0) {
+			if candidate := probeAlternatives(full, specs, add, opt, layerCost, limits, time.Now().Add(time.Until(final)*4/5), log); len(candidate.Gained) > 0 {
+				best = candidate
+				if len(best.Failed) == 0 {
+					break
+				}
+			}
 			stop := time.Now().Add(time.Until(final) / 3)
 			for _, n := range blockerOrder(add, movable) {
-				if !time.Now().Before(stop) {
+				if len(best.Gained) > 0 || !time.Now().Before(stop) {
 					break
 				}
 				extra := movableSpec(full, n, opt)
