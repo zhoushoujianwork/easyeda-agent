@@ -219,6 +219,9 @@ func probeAlternatives(full *board.Board, requests []NetSpec, near []string, opt
 		}
 	}
 	if len(q) == len(trial) {
+		if onlyPlane(vs) {
+			q = trimPairs(b, q, r, limits, until, log)
+		}
 		return checkedPlans(b, requests, q, st, limits)
 	}
 	return Result{}
