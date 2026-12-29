@@ -296,9 +296,12 @@ func (base baseline) rasterize(plans []route.PlanNet) (raster, []string, []int32
 }
 
 func (base baseline) evaluate(plans []route.PlanNet) Report {
+	return base.report(base.rasterize(plans))
+}
+
+func (base baseline) report(rs raster, nets []string, after []int32) Report {
 	rep := Report{Layer: base.layer, Net: base.net, Culprits: map[string]int{}}
 	terms, was := base.terms, base.was
-	rs, nets, after := base.rasterize(plans)
 	now := make([]int32, len(terms))
 	used := map[int32]bool{}
 	for i, t := range terms {
