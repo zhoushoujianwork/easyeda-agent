@@ -5,6 +5,10 @@
 
 ## 计算依据
 
+- 同一页的多单元器件执行 `sch zone-arrange` 时，核对方案的 `unitKeys`（图元 ID 到规划键，例如 `U1_UNIT2`）。
+  这些键只用于当前计划及分组，不修改真实位号。只有同位号各子件共享非空 uniqueId、图元 ID 独立且引脚号不重复时才分别摆放。
+  身份或引脚归属不明时保留原布局，按 `applyRefusal` 核实；应用后按图元核对位置与各引脚网络。
+
 - 使用 `sch sheet-geometry --json --doc <page>` 回读外纸张及来源标记；精确内框和图签按
   [采集流程](auto-layout-sop.md#1-准备电路与测量数据)导出官方全页 SVG，再运行 `sheet-geometry --from-svg`。
   默认比例估算的 `keepouts[]` 不等于精确实测。

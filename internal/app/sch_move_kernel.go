@@ -144,6 +144,7 @@ const (
 
 // moveKernelOpts 是内核的运行选项。
 type moveKernelOpts struct {
+	units      *zaUnits
 	Label      string        // 日志/报错前缀(调用方命令名)
 	RetryDelay time.Duration // connect_pin 单次重试前的等待(0 = 生产默认 2s)
 	Stdout     io.Writer
@@ -454,7 +455,7 @@ func schMoveKernel(cfg *appConfig, window, docUUID string, items []moveItem, opt
 	if stderr == nil {
 		stderr = io.Discard
 	}
-	return schMoveKernelWith(&daemonMoveOps{cfg: cfg, win: window, docUUID: docUUID, stderr: stderr}, items, opts)
+	return schMoveKernelWith(&daemonMoveOps{units: opts.units, cfg: cfg, win: window, docUUID: docUUID, stderr: stderr}, items, opts)
 }
 
 // schMoveKernelWith 是内核本体(ops 可注入,失败注入测试的接缝)。
@@ -1235,6 +1236,7 @@ func schMoveKernelWith(ops moveKernelOps, items []moveItem, opts moveKernelOpts)
 // ── 生产 ops:连接器实现 ─────────────────────────────────────────────────────
 
 type daemonMoveOps struct {
+	units   *zaUnits
 	cfg     *appConfig
 	win     string
 	docUUID string
@@ -1274,6 +1276,9 @@ func (o *daemonMoveOps) scene() ([]layoutComp, []schGroupWire, error) {
 	wires, err := fetchSchWirePolylinesStable(o.cfg, o.win, o.docUUID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("读导线:%w", err)
+	}
+	if err := o.units.bind(comps); err != nil {
+		return nil, nil, err
 	}
 	return comps, wires, nil
 }
@@ -1325,6 +1330,15 @@ func (o *daemonMoveOps) ensureNetLabel(x, y float64, net string) error {
 
 func (o *daemonMoveOps) liveNets() (map[string]map[string]bool, error) {
 	live, _, err := readLiveNets(o.cfg, o.win)
+	if o.units != nil && err == nil {
+		for net, pins := range live {
+			mapped := map[string]bool{}
+			for ref, v := range pins {
+				mapped[o.units.pinKey(ref, ".")] = v
+			}
+			live[net] = mapped
+		}
+	}
 	return live, err
 }
 
@@ -1349,10 +1363,22 @@ func (o *daemonMoveOps) modify(primitiveID string, x, y float64, rot *float64) e
 }
 
 func (o *daemonMoveOps) settledPins(desig string) ([]layoutPin, error) {
-	return tidySettledPins(o.cfg, o.win, o.docUUID, desig)
+	return tidyUnitPins(o.cfg, o.win, o.docUUID, desig, o.units)
 }
 
 func (o *daemonMoveOps) anchorOf(desig string) (float64, float64, bool, error) {
+	if o.units != nil {
+		cs, _, err := o.scene()
+		if err != nil {
+			return 0, 0, false, err
+		}
+		for _, c := range cs {
+			if strings.EqualFold(c.Designator, desig) {
+				return c.X, c.Y, c.AnchorAvailable, nil
+			}
+		}
+		return 0, 0, false, nil
+	}
 	res, err := requestAutolayoutAction(o.cfg, "schematic.components.list", o.win,
 		map[string]any{"includeBBox": false, "includePins": false}, o.docUUID, "move-kernel 轻读复核")
 	if err != nil {
@@ -1395,6 +1421,18 @@ func (o *daemonMoveOps) autoconnect(conns []acConnSpec, replace bool, rules auto
 	// replace=true(恢复段/合并早检):对「已连在别的网」的 pin 走 autoconnect
 	// --replace 语义 —— 先 schematic.pin.disconnect(连接器侧带回读验证 +
 	// alsoDisconnectedPins 上报)再按快照网名重连;已连对的 pin 幂等跳过。
+	if o.units != nil {
+		conns = append([]acConnSpec(nil), conns...)
+		for i, c := range conns {
+			d, p, _ := strings.Cut(c.PinRef, ":")
+			if real := o.units.refs[strings.ToUpper(d)]; real != "" {
+				if o.units.pinKey(real+":"+p, ":") != strings.ToUpper(d)+":"+p {
+					return nil, nil, fmt.Errorf("子件引脚归属不符: %s", c.PinRef)
+				}
+				conns[i].PinRef = real + ":" + p
+			}
+		}
+	}
 	rep, err := runAutoconnectOpts(o.cfg, o.win, conns, rules, acRunOpts{Replace: replace}, stderr, stderr)
 	return rep.Succeeded, rep.Failed, err
 }

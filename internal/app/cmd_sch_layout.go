@@ -43,6 +43,7 @@ type layoutPin struct {
 
 // layoutComp is the minimal per-component shape layout-lint reasons about.
 type layoutComp struct {
+	UniqueID      string `json:",omitempty"`
 	ID            string
 	Designator    string
 	ComponentType string // "part" | "sheet" | "netflag" | "netport" | … (from the connector)
@@ -772,6 +773,7 @@ func parseLayoutComps(result map[string]any) ([]layoutComp, error) {
 		}
 		c := layoutComp{
 			ID:            asString(m["primitiveId"]),
+			UniqueID:      asString(m["uniqueId"]),
 			Designator:    asString(m["designator"]),
 			ComponentType: asString(m["componentType"]),
 			Net:           asString(m["net"]),

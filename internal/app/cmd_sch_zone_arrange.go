@@ -70,7 +70,8 @@ type zoneArrangeZoneOut struct {
 
 // zoneArrangeOut 是 --json 的完整输出。
 type zoneArrangeOut struct {
-	Schema string `json:"schema"`
+	UnitKeys map[string]string `json:"unitKeys,omitempty"` // primitive ID -> planner key
+	Schema   string            `json:"schema"`
 	// PageSemanticSha256 绑定规划所依据的那一份页面读数(见 sch_zone_arrange_preview.go);
 	// --pins 与 --apply --plan 都必须与它一致。
 	PageSemanticSha256 string `json:"pageSemanticSha256"`
@@ -328,6 +329,7 @@ func absF(v float64) float64 {
 // (判定坐标 = 落地坐标定律):重新取数得到的场景可能已变,拿它执行等于
 // 按另一张图落位。
 type zaScene struct {
+	units *zaUnits
 	// 紧凑重排前的真实快照，检查实体直连时不得计入解耦生成的虚拟端子。
 	source *zaInput
 	comps  []layoutComp
@@ -435,11 +437,15 @@ type zaInput struct {
 
 // planZoneArrangeInput 是规划本身:输入一页的读数,输出两段规划。不读不写任何东西。
 func planZoneArrangeInput(in zaInput, opts partitionOpts, pinReq *zoneArrangePins, auto zaAutoReq, mode zaDecoupleMode) (*zoneArrangeOut, *zaScene, error) {
+	units := zaIndexUnits(in.comps)
+	hash := zoneArrangeSceneHash(in.zones, in.comps, in.wires, in.noteSizes)
+	if units != nil {
+		units.prepare(&in)
+	}
 	decouple := mode != zaDecoupleNone
 	zones, comps, wires, wireRead, noteSizes, project := in.zones, in.comps, in.wires, in.wireRead, in.noteSizes, in.project
 	var err error
 	// 页面版本只看页面读数与**已登记**的认领;自动分组是规划的产物,不进哈希。
-	hash := zoneArrangeSceneHash(zones, comps, wires, noteSizes)
 	var autoMeta map[string]zaGroupMeta
 	if auto.On {
 		if auto.Groups != nil && auto.Groups.PageSemanticSha256 != hash {
@@ -492,7 +498,11 @@ func planZoneArrangeInput(in zaInput, opts partitionOpts, pinReq *zoneArrangePin
 		out.WireRead = wireRead
 		out.Decoupled = decoupled
 		out.KeptWires = kept
-		scene := &zaScene{comps: comps, wires: wires, source: &in}
+		if units != nil {
+			out.UnitKeys = units.ids
+			out.PageSemanticSha256 = hash
+		}
+		scene := &zaScene{units: units, comps: comps, wires: wires, source: &in}
 		scene.placed = placedShorts
 		scene.ties, scene.tieErr = zaShortTies(realComps, realWires, decoupled)
 		for _, t := range scene.ties {

@@ -414,7 +414,19 @@ func zaRegisterAutoGroups(st *pcbStageState, docUUID string, out *zoneArrangeOut
 		}
 	}
 	var names []string
+	// A saved group takes real designators only. A package may straddle
+	// zones, so never register a partial group or persist its planner keys.
+	units := map[string]bool{}
+	for _, key := range out.UnitKeys {
+		units[key] = true
+	}
+zone:
 	for _, z := range out.Zones {
+		for _, member := range z.Groups {
+			if units[member.Designator] {
+				continue zone
+			}
+		}
 		if z.Origin != zaOriginAuto {
 			continue
 		}
