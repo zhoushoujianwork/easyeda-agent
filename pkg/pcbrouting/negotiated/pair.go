@@ -139,6 +139,10 @@ func probeDetour(full *board.Board, requests []NetSpec, target, extra NetSpec, n
 			if len(local.Gained) > 0 || !time.Now().Before(deadline) {
 				return local
 			}
+			if nets, capacity := route.ViaConflict(p); len(nets) > 0 {
+				log("via capacity: %v need %d first vias, at most %d fit with this reservation; try next\n", nets, len(nets), capacity)
+				continue
+			}
 			route.GuideTracks(p, full.Segs, name)
 			log("via reservation %v for %s + %s, detour %s\n", sites, target.Net, extra.Net, name)
 			outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
