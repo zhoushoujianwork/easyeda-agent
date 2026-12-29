@@ -19,6 +19,7 @@ import (
 const documentSourceLimit = 2 * 1024 * 1024
 
 const (
+	documentSourceComparisonPCB       = "pcb-dochead-v1"
 	documentSourceComparisonExact     = "exact"
 	documentSourceComparisonDOCHEADV1 = "dochead-volatile-v1"
 )
@@ -34,10 +35,25 @@ type documentSourceVolatile struct {
 // whitespace, all other header fields, the newline and the body are evidence.
 var documentSourceDOCHEADV1 = regexp.MustCompile(`^(\{"type":"DOCHEAD"\}\|\|\{"docType":"SCH_PAGE","client":")([0-9a-f]{16})(","uuid":")([0-9a-f]{16})(","updateTime":)([0-9]{13})(,"version":")([0-9]{13})(","editVersion":"[0-9]+\.[0-9]+\.[0-9]+"\}\|)(\r?\n)`)
 
+func restoreComparison(target documentSourceTarget) string {
+	if target.DocumentType == "pcb" {
+		return documentSourceComparisonPCB
+	}
+	return documentSourceComparisonDOCHEADV1
+}
+
 func documentSourceComparison(source string, target documentSourceTarget, comparison string) (string, *documentSourceVolatile, error) {
 	switch comparison {
 	case documentSourceComparisonExact:
 		return source, nil, nil
+	case documentSourceComparisonPCB:
+		const prefix = `{"type":"DOCHEAD"}||{"docType":"PCB",`
+		if target.DocumentType != "pcb" || !strings.HasPrefix(source, prefix) || len(source) > documentSourceLimit {
+			return "", nil, fmt.Errorf("expected a PCB DOCHEAD for the exact board")
+		}
+		target.DocumentType = "schematic"
+		projection, volatile, err := documentSourceComparison(strings.Replace(source, `"PCB"`, `"SCH_PAGE"`, 1), target, documentSourceComparisonDOCHEADV1)
+		return strings.Replace(projection, `"SCH_PAGE"`, `"PCB"`, 1), volatile, err
 	case documentSourceComparisonDOCHEADV1:
 		if target.DocumentType != "schematic" {
 			return "", nil, fmt.Errorf("dochead-volatile-v1 only supports schematic documents")
@@ -456,8 +472,8 @@ func sourceRestoreErrors(report map[string]any, to, expected *documentSourceSnap
 			failures = append(failures, "connector returned "+key)
 		}
 	}
-	if report["comparison"] != documentSourceComparisonDOCHEADV1 {
-		failures = append(failures, "connector comparison evidence is not dochead-volatile-v1")
+	if report["comparison"] != restoreComparison(to.Target) {
+		failures = append(failures, "connector comparison evidence does not match the document type")
 	}
 	before, beforeOK := report["beforeSource"].(string)
 	after, afterOK := report["afterSource"].(string)
@@ -465,7 +481,7 @@ func sourceRestoreErrors(report map[string]any, to, expected *documentSourceSnap
 		failures = append(failures, "connector returned missing or non-string source evidence")
 	}
 	project := func(name, source string) (string, bool) {
-		projection, _, err := documentSourceComparison(source, to.Target, documentSourceComparisonDOCHEADV1)
+		projection, _, err := documentSourceComparison(source, to.Target, restoreComparison(to.Target))
 		if err != nil {
 			failures = append(failures, name+" comparison failed: "+err.Error())
 		}
@@ -499,10 +515,10 @@ func sourceRestoreErrors(report map[string]any, to, expected *documentSourceSnap
 
 func newDocSourceRestoreCmd(cfg *appConfig, window *string, stdout io.Writer) *cobra.Command {
 	var to, expectedPath, out string
-	var dryRun bool
+	var dryRun, pcb bool
 	c := &cobra.Command{
-		Use: "restore", Short: "Write an earlier snapshot of the same schematic page back once (experimental rollback)",
-		Long:    "Roll one schematic page back to an earlier 'doc source get' snapshot.\n--expected is a snapshot of the page as it is now: the fresh source must equal it apart from the three volatile DOCHEAD values, otherwise nothing is written. Take it immediately before the restore and keep it, it is the only way forward again.\nThe setter is called once with the --to source. No retry, automatic rollback, save or reload. Primitive IDs read earlier are stale afterwards; re-read before any further write.\nverified only means the immediate fresh source equals the snapshot; save, reload and connectivity readback remain separate. Schematic only.",
+		Use: "restore", Short: "Write an earlier snapshot of the same page or board back once (experimental rollback)",
+		Long:    "Roll one schematic page back to an earlier 'doc source get' snapshot.\n--expected is a snapshot of the page as it is now: the fresh source must equal it apart from the three volatile DOCHEAD values, otherwise nothing is written. Take it immediately before the restore and keep it, it is the only way forward again.\nThe setter is called once with the --to source. No retry, automatic rollback, save or reload. Primitive IDs read earlier are stale afterwards; re-read before any further write.\nverified only means the immediate fresh source equals the snapshot; save, reload and connectivity readback remain separate. PCB requires --pcb and a compatible connector.",
 		Args:    cobra.NoArgs,
 		Example: "  easyeda doc source get --window W --project-uuid P --document-uuid D --out now.json\n  easyeda doc source restore --window W --to before.json --expected now.json --out restore.json --dry-run\n  easyeda doc source restore --window W --to before.json --expected now.json --out restore.json",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -514,6 +530,9 @@ func newDocSourceRestoreCmd(cfg *appConfig, window *string, stdout io.Writer) *c
 			if err != nil {
 				return fmt.Errorf("--expected: %w", err)
 			}
+			if pcb != (snapshot.Target.DocumentType == "pcb") {
+				return fmt.Errorf("--pcb must be specified for PCB snapshots only")
+			}
 			if snapshot.Target != expected.Target {
 				return fmt.Errorf("--to and --expected are snapshots of different documents")
 			}
@@ -521,7 +540,7 @@ func newDocSourceRestoreCmd(cfg *appConfig, window *string, stdout io.Writer) *c
 				return err
 			}
 			for _, s := range []*documentSourceSnapshot{snapshot, expected} {
-				if _, _, err = documentSourceComparison(s.Source, s.Target, documentSourceComparisonDOCHEADV1); err != nil {
+				if _, _, err = documentSourceComparison(s.Source, s.Target, restoreComparison(s.Target)); err != nil {
 					return err
 				}
 			}
@@ -534,6 +553,9 @@ func newDocSourceRestoreCmd(cfg *appConfig, window *string, stdout io.Writer) *c
 				return map[string]any{"schemaVersion": 1, "projectUuid": s.Target.ProjectUUID, "documentUuid": s.Target.DocumentUUID, "documentType": s.Target.DocumentType, "source": s.Source}
 			}
 			payload := map[string]any{"projectUuid": snapshot.Target.ProjectUUID, "documentUuid": snapshot.Target.DocumentUUID, "dryRun": dryRun, "snapshot": wire(snapshot), "expected": wire(expected)}
+			if pcb {
+				payload["pcb"] = true
+			}
 			hashes := map[string]any{"snapshotSha256": snapshot.SourceSHA256, "expectedSha256": expected.SourceSHA256, "persistenceVerified": false}
 			// One dispatch, no retries at any layer: a late setter must not run twice.
 			res, callErr := requestActionOnce(cfg, "document.source.restore", *window, payload, 60*time.Second)
@@ -575,6 +597,7 @@ func newDocSourceRestoreCmd(cfg *appConfig, window *string, stdout io.Writer) *c
 			return nil
 		},
 	}
+	c.Flags().BoolVar(&pcb, "pcb", false, "explicitly restore a PCB snapshot (experimental)")
 	c.Flags().StringVar(&to, "to", "", "unaltered earlier snapshot from 'doc source get' to write back (required)")
 	c.Flags().StringVar(&expectedPath, "expected", "", "unaltered snapshot of the page as it is now (required)")
 	c.Flags().StringVar(&out, "out", "", "new JSON evidence report path, reserved before invoking the setter (required)")
