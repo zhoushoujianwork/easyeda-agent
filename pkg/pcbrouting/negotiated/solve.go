@@ -401,7 +401,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 		// Probe only allowlisted signals, with nearby ones first.
 		if round == 0 && len(best.Gained) == 0 && len(fans) == 0 && uniformStage(specs) && (len(specs) > 1 || len(movable) > 1 || len(add) == 0) {
 			if candidate := probeAlternatives(full, specs, add, opt, layerCost, limits, time.Now().Add(time.Until(final)*4/5), log); len(candidate.Gained) > 0 {
-				best = candidate
+				best = extendGroup(full, specs, candidate, opt, layerCost, limits, time.Now().Add(time.Until(final)/2), log)
 				if len(best.Failed) == 0 {
 					break
 				}
