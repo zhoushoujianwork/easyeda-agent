@@ -9,10 +9,19 @@ import (
 
 // #407 ①: drc.json alone says which board it judged.
 func TestPcbDrcJSONKeepsDocumentContext(t *testing.T) {
-	response := `{"id":"drc","type":"response","version":"v1","ok":true,"windowId":"w-1","createdAt":"2026-12-02T10:00:00Z",` +
+	response := `{"id":"drc","type":"response","version":"v1","ok":true,"windowId":"w1","createdAt":"2026-12-02T10:00:00Z",` +
 		`"context":{"projectUuid":"P1","projectName":"ceshi","documentUuid":"PCB1","documentType":"pcb","tabId":"t1"},` +
 		`"result":{"passed":true,"violations":[]}}`
-	cfg, _, cleanup := newAutolayoutTestDaemon(t, func(_ int, _ autolayoutTestCall) string { return response })
+	cfg, _, cleanup := newAutolayoutTestDaemon(t, func(_ int, call autolayoutTestCall) string {
+		if call.Action == "pcb.drc.check" {
+			return response
+		}
+		if res, ok := drcSnapshotResult(call.Action); ok {
+			return drcSnapshotResponse(call.Action, res)
+		}
+		t.Errorf("unexpected action: %s", call.Action)
+		return `{"ok":false}`
+	})
 	defer cleanup()
 	var stdout, stderr bytes.Buffer
 	cmd := newPcbCmd(cfg, &stdout, &stderr)
@@ -31,7 +40,7 @@ func TestPcbDrcJSONKeepsDocumentContext(t *testing.T) {
 		t.Fatalf("invalid flat output: %v\n%s", err, stdout.String())
 	}
 	if out.Context == nil || out.Context.ProjectUUID != "P1" || out.Context.DocumentUUID != "PCB1" || out.Context.DocumentType != "pcb" ||
-		out.WindowID != "w-1" || out.CreatedAt != "2026-12-02T10:00:00Z" || !out.Passed {
+		out.WindowID != "w1" || out.CreatedAt != "2026-12-02T10:00:00Z" || !out.Passed {
 		t.Fatalf("document identity lost: %+v\n%s", out, stdout.String())
 	}
 }

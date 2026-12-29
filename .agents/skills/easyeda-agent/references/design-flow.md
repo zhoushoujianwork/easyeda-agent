@@ -212,6 +212,44 @@ PCB mutation 后即时读取可能带 `staleRisk`。它提示宿主缓存风险�
 `planned` / `unsupported` 能力和未覆盖项。
 现场验证、离线测试和文档推导分别标记，不互相替代。
 
+### 风险分级（L1 / L2 / L3）固定流程与完成报告模板
+
+使用同一守护进程，重载后 10 分钟内完成 DRC 和证据核对。核对 `reloadId` 和实际铺铜 `pouredDigest`。有地铜、跨层、关键连通或回流检查结论时，必须将同目标结果通过 `--routing-evidence` 提交，缺测不得声称检查通过。
+
+终检必须使用同一最终 `save → doc reload` 板版本，固定顺序且两步之间不得写入：
+
+```text
+easyeda pcb save → easyeda doc reload
+easyeda pcb drc --json > drc.json        # 有违规时非零退出但仍写出 drc.json；先记录退出码，禁止 && 短路
+easyeda pcb check --json --drc-evidence drc.json
+```
+
+- **L1 DRC 通过**：提供新鲜 `drc.json`，`reportKind:"pcb-drc"` / `schemaVersion:1` / 字段自洽，且证据 `target`
+  （`windowId`、`context`、`snapshotDigest`）与当前板一致、`passed:true`。缺失/不合法/目标不一致时 L1 为
+  `not_evaluated`，`highestLevel:"unverified"`；证据匹配但 `passed:false` 为 `fail`，`highestLevel:"none"`。
+- **L2 启发式 / 预仿真风险通过（无高危项）**：L1 通过、预仿真实际运行、`severity=="high"` 的 finding 为 0、
+  `disabledRules` 为空、无阻断性预仿真 limitation，且焊盘清单/捕获位置与弧线等预仿真几何前提完整；`--pre-sim=false`
+  为 `not_run`。L1 非通过时 L2 状态固定 `not_evaluated`，但保留 `L2.preSim` 计数与 blockers 供诊断。
+- **L3 可打样建议**：L1、L2 通过且 `riskGrade.dfmGate.errors == 0`、`dfmGate.incomplete == false`；否则不提供，
+  写明 DFM 错误/覆盖阻塞原因。`dfmGate.incomplete` 包含所有被跳过检查的结构化 `DFM_*` blocker，合法旧版
+  `pcb check.passed`、`incomplete` 与 `--strict` 语义不变。
+- `riskGrade.highestLevel` 取值 `unverified | none | L1 | L2 | L3`。高危入 L2 阻断，medium/low 预仿真提示、
+  DFM WARN/INFO 与 `accepted-feature` 不自动豁免，只展示残余计数。
+
+完成报告固定三行（基于最终 `snapshot <前 12 位>`）：
+
+```text
+风险分级（基于最终 save → doc reload 版本，snapshot <前12位>）：
+- L1 DRC 通过：通过 / 未通过（N 项 DRC 违规）/ 未验证（原因）
+- L2 启发式 / 预仿真风险通过（无高危项）：通过（high=0, medium=2, low=1；阻断限制 0）
+  / 未通过（high=N）/ 证据不完整（原因）/ 未运行（--pre-sim=false）/ 未进入（L1 未通过/未验证）
+- L3 可打样建议：可打样建议（未做完整 SI/PI/热仿真、未做实物验证）/ 不提供（原因：...）
+```
+
+三层始终全部出现，禁止合并成“检查通过”；L1 未通过或未验证时 L2 必须写“未进入（L1 未通过/未验证）”；
+L3 出具时免责声明逐字出现，不得改写或移到脚注；L2 通过但 L3 不提供时必须说明 `dfmGate.errors`/
+`dfmGate.incomplete` 与阻塞 code，并保留 medium/low 与 DFM WARN 计数。原生 DRC、DFM、预仿真分别表述，互不替代。
+
 ## 260919 AT32F415 Demo 顺序
 
 该考试 Demo 的入口是 [260919 索引](examples/260919-at32f415/index.md)。先完成并验证

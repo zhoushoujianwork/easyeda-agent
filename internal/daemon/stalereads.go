@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
@@ -145,7 +146,8 @@ type staleGuard struct {
 	mu sync.Mutex
 	// last maps windowId → the name of the last successful PCB mutation not yet
 	// followed by a reload ("" / absent = no stale risk).
-	last map[string]string
+	last    map[string]string
+	reloads map[string]pcbReload
 }
 
 func newStaleGuard() *staleGuard {
@@ -163,6 +165,7 @@ func (g *staleGuard) observe(req *protocol.Request, resp *protocol.Response) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
+	g.observeReload(req, resp)
 	// Annotate reads first: the read itself never changes the state.
 	if pcbStaleRead(req) {
 		if mutation := g.last[req.WindowID]; mutation != "" {
@@ -190,4 +193,49 @@ func staleRiskMessage(mutation, read string) string {
 	return fmt.Sprintf(
 		"PCB was mutated by %s since the last reload — %s (and DRC) may read stale engine state; authoritative workflows should save, run `easyeda doc reload`, then read back; if refresh fails, treat the data as unavailable",
 		mutation, read)
+}
+
+// A receipt is evidence only. It never controls action permissions.
+// Called under g.mu. A new save, close or write invalidates prior evidence.
+type pcbReload struct {
+	project, doc, tab, phase, id string
+}
+
+func (g *staleGuard) observeReload(q *protocol.Request, r *protocol.Response) {
+	r.PCBReloadID = ""
+	w := q.WindowID
+	if w == "" {
+		return
+	}
+	if g.reloads == nil {
+		g.reloads = make(map[string]pcbReload)
+	}
+	s := g.reloads[w]
+	ctx := r.Context
+	switch q.Action {
+	case "pcb.save":
+		delete(g.reloads, w)
+		if r.OK && r.Result["saved"] == true && ctx != nil && ctx.DocumentType == "pcb" && ctx.ProjectUUID != "" && ctx.DocumentUUID != "" && ctx.TabID != "" {
+			g.reloads[w] = pcbReload{project: ctx.ProjectUUID, doc: ctx.DocumentUUID, tab: ctx.TabID, phase: "saved"}
+		}
+	case "document.close":
+		delete(g.reloads, w)
+		if s.phase == "saved" && r.OK && r.Result["closed"] == true && q.Payload["uuid"] == s.doc && q.Payload["tabId"] == s.tab {
+			s.phase = "closed"
+			g.reloads[w] = s
+		}
+	case "document.open":
+		delete(g.reloads, w)
+		if s.phase == "closed" && r.OK && q.Payload["uuid"] == s.doc {
+			s.phase = "opened"
+			s.id = q.CreatedAt.UTC().Format(time.RFC3339Nano)
+			g.reloads[w] = s
+		}
+	default:
+		if pcbStaleMarks(q) || sourceWriter(q.Action) || q.Action == "pcb.pour.rebuild" || q.Action == "debug.exec_js" {
+			delete(g.reloads, w)
+		} else if s.phase == "opened" && ctx != nil && ctx.ProjectUUID == s.project && ctx.DocumentUUID == s.doc && ctx.DocumentType == "pcb" {
+			r.PCBReloadID = s.id
+		}
+	}
 }

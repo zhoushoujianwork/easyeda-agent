@@ -116,9 +116,14 @@ var presimAllowedDeclTypes = map[string]bool{
 // pcbCheckOptions are the optional switches for `pcb check`. The zero value
 // runs the pre-simulation layer in its default high/medium-confidence mode.
 type pcbCheckOptions struct {
-	DisablePreSim bool
-	PreSimAll     bool
-	PreSimConfig  pcbPreSimConfig
+	DisablePreSim       bool
+	PreSimAll           bool
+	PreSimConfig        pcbPreSimConfig
+	DrcEvidencePath     string
+	RoutingEvidencePath string
+	// capture, when set by runPcbCheckWithOptions, observes every live read so
+	// mixed-document responses can be detected before a risk grade is issued.
+	capture *pcbCaptureEvidence
 }
 
 // pcbPreSimConfig is the overrideable configuration (`--pre-sim-config <json>`).
@@ -852,11 +857,17 @@ func presimBoardNetsMatchPattern(boardNets map[string]bool, pattern string) bool
 // on the board are applied; unmatched names and conflicts are reported as
 // limitations instead of silently ignored.
 func presimBlockDeclarations(s0 *spec.Spec, boardNets map[string]bool) (map[string]pcbPreSimNetDecl, []string) {
+	decls, notes, _ := presimBlockDeclarationsDetailed(s0, boardNets)
+	return decls, notes
+}
+
+func presimBlockDeclarationsDetailed(s0 *spec.Spec, boardNets map[string]bool) (map[string]pcbPreSimNetDecl, []string, []riskBlocker) {
 	if s0 == nil || len(s0.Modules) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	out := map[string]pcbPreSimNetDecl{}
 	var notes []string
+	var blockers []riskBlocker
 	seenBlocks := map[string]bool{}
 	for _, m := range s0.Modules {
 		blockID := strings.TrimSpace(m.Block)
@@ -866,14 +877,18 @@ func presimBlockDeclarations(s0 *spec.Spec, boardNets map[string]bool) (map[stri
 		seenBlocks[blockID] = true
 		blk, ok, err := blocks.Get(blockID)
 		if err != nil || !ok {
-			notes = append(notes, fmt.Sprintf("spec block %q unavailable — block signal declarations not applied", blockID))
+			msg := fmt.Sprintf("spec block %q unavailable — block signal declarations not applied", blockID)
+			notes = append(notes, msg)
+			blockers = append(blockers, riskBlocker{Code: riskBlockerPresimSpecDeclarationsUnavailable, Message: msg})
 			continue
 		}
 		var doc struct {
 			Signals map[string]json.RawMessage `json:"signals"`
 		}
 		if err := json.Unmarshal(blk.Raw, &doc); err != nil {
-			notes = append(notes, fmt.Sprintf("spec block %s signals unreadable: %v", blockID, err))
+			msg := fmt.Sprintf("spec block %s signals unreadable: %v", blockID, err)
+			notes = append(notes, msg)
+			blockers = append(blockers, riskBlocker{Code: riskBlockerPresimSpecDeclarationsUnavailable, Message: msg})
 			continue
 		}
 		names := make([]string, 0, len(doc.Signals))
@@ -892,7 +907,9 @@ func presimBlockDeclarations(s0 *spec.Spec, boardNets map[string]bool) (map[stri
 				MaxVia        *int     `json:"max_via"`
 			}
 			if err := json.Unmarshal(doc.Signals[sigName], &rec); err != nil {
-				notes = append(notes, fmt.Sprintf("spec block %s signal %s unreadable: %v", blockID, sigName, err))
+				msg := fmt.Sprintf("spec block %s signal %s unreadable: %v", blockID, sigName, err)
+				notes = append(notes, msg)
+				blockers = append(blockers, riskBlocker{Code: riskBlockerPresimSpecDeclarationsUnavailable, Message: msg})
 				continue
 			}
 			typ := strings.TrimSpace(rec.Type)
@@ -937,7 +954,7 @@ func presimBlockDeclarations(s0 *spec.Spec, boardNets map[string]bool) (map[stri
 	if len(out) == 0 {
 		out = nil
 	}
-	return out, uniqueStrings(notes)
+	return out, uniqueStrings(notes), normalizeRiskBlockers(blockers)
 }
 
 func mergePresimDeclarations(derived, explicit map[string]pcbPreSimNetDecl) map[string]pcbPreSimNetDecl {
@@ -1054,6 +1071,10 @@ type pcbPreSimInput struct {
 	GNDFills                 []pcbCopperArea
 	PouredFillsKnown         bool
 	InputLimitations         []string
+	InputBlockers            []riskBlocker
+	Coverage                 *pcbGeometryCoverage
+	ArcsUnavailable          bool
+	ArcsError                string
 	Config                   pcbPreSimConfig
 }
 
@@ -1075,6 +1096,7 @@ type pcbPreSimReport struct {
 	Summary               pcbPreSimSummary  `json:"summary"`
 	Scope                 []string          `json:"scope,omitempty"`       // static boundaries, JSON-only
 	Limitations           []string          `json:"limitations,omitempty"` // dynamic data/coverage limitations
+	Blockers              []riskBlocker     `json:"blockers,omitempty"`    // structured blocking limitations/geometry gaps
 	DisabledRules         []string          `json:"disabledRules,omitempty"`
 }
 
@@ -1104,6 +1126,12 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	}
 	sort.Strings(rep.DisabledRules)
 	rep.DisabledRules = uniqueStrings(rep.DisabledRules)
+	if len(rep.DisabledRules) > 0 {
+		rep.Blockers = append(rep.Blockers, riskBlocker{
+			Code:    riskBlockerPresimRulesDisabled,
+			Message: "disabled pre-sim rule(s): " + strings.Join(rep.DisabledRules, ", ") + " — remove them to obtain L2/L3",
+		})
+	}
 	if len(cfg.NetDeclarations) > 0 {
 		boardNets := presimBoardNetSet(in.Pads, in.Tracks, in.Arcs, in.Vias)
 		keys := make([]string, 0, len(cfg.NetDeclarations))
@@ -1157,10 +1185,14 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	// Merge report + constraints availability into one limitation when both
 	// optional inventories are unavailable, instead of two near-identical lines.
 	reportUnavailable := false
+	reportUnavailableMsg := ""
 	var reportOther []string
 	for _, lim := range in.Report.Limitations {
 		if strings.Contains(lim, "pcb.report unavailable") {
 			reportUnavailable = true
+			if reportUnavailableMsg == "" {
+				reportUnavailableMsg = lim
+			}
 			continue
 		}
 		reportOther = append(reportOther, lim)
@@ -1175,6 +1207,26 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 			rep.Limitations = append(rep.Limitations, "pcb.report unavailable — length/skew measurements fell back to summed track lengths")
 		}
 	}
+	if !in.DeclaredConstraintsKnown {
+		rep.Blockers = append(rep.Blockers, riskBlocker{
+			Code:    riskBlockerPresimDeclaredConstraintsUnavailable,
+			Message: "declared constraint inventory unavailable",
+		})
+	}
+	if reportUnavailable {
+		msg := reportUnavailableMsg
+		if msg == "" {
+			msg = "pcb.report unavailable"
+		}
+		rep.Blockers = append(rep.Blockers, riskBlocker{Code: riskBlockerPresimReportUnavailable, Message: msg})
+	}
+	for _, lim := range reportOther {
+		rep.Blockers = append(rep.Blockers, riskBlocker{Code: riskBlockerPresimReportPartial, Message: lim})
+	}
+	rep.Blockers = append(rep.Blockers, in.InputBlockers...)
+	for _, lim := range in.Stackup.Limitations {
+		rep.Blockers = append(rep.Blockers, riskBlocker{Code: riskBlockerPresimStackupUnverified, Message: lim})
+	}
 	imp := append([]string{}, in.InputLimitations...)
 	imp = append(imp, reportOther...)
 	imp = append(imp, in.Stackup.Limitations...)
@@ -1183,12 +1235,74 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	}
 	if !in.PoursKnown {
 		rep.Limitations = append(rep.Limitations, "pour/plane inventory unavailable — reference-layer continuity, analog pour checks and thermal no-pour checks skipped")
+		rep.Blockers = append(rep.Blockers, riskBlocker{
+			Code:    riskBlockerPresimPourPlaneInventoryUnavailable,
+			Message: "pour/plane inventory unavailable",
+		})
 	}
 	if blindLayers := presimBlindPlaneLayers(in.Planes); len(blindLayers) > 0 {
-		rep.Limitations = append(rep.Limitations, fmt.Sprintf("inner PLANE layer(s) %v net binding unknown (platform may hide PLANE pours after reload #110) — paths adjacent to blind PLANE not judged; other reference layers still checked", blindLayers))
+		msg := fmt.Sprintf("inner PLANE layer(s) %v net binding unknown (platform may hide PLANE pours after reload #110) — paths adjacent to blind PLANE not judged; other reference layers still checked", blindLayers)
+		rep.Limitations = append(rep.Limitations, msg)
+		rep.Blockers = append(rep.Blockers, riskBlocker{Code: riskBlockerPresimBlindPlaneUnjudged, Message: msg})
 	}
 	if !in.Stackup.OrderKnown {
-		rep.Limitations = append(rep.Limitations, "copper stackup order unavailable/unverified — reference-layer continuity not judged")
+		msg := "copper stackup order unavailable/unverified — reference-layer continuity not judged"
+		rep.Limitations = append(rep.Limitations, msg)
+		if !hasRiskBlockerCode(rep.Blockers, riskBlockerPresimStackupUnverified) {
+			rep.Blockers = append(rep.Blockers, riskBlocker{Code: riskBlockerPresimStackupUnverified, Message: msg})
+		}
+	}
+	// H2: pre-sim consumes pad inventory/identity/position and copper arcs.
+	// Copper-shape precision limits (unsupported/unknown pad shape) block the
+	// DFM/L3 gate but do not make the pre-sim inputs incomplete by themselves.
+	if c := in.Coverage; c != nil {
+		var invReasons []string
+		if !c.ComponentsInventoryKnown {
+			invReasons = append(invReasons, "components inventory unavailable")
+		}
+		if !c.PadsInventoryKnown {
+			invReasons = append(invReasons, "pad inventory incomplete")
+		}
+		if len(c.MissingPadInventoryComponents) > 0 {
+			invReasons = append(invReasons, "missing pad inventory: "+joinCapped(c.MissingPadInventoryComponents, 8))
+		}
+		if c.PadsInventoryKnown && len(in.Pads) != c.TotalPads {
+			invReasons = append(invReasons, fmt.Sprintf("pad count %d differs from inventory %d", len(in.Pads), c.TotalPads))
+		}
+		if len(invReasons) > 0 {
+			rep.Blockers = append(rep.Blockers, riskBlocker{
+				Code:    riskBlockerPresimPadInventoryIncomplete,
+				Message: strings.Join(invReasons, "; "),
+			})
+		}
+		var captureIssues []string
+		for _, up := range c.UnverifiedPads {
+			reason := strings.ToLower(up.Reason)
+			if up.CaptureFailed || strings.Contains(reason, "pose") || strings.Contains(reason, "layer") {
+				label := up.Designator
+				if up.PadNumber != "" {
+					label += "." + up.PadNumber
+				}
+				issue := label
+				if up.Reason != "" {
+					issue += ": " + up.Reason
+				}
+				captureIssues = append(captureIssues, issue)
+			}
+		}
+		if len(captureIssues) > 0 {
+			rep.Blockers = append(rep.Blockers, riskBlocker{
+				Code:    riskBlockerPresimPadCaptureIncomplete,
+				Message: joinCapped(captureIssues, 8),
+			})
+		}
+	}
+	if in.ArcsUnavailable {
+		msg := "copper arc inventory unavailable"
+		if strings.TrimSpace(in.ArcsError) != "" {
+			msg += ": " + in.ArcsError
+		}
+		rep.Blockers = append(rep.Blockers, riskBlocker{Code: riskBlockerPresimArcsUnavailable, Message: msg})
 	}
 
 	var findings []pcbCheckFinding
@@ -1235,6 +1349,7 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 		}
 	}
 	rep.Limitations = uniqueStrings(rep.Limitations)
+	rep.Blockers = normalizeRiskBlockers(rep.Blockers)
 	return rep
 }
 
@@ -1508,11 +1623,26 @@ func presimPrimitives(stats *presimNetTracks, vias []pcbViaP, limit int) []strin
 	return out
 }
 
+// Severity reflects the affected constraint, never the quality of its evidence.
+func presimSeverity(typ, source string) string {
+	if source == "name-heuristic" {
+		return "low"
+	}
+	switch typ {
+	case "return-path-risk", "thermal-risk", "critical-net-length":
+		return "high"
+	case "power-noise-risk":
+		return "medium"
+	default:
+		return "unknown"
+	}
+}
+
 func presimFinding(typ, category, net, msg, suggestion, source, confidence string, evidence map[string]any) pcbCheckFinding {
 	return pcbCheckFinding{
 		Type: typ, Level: "INFO", Category: category, Net: net,
 		Message: msg, Suggestion: suggestion,
-		Source: source, Confidence: confidence, Evidence: evidence,
+		Source: source, Severity: presimSeverity(typ, source), Confidence: confidence, Evidence: evidence,
 	}
 }
 
@@ -3753,7 +3883,9 @@ func findPresimPowerNoise(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFin
 			evidence["routedLengthMil"] = round2(length)
 			evidence["lengthSource"] = lengthSource
 		}
+		explicitViolation := false
 		if lengthOK && length > lengthBudget+pcbRuleEps {
+			explicitViolation = declared && decl.MaxLengthMil > 0
 			issues = append(issues, fmt.Sprintf("routed %.1fmil (> %.0fmil analog-rail budget)", length, lengthBudget))
 			if stats != nil {
 				setAt(stats.firstAt.X, stats.firstAt.Y)
@@ -3761,6 +3893,7 @@ func findPresimPowerNoise(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFin
 			suggestions = append(suggestions, fmt.Sprintf("缩短 %s 模拟电源走线或改为局部铺铜（≤%.0fmil，线宽 ≥%.1fmil）", net, lengthBudget, widthBudget))
 		}
 		if stats != nil && stats.minWidth > 0 && widthBudget > 0 && stats.minWidth < widthBudget-pcbWidthTolMil {
+			explicitViolation = explicitViolation || (declared && decl.TrackWidthMil > 0)
 			issues = append(issues, fmt.Sprintf("narrowest track %.1fmil < %.1fmil width budget", stats.minWidth, widthBudget))
 			evidence["minWidthMil"] = round2(stats.minWidth)
 			for _, t := range stats.tracks {
@@ -3868,6 +4001,9 @@ func findPresimPowerNoise(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFin
 			fmt.Sprintf("analog supply net %s (%s): %s — sensitive analog rails need tight decoupling and low-inductance routing", net, classNote, strings.Join(issues, "; ")),
 			strings.Join(suggestions, "；"),
 			source, confidence, evidence)
+		if explicitViolation {
+			f.Severity = "high"
+		}
 		if at != nil {
 			f.At = at
 		}
