@@ -51,29 +51,11 @@ func reservePairVias(p *Problem, variant int, source *[2]int) ([]int32, bool) {
 		}
 	}
 	gap := p.Rules.ViaD + p.Rules.Clr
-	var selected []int32
-	best := math.MaxInt
-	for i, a := range choices[0] {
-		if i >= best {
-			break
-		}
-		x, y := p.XY(a)
-		for j, b := range choices[1] {
-			if i+j >= best {
-				break
-			}
-			u, v := p.XY(b)
-			if math.Hypot(x-u, y-v) >= gap {
-				selected = []int32{a, b}
-				best = i + j
-				break
-			}
-		}
-	}
-	if len(selected) == 0 {
+	trackGap := p.Rules.ViaD/2 + p.Rules.Width/2 + p.Rules.Clr
+	selected := accessiblePair(p, choices, source, gap, trackGap)
+	if selected == nil {
 		return nil, false
 	}
-	trackGap := p.Rules.ViaD/2 + p.Rules.Width/2 + p.Rules.Clr
 	r := int(math.Ceil(max(gap, trackGap) / p.Rules.Grid))
 	for i, c := range selected {
 		x, y := int(c)%p.NX, int(c)/p.NX

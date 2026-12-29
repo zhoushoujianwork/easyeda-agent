@@ -47,9 +47,10 @@ func firstViaBox(p *Problem, id int16, src, dst PadCells, sites *[]int32) (viaBo
 }
 
 type viaFlood struct {
-	seen  []bool
-	q     []int
-	limit int
+	seen     []bool
+	q        []int
+	limit    int
+	obstacle *viaDisk
 }
 
 // A limited flood must discard the entire region on overflow. A truncated
@@ -87,6 +88,9 @@ func (f *viaFlood) region(p *Problem, id int16, pads []PadCells, source int, sit
 		q = append(q, int(c))
 	}
 	visit := func(c int) {
+		if f.obstacle != nil && f.obstacle.contains(c, p.NX) {
+			return
+		}
 		if v := p.St[layer][c]; !seen[c] && (v == 0 || v == id) {
 			seen[c] = true
 			q = append(q, c)
