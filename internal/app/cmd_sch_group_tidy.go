@@ -1054,6 +1054,9 @@ func buildTidyMembers(g *schGroup, comps []layoutComp, extras map[string]tidyCom
 // tidySettledPins 读一件的 fresh pin 实位,带 settle(铁则2):每读间隔
 // ≥350ms,连续两读一致才可信;预算内不稳定 = 平台快照未 settle,拒绝继续。
 func tidySettledPins(cfg *appConfig, win, docUUID, desig string) ([]layoutPin, error) {
+	return tidyUnitPins(cfg, win, docUUID, desig, nil)
+}
+func tidyUnitPins(cfg *appConfig, win, docUUID, desig string, units *zaUnits) ([]layoutPin, error) {
 	var prev []layoutPin
 	have := false
 	for attempt := 0; attempt < tidySettleAttempts; attempt++ {
@@ -1065,6 +1068,9 @@ func tidySettledPins(cfg *appConfig, win, docUUID, desig string) ([]layoutPin, e
 		}
 		comps, err := parseLayoutComps(res.Result)
 		if err != nil {
+			return nil, err
+		}
+		if err := units.bind(comps); err != nil {
 			return nil, err
 		}
 		var cur []layoutPin

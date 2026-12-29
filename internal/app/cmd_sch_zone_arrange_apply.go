@@ -707,7 +707,7 @@ func zaaUprightOK(pins []layoutPin, terms []zaaTermExec) bool {
 //
 // 保留的导线树(kept)按整棵核对:树上恰好是方案里的那几只引脚,没有标记 ——
 // 只靠同名端口接上不算。
-func zaaVerifyConnectivity(cfg *appConfig, win, docUUID string, snaps []zaaPinSnap, placed map[string]string, kept []zaKeptWire) error {
+func zaaVerifyConnectivity(cfg *appConfig, win, docUUID string, snaps []zaaPinSnap, placed map[string]string, kept []zaKeptWire, units *zaUnits) error {
 	res, err := requestAutolayoutAction(cfg, "schematic.components.list", win,
 		map[string]any{"includeBBox": true, "includePins": true, "includePinNets": false}, docUUID, "verify connectivity")
 	if err != nil {
@@ -716,6 +716,9 @@ func zaaVerifyConnectivity(cfg *appConfig, win, docUUID string, snaps []zaaPinSn
 	comps, perr := parseLayoutComps(res.Result)
 	if perr != nil {
 		return fmt.Errorf("断言②解析场景失败:%w", perr)
+	}
+	if err := units.bind(comps); err != nil {
+		return err
 	}
 	comps = zaShortsAsParts(comps, placed)
 	wires, werr := fetchSchWirePolylinesStable(cfg, win, docUUID)
@@ -860,7 +863,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// connect_pin),没被计划覆盖的 pin 走内核 preserve/autoconnect 兜底时也不许
 	// 比规划走得更深 —— 否则区框当场比规划胖一档,而 dry-run 还在打 pass。
 	krep, kerr := schMoveKernel(cfg, win, docUUID, items,
-		moveKernelOpts{Label: "zone-arrange", Stdout: stdout, Stderr: stderr,
+		moveKernelOpts{units: scene.units, Label: "zone-arrange", Stdout: stdout, Stderr: stderr,
 			StubPolicy: moveStubPreserve, MaxStub: zaaMaxPlannedStub(execs), PinNets: zaWirePinNets(zaTiePinNets(out, scene.ties), trees), Wires: trees, NetAlias: zaTieAliases(scene.ties),
 			Placed: func(desig string) {
 				placed++
@@ -998,7 +1001,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	progress.stage("verify-connections")
 	var verr error
 	for round := 0; round < 3; round++ {
-		verr = zaaVerifyConnectivity(cfg, win, docUUID, allSnaps(execs), scene.placed, keptWires)
+		verr = zaaVerifyConnectivity(cfg, win, docUUID, allSnaps(execs), scene.placed, keptWires, scene.units)
 		if verr == nil {
 			break
 		}
@@ -1017,7 +1020,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 				continue
 			}
 			desig := strings.SplitN(key, ":", 2)[0]
-			pins, perr := tidySettledPins(cfg, win, docUUID, desig)
+			pins, perr := tidyUnitPins(cfg, win, docUUID, desig, scene.units)
 			if perr != nil {
 				fmt.Fprintf(stderr, "  ⚠ 修复 %s settle 失败:%v\n", key, perr)
 				continue
@@ -1096,7 +1099,7 @@ func runZoneArrangeApply(cfg *appConfig, win, docUUID string, out *zoneArrangeOu
 	// 偏差 > gutter 或区框重叠 → 如实报,并以非零退出让它可 gate。
 	progress.stage("recheck")
 	var recheck []string
-	if landed, rerr := zaaLandedRecheck(cfg, win, docUUID, out, execs, opts, scene.placed); rerr != nil {
+	if landed, rerr := zaaLandedRecheck(cfg, win, docUUID, out, execs, opts, scene.placed, scene.units); rerr != nil {
 		recheck = []string{fmt.Sprintf("落地复判无法运行(%v)—— 没有证明不算过", rerr)}
 	} else {
 		recheck = zaaRecheckFindings(landed, opts.Gutter)
@@ -1378,7 +1381,7 @@ func zaaRigidWhy(desig string, want, got layoutBBox) string {
 // execs 提供 retain 区的「原形平移后应有的包络」(RetainBox);为空时只做尺寸/
 // 重叠/出图纸三条。
 func zaaLandedRecheck(cfg *appConfig, win, docUUID string, out *zoneArrangeOut,
-	execs []zaaMemberExec, opts partitionOpts, placed map[string]string) ([]zaaLandedZone, error) {
+	execs []zaaMemberExec, opts partitionOpts, placed map[string]string, units *zaUnits) ([]zaaLandedZone, error) {
 	res, err := requestAutolayoutAction(cfg, "schematic.components.list", win,
 		map[string]any{"includeBBox": true, "includePins": true, "includePinNets": false}, docUUID, "zone-arrange 落地复判")
 	if err != nil {
@@ -1392,6 +1395,9 @@ func zaaLandedRecheck(cfg *appConfig, win, docUUID string, out *zoneArrangeOut,
 	wires, werr := fetchSchWirePolylinesStable(cfg, win, docUUID)
 	if werr != nil {
 		return nil, fmt.Errorf("读导线:%w", werr)
+	}
+	if err := units.bind(comps); err != nil {
+		return nil, err
 	}
 	comps, wires = zaWithoutLooseShorts(comps, wires)
 	clusters, _ := buildSchClusters(comps, wires)
@@ -1458,9 +1464,7 @@ func allSnaps(execs []zaaMemberExec) []zaaPinSnap {
 	return out
 }
 
-// zaMultiUnitRefusal 拒绝落地含多单元器件(同一位号多个子件)的页面(#524)。
-// 规划与落地都按位号索引器件,同一位号的子件会合成一个、后读到的覆盖先读到的,
-// 落地会把子件叠到一起、引脚重连失败。按子件分别规划之前,这类页面的方案
+// 子件通过身份及引脚校验后已有独立规划键。残留重名表示无法安全区分，仍须拒绝。
 func zaMultiUnitRefusal(comps []layoutComp) error {
 	units := map[string]int{}
 	for _, c := range comps {
@@ -1483,6 +1487,6 @@ func zaMultiUnitRefusal(comps []layoutComp) error {
 		return nil
 	}
 	sort.Strings(multi)
-	return fmt.Errorf("本页有多单元器件 %s:紧凑布局暂不支持按子件分别摆放,落地会把子件叠在一起 —— 未改动画布;"+
+	return fmt.Errorf("本页有多单元器件 %s:不能唯一确认子件身份及引脚归属,拒绝合并落地 —— 未改动画布;"+
 		"保留已有布局，按子件逐项核对", strings.Join(multi, "、"))
 }
