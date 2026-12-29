@@ -622,3 +622,18 @@ test('restore dry run only reads, and a host that keeps the edited body is repor
 		assert.equal(mustHoldAfterAbandon('document.source.restore'), true);
 	} finally { stubborn.restore(); }
 });
+
+test('PCB restore pins board, requires opt-in, refuses drift and verifies write', async () => {
+	const board = (body: string) => volatileSource({ body }).replace('SCH_PAGE', 'PCB');
+	const host = restoreHost(board('LAYERS'), { type: 3 });
+	const args = { ...volatileTarget, snapshot: volatileSnapshot(board('TRACK'), 'pcb'), expected: volatileSnapshot(host.live(), 'pcb') };
+	try {
+		await assert.rejects(documentSourceRestore(args));
+		await assert.rejects(documentSourceRestore({ ...args, pcb: true, expected: args.snapshot }));
+		await documentSourceRestore({ ...args, pcb: true, dryRun: true });
+		assert.deepEqual(host.writes, []);
+		const { result } = await documentSourceRestore({ ...args, pcb: true }) as any;
+		assert.equal(result.verified, true);
+		assert.deepEqual(host.writes, [board('TRACK')]);
+	} finally { host.restore(); }
+});
