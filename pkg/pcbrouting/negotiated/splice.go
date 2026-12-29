@@ -43,7 +43,7 @@ func copperChain(b *board.Board, net string, r route.Rules) []joint {
 		add(joint{v.X, v.Y, 0}, joint{v.X, v.Y, 1})
 	}
 	onPad := func(a joint, p board.Pad) bool {
-		return p.Layers>>a.layer&1 != 0 && geom.PtRect(geom.Pt{X: a.x, Y: a.y}, p.Rect) < 1e-6
+		return p.Layers>>a.layer&1 != 0 && p.PointDistance(geom.Pt{X: a.x, Y: a.y}) < 1e-6
 	}
 	var path []joint
 	for a, out := range links {
