@@ -132,6 +132,30 @@ func retryPlane(b *board.Board, plans []route.PlanNet, rules route.Rules, costs 
 			return nil
 		}
 	}
+	// Keep improvements private until the complete plan passes. Rebuild
+	// each frozen board from the latest candidate, never from search hints.
+	initial := check.Plan(b, plans, limits)
+	remaining := len(initial)
+	if !onlyPlane(initial) {
+		// Preserve the original single-pass retry for a mixed failure.
+		remaining = 0
+	}
+	for pass := 0; pass < len(plans); pass++ {
+		next, count := planeStep(b, plans, rules, costs, limits, deadline, log, remaining)
+		if next == nil {
+			return nil
+		}
+		if count == 0 {
+			return next
+		}
+		log("plane retry retained: %d -> %d detached, still invalid\n", remaining, count)
+		plans, remaining = next, count
+	}
+	return nil
+}
+
+func planeStep(b *board.Board, plans []route.PlanNet, rules route.Rules, costs [route.NL]float64, limits check.Limits, deadline time.Time, log func(string, ...any), best int) ([]route.PlanNet, int) {
+	var candidate []route.PlanNet
 	for i, n := range plans {
 		if !time.Now().Before(deadline) {
 			break
@@ -149,28 +173,63 @@ func retryPlane(b *board.Board, plans []route.PlanNet, rules route.Rules, costs 
 			}
 		}
 		rules.Width = n.Width
-		for _, guide := range plane.Channels(fixed, n, rules, *limits.Plane) {
+		guides := plane.Channels(fixed, n, rules, *limits.Plane)
+		if len(guides) == 0 {
+			continue
+		}
+		// A local crossing may be impossible. Also try a soft preference
+		// for the opposite side without placing any artificial obstacle.
+		for k := 0; k <= len(guides); k++ {
 			if !time.Now().Before(deadline) {
-				return nil
+				return candidate, best
 			}
-			log("plane channel %s L%d: retry %s across (%.2f,%.2f)-(%.2f,%.2f) mil\n", guide.Net, guide.Layer, n.Net, guide.X1, guide.Y1, guide.X2, guide.Y2)
-			fixed.Segs = append(fixed.Segs, guide)
+			trialCosts := costs
+			if k < len(guides) {
+				guide := guides[k]
+				log("plane channel %s L%d: retry %s across (%.2f,%.2f)-(%.2f,%.2f) mil\n", guide.Net, guide.Layer, n.Net, guide.X1, guide.Y1, guide.X2, guide.Y2)
+				fixed.Segs = append(fixed.Segs, guide)
+			} else {
+				if !b.DualLayer || guides[0].Layer < 0 || guides[0].Layer > 1 {
+					break
+				}
+				layer := guides[0].Layer
+				trialCosts[1-layer], trialCosts[layer] = 1, 3
+				if trialCosts == costs {
+					break
+				}
+				log("plane retry %s: prefer L%d\n", n.Net, 1-layer)
+			}
 			grid := route.Build(fixed, []string{n.Net}, nil, rules)
-			fixed.Segs = fixed.Segs[:len(fixed.Segs)-1]
+			if k < len(guides) {
+				fixed.Segs = fixed.Segs[:len(fixed.Segs)-1]
+			}
 			if len(grid.Unreachable) > 0 || route.BlockedPairs(grid)[0] || !time.Now().Before(deadline) {
 				continue
 			}
-			out, st := route.Solve(grid, route.Options{Iters: 1, LayerCost: costs, Deadline: deadline})
+			out, st := route.Solve(grid, route.Options{Iters: 1, LayerCost: trialCosts, Deadline: deadline})
 			if st.Unrouted != 0 {
 				continue
 			}
 			q := append([]route.PlanNet(nil), plans...)
 			q[i] = route.ToPlan(grid, out)[0]
-			if len(check.Plan(b, q, limits)) == 0 {
+			vs := check.Plan(b, q, limits)
+			if len(vs) == 0 {
 				log("plane channel restored by %s\n", n.Net)
-				return q
+				return q, 0
+			}
+			if len(vs) < best && onlyPlane(vs) {
+				candidate, best = q, len(vs)
 			}
 		}
 	}
-	return nil
+	return candidate, best
+}
+
+func onlyPlane(vs []check.Violation) bool {
+	for _, v := range vs {
+		if v.Kind != "plane" {
+			return false
+		}
+	}
+	return true
 }

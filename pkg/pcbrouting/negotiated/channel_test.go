@@ -1,6 +1,7 @@
 package negotiated
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -63,5 +64,37 @@ func TestPlaneChannelSolve(t *testing.T) {
 		if s.Layer == 0 && s.X1 != s.X2 && s.Y1 == 100 {
 			t.Fatal("guide leaked into signal")
 		}
+	}
+}
+
+func TestChainedPlaneRecovery(t *testing.T) {
+	b, o := crossing(20)
+	b.Segs = nil
+	b.Planes = []board.Plane{{Net: "GND", Layer: 0}}
+	b.Pads = nil
+	o.Movable = nil
+	o.Rules.NoTrack = 0
+	for i, n := range []string{"A", "B"} {
+		x := 90 + 120*float64(i)
+		for j, y := range []float64{20, 180} {
+			b.Pads = append(b.Pads, board.Pad{Net: n, Key: fmt.Sprintf("%s%d", n, j+1), X: x, Y: y, Layers: 1, Rect: geom.Rect{X0: x - 5, Y0: y - 5, X1: x + 5, Y1: y + 5}})
+		}
+	}
+	for _, x := range []float64{35, 150, 265} {
+		b.Vias = append(b.Vias, board.Via{Net: "GND", X: x, Y: 100, D: 24})
+	}
+	var log strings.Builder
+	o.Log = func(f string, a ...any) { fmt.Fprintf(&log, f, a...) }
+	got, err := Solve(b, []NetSpec{{Net: "A"}, {Net: "B"}}, o)
+	if err != nil || len(got.Gained) != 2 || len(got.Violations) != 0 || !strings.Contains(log.String(), "2 -> 1") {
+		t.Fatalf("%v %+v %s", err, got, log.String())
+	}
+
+	// The first repair alone must never escape if the second is impossible.
+	b.Blocks = append(b.Blocks, board.Block{Layers: 2, Kind: "keepout", Rect: geom.Rect{X0: 130, Y0: 0, X1: 300, Y1: 200}})
+	log.Reset()
+	got, err = Solve(b, []NetSpec{{Net: "A"}, {Net: "B"}}, o)
+	if err != nil || len(got.Gained) != 0 || !strings.Contains(log.String(), "2 -> 1") {
+		t.Fatalf("%v %+v %s", err, got, log.String())
 	}
 }
