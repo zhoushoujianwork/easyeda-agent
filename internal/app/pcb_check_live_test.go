@@ -14,6 +14,15 @@ import (
 // rule and from WARN-level findings that previously masked the exit-code bug.
 func newClearanceCheckFixture(t *testing.T, foreignPadY float64, mutate ...func(map[string]map[string]any)) *appConfig {
 	t.Helper()
+	return newClearanceCheckFixtureWithHook(t, foreignPadY, nil, mutate...)
+}
+
+// newClearanceCheckFixtureWithHook adds an optional per-response hook so tests
+// can inject failed actions or one-shot identity/response changes without
+// affecting the broad fixture used by existing live-rule tests.
+func newClearanceCheckFixtureWithHook(t *testing.T, foreignPadY float64, hook func(action string, call int, response map[string]any), mutate ...func(map[string]map[string]any)) *appConfig {
+	t.Helper()
+	fixtureReloadID := newFixtureReloadID()
 	pad := func(id, number, net string, x, y float64) map[string]any {
 		return map[string]any{"primitiveId": id, "padNumber": number, "net": net, "layer": 1, "x": x, "y": y, "shape": []any{"ELLIPSE", 10, 10}, "rotation": 0, "width": 10, "height": 10}
 	}
@@ -34,12 +43,20 @@ func newClearanceCheckFixture(t *testing.T, foreignPadY float64, mutate ...func(
 		"pcb.layers.list":     {"copperLayerCount": 2, "layers": []any{}},
 		"pcb.region.list":     {"regions": []any{}},
 		"pcb.pour.list":       {"pours": []any{}},
+		"pcb.poured.list":     {"poured": []any{}},
+		"pcb.footprint.holes": {"components": []any{
+			map[string]any{"primitiveId": "r1", "designator": "R1", "footprintKey": "fp1"},
+			map[string]any{"primitiveId": "r2", "designator": "R2", "footprintKey": "fp1"},
+		}, "footprints": []any{
+			map[string]any{"key": "fp1", "status": "available", "pads": []any{}, "fills": []any{}},
+		}},
 		// No authored zone claims are involved in this copper-only fixture.
-		"project.current": {},
+		"project.current": {"uuid": "project", "name": "fixture"},
 	}
 	for _, change := range mutate {
 		change(results)
 	}
+	actionCalls := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
 			_, _ = w.Write([]byte(`{"service":"easyeda-agent","windows":[{"windowId":"w1"}]}`))
@@ -52,11 +69,20 @@ func newClearanceCheckFixture(t *testing.T, foreignPadY float64, mutate ...func(
 			t.Error(err)
 			return
 		}
+		actionCalls[request.Action]++
 		result, exists := results[request.Action]
 		if !exists {
 			t.Errorf("unexpected action %s", request.Action)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": result})
+		response := map[string]any{
+			"pcbReloadId": fixtureReloadID, "id": "req-" + request.Action, "windowId": "w1", "createdAt": "2026-12-28T10:00:00Z", "ok": true,
+			"context": map[string]any{"projectUuid": "project", "projectName": "fixture", "documentUuid": "board", "documentType": "pcb", "tabId": "tab"},
+			"result":  result,
+		}
+		if hook != nil {
+			hook(request.Action, actionCalls[request.Action], response)
+		}
+		_ = json.NewEncoder(w).Encode(response)
 	}))
 	t.Cleanup(srv.Close)
 	host, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")

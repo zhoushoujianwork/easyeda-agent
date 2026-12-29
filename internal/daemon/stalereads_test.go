@@ -3,6 +3,7 @@ package daemon
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
@@ -297,5 +298,38 @@ func TestIsDryRunRequest(t *testing.T) {
 	}
 	if isDryRunRequest(nil) {
 		t.Error("nil request must not be treated as a dry run")
+	}
+}
+
+func TestPCBReloadEvidenceLifecycle(t *testing.T) {
+	g := newStaleGuard()
+	ctx := &protocol.Context{ProjectUUID: "p", DocumentUUID: "board", DocumentType: "pcb", TabID: "old"}
+	observe := func(action string, ok bool) string {
+		q := staleReq(action, "w", map[string]any{"uuid": "board", "tabId": "old"})
+		q.CreatedAt = time.Now()
+		r := &protocol.Response{Context: ctx, OK: ok, Result: map[string]any{"saved": true, "closed": true}, PCBReloadID: "untrusted"}
+		g.observe(q, r)
+		return r.PCBReloadID
+	}
+	for _, stage := range []string{"pcb.save", "document.close", "document.open", ""} {
+		for _, a := range []string{"pcb.save", "document.close", "document.open"} {
+			observe(a, a != stage)
+		}
+		id := observe("pcb.components.list", true)
+		if (id != "") != (stage == "") {
+			t.Fatalf("failed stage %s, id=%q", stage, id)
+		}
+	}
+	ctx.DocumentUUID = "other"
+	if observe("pcb.drc", true) != "" {
+		t.Fatal("receipt leaked to another document")
+	}
+	ctx.DocumentUUID = "board"
+	if observe("pcb.drc", true) == "" {
+		t.Fatal("receipt lost on read")
+	}
+	observe("pcb.pour.rebuild", true)
+	if observe("pcb.drc", true) != "" {
+		t.Fatal("receipt survived rebuild")
 	}
 }

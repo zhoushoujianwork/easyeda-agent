@@ -761,6 +761,64 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   其余已知参考层继续精确求交；层叠顺序未证明或铺铜读取失败仍整体跳过并写入
   `preSim.limitations`，不猜测。
 
+#### 风险分级输出（`riskGrade`，`version:1`）
+
+`pcb check --json` 始终输出 `riskGrade`（CLI 层；内部 `gatherPcbCheckReport` 不附加），文本始终在头部行之后、
+所有 DFM/预仿真 finding 明细之前输出固定三行分级块。三层累积且必须绑定同一最终 `save → doc reload` 板版本：
+
+| 等级 | 固定文案 | 通过条件 | 状态 |
+|---|---|---|---|
+| L1 | DRC 通过 | 新鲜 `pcb drc --json` 证据结构自洽、`target` 与当前板一致且 `passed:true` | `pass` / `fail` / `not_evaluated` |
+| L2 | 启发式 / 预仿真风险通过（无高危项） | L1 通过；预仿真实际运行；`severity=="high"` finding 为 0；`disabledRules` 为空；无阻断性 limitation 且预仿真几何前提完整 | `pass` / `fail` / `incomplete` / `not_run` / `not_evaluated` |
+| L3 | 可打样建议（未做完整 SI/PI/热仿真、未做实物验证） | L1、L2 通过；`dfmGate.errors==0 && !dfmGate.incomplete` | `issued` / `not_issued` |
+
+- `highestLevel` 为 `unverified | none | L1 | L2 | L3`。L1 非 `pass` 时 L2 状态固定 `not_evaluated`，但保留
+  `L2.preSim` 诊断计数、`disabledRules` 与 blockers。L3 出具时 `levels.L3.disclaimer` 逐字为
+  `未做完整 SI/PI/热仿真、未做实物验证`；该常量为 Go 单一来源，同时用于 JSON、文本与 Skill 模板。
+- **目标绑定**：`pcb drc --json` 与 `pcb check --json` 输出统一 `target`（`windowId`、`context` 四身份字段、
+  `snapshotDigest`）；另以 `reloadId` 区分守护进程观察到的同一窗口、工程和 PCB 的保存、关闭与重开，以 `pouredDigest` 绑定实际填充几何。原摘要复用 `fetchBoardSnapshot` 完整快照与 `boardSnapshotSemanticSHA256`（0.001mil 取整、
+  无序集合规范化、排除重放填充几何与采集时间等噪声）。`pcb drc --json` 在原生 DRC 前后取完整快照，失败输出
+  `targetError`（无 `target`）且非零退出；`pcb check` 在 `--json`/`--drc-evidence` 时前后取完整快照并校验
+  本次采集的 `pcbCaptureEvidence` 身份边界，任一步身份未验证、快照不完整或摘要/身份漂移记
+  `CHECK_TARGET_UNSTABLE`。固定顺序为 `save → doc reload → pcb drc --json > drc.json → pcb check --json --drc-evidence drc.json`，
+  两步之间不得写入；`pcb drc --json` 非零退出仍写出 `drc.json`，不要用 `&&` 短路后续检查。
+- **证据校验**：`--drc-evidence` 硬拒绝不可读/非法/超限/尾随 JSON、错误或缺失的
+  `reportKind:"pcb-drc"`/`schemaVersion:1`、`targetError`、非布尔 `passed`、非数组 `violations`、
+  空 `rule`、`total != len(violations)`、重算不一致的 `counts`/`netCounts`、与顶层不一致的
+  `nativeResult.passed`、`passed:true` 却存在违规、残缺/非法 `target`、非 RFC3339 `createdAt`、
+  与 `target` 不一致的顶层 `windowId`/`context`；带 UTF-8/UTF-16 BOM 的文件（如 Windows PowerShell 5 `>` 重定向）可读取，
+  `evidenceSha256` 仍按原始文件字节计算。合法证据但目标不匹配时 L1=`not_evaluated`、blocker
+  `L1_EVIDENCE_TARGET_MISMATCH`、`highestLevel:"unverified"`，不进入 L2/L3。校验只证明字段自洽与目标匹配，
+  不提供密码学来源证明；核心防误用靠固定顺序与 `snapshotDigest`。
+- **重载时效**：`reloadId` 是守护进程观察到同一 PCB 保存、关闭后重新打开的请求时间。要求重开时间 ≤ DRC 时间 ≤ 当前时间，重开至分级不超过 10 分钟。再次保存、关闭、切换打开文档、改铜、重铺或重启守护进程都会使凭据失效。未观察到的宿主手工操作仍须按流程重新采集。`pouredDigest` 单独比较填充路径、线宽和填充标志，忽略填充 ID 和集合顺序，保留路径点顺序。
+- **风险与置信度**：`severity` 决定阻断，`confidence` 只描述判断依据。按名称推断的提示为低危。回流缺口、已声明关键网超限、大电流窄线和模拟电源显式长度或线宽超限为高危。其余模拟电源噪声提示为中危。未知等级按缺测处理。外部检查按[布线证据](cli/pcb.md#pcb-终检的布线证据)单独阻断，不能覆盖其他失败。
+- **L1 blockers**：`L1_RELOAD_UNVERIFIED`（重载缺失、过期或时序错误）、`L1_NOT_EVALUATED`（未提供证据）、`L1_EVIDENCE_TARGET_MISMATCH`、`L1_FAILED`
+  （匹配且 `passed:false`；零 flat violation 时文案标 `native pcb drc passed:false (0 flattened violations; inspect nativeResult/counts)`）、
+  `CHECK_TARGET_UNSTABLE`。
+- **L2 预仿真 blockers**：`preSim.limitations` 原字符串保持不变，另以结构化 `preSim.blockers` / `L2.blockers`
+  `{code,message}` 输出。阻断项 code：`PRESIM_PCB_REPORT_UNAVAILABLE`、`PRESIM_PCB_REPORT_PARTIAL`、
+  `PRESIM_DECLARED_CONSTRAINTS_UNAVAILABLE`、`PRESIM_STACKUP_UNVERIFIED`、
+  `PRESIM_POUR_PLANE_INVENTORY_UNAVAILABLE`、`PRESIM_MATERIALIZED_GND_UNAVAILABLE`、`PRESIM_BLIND_PLANE_UNJUDGED`、
+  `PRESIM_SPEC_DECLARATIONS_UNAVAILABLE`、`PRESIM_RULES_DISABLED`、`PRESIM_HIGH_RISK`、`PRESIM_DISABLED`（仅运行开关）、
+  `PRESIM_PAD_INVENTORY_INCOMPLETE`、`PRESIM_PAD_CAPTURE_INCOMPLETE`、`PRESIM_ARCS_UNAVAILABLE`。仅影响铜形精度
+  的 `unsupported`/`unknown` 焊盘形状退化不阻断 L2（仍由 `DFM_GEOMETRY_COVERAGE_INCOMPLETE` 阻断 L3）；
+  配置声明网络不存在、无匹配 `netReferenceDomains`、block 声明冲突或网络不在板等仅写入 limitations，不阻断；
+  静态 `preSim.scope` 永不进入 blockers。所有 L2 blockers 在 L1 非 `pass` 时仍保留用于诊断。
+- **DFM 门（`dfmGate`）**：`errors` = `summary.errors`（已含被列表上限省略的 ERROR 计数 `omitted`）、`warnings`、
+  `omitted`、`incomplete = len(blockers)>0 || pcb_check.incomplete`、`passedForL3 = errors==0 && !incomplete`。
+  覆盖证明补洞：所有原有仅 warning 跳过的分支均产出结构化 `DFM_*` blocker（`DFM_GEOMETRY_COVERAGE_INCOMPLETE`、
+  `DFM_ARCS_UNAVAILABLE`、`DFM_SILK_UNAVAILABLE`、`DFM_CONSTRAINTS_UNAVAILABLE`、`DFM_SLOT_DATA_UNAVAILABLE`、
+  `DFM_OUTLINE_UNAVAILABLE`、`DFM_HOLE_CLEARANCE_INCOMPLETE`、`DFM_ZONE_CHECK_UNAVAILABLE`、
+  `DFM_CONNECTOR_CHECK_UNAVAILABLE`、`DFM_ANTENNA_KEEPOUT_INCOMPLETE`、`DFM_POUR_PLANE_INVENTORY_UNAVAILABLE`、
+  `DFM_STACKUP_UNAVAILABLE`），但**不回写**既有 `pcb_check.incomplete`、`passed`、`--strict` 语义；因此
+  `dfmGate.incomplete` 可与 `pcb check.incomplete` 不同。DFM `WARN`/`INFO` 与预仿真 medium/low 不阻断 L2/L3，
+  只展示残余计数；`accepted-feature` 不自动豁免。L3 不出具时 `levels.L3.blockers` 继承 L1/L2 原因并附
+  `DFM_ERROR_FINDINGS`、`DFM_INCOMPLETE` 与具体 `DFM_*`；顶层 `riskGrade.blockers` 为各级 blockers 去重排序汇总。
+- **兼容与信任边界**：既有 `passed`、`summary`、`findings`、`preSim`、`limitations`、`incomplete` 字段保持原意，
+  `riskGrade` 是输出层，不新增隐式门禁，不改变 `--strict` 退出码。`snapshotDigest` 与身份校验沿现有
+  `pcbCaptureEvidence` 逐响应边界口径，不宣称检测单次 handler 内 A→B→A 瞬切。版本演进：新增可选字段/新 blocker
+  code 不升版；状态枚举、字段语义或判定条件变化才升 `version`。
+
 规则：
 - `critical-net-length`（`si`）：已声明差分对 `|lenP−lenN|` > `maxDiffSkewMil`、差分对成员长度/换层超预算、
   已声明等长组 spread 超预算（`declared`）；配置声明的 `clock`/`single_high_speed`/`diff_pair` 网络长度/

@@ -1701,7 +1701,7 @@ func TestPcbCheckPreSimSkipsUnneededOptionalRequests(t *testing.T) {
 		}
 	})
 	var out, stderr bytes.Buffer
-	if err := runPcbCheckWithOptions(cfg2, "window", 3, nil, false, true, pcbCheckOptions{}, &out, &stderr); err != nil {
+	if err := runPcbCheckWithOptions(cfg2, "window", 3, nil, false, false, pcbCheckOptions{}, &out, &stderr); err != nil {
 		t.Fatalf("default pcb check failed: %v", err)
 	}
 	for _, a := range actions {
@@ -1734,7 +1734,7 @@ func TestPcbCheckPreSimSkipsUnneededOptionalRequests(t *testing.T) {
 	})
 	out.Reset()
 	stderr.Reset()
-	if err := runPcbCheckWithOptions(cfg3, "window", 3, nil, false, true, pcbCheckOptions{}, &out, &stderr); err != nil {
+	if err := runPcbCheckWithOptions(cfg3, "window", 3, nil, false, false, pcbCheckOptions{}, &out, &stderr); err != nil {
 		t.Fatalf("declared-constraint pcb check failed: %v", err)
 	}
 	reportCount := 0

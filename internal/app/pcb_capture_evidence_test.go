@@ -85,7 +85,8 @@ func captureFixture(t *testing.T, mutate func(string, map[string]any)) *appConfi
 			"pcb.line.list": {"lines": []any{}, "arcs": []any{}, "arcsAvailable": true}, "pcb.silk.list": {"texts": []any{}},
 			"pcb.drc.rules": {"rules": nil}, "pcb.layers.list": {"copperLayerCount": 2},
 			"pcb.via.list": {"vias": []any{}}, "pcb.pour.list": {"pours": []any{}}, "pcb.poured.list": {"poured": []any{}}, "pcb.region.list": {"regions": []any{}}, "pcb.fill.list": {"fills": []any{}},
-			"pcb.nets.list": {"nets": []any{}}, "pcb.drc.check": {"passed": false, "count": 2}, "pcb.snapshot": {},
+			"pcb.footprint.holes": {"components": []any{}, "footprints": []any{}},
+			"pcb.nets.list":       {"nets": []any{}}, "pcb.drc.check": {"passed": false, "count": 2}, "pcb.snapshot": {},
 		}
 		response := map[string]any{"id": fmt.Sprintf("request-%d", n), "windowId": "window", "createdAt": time.Now().UTC(), "ok": true,
 			"context": map[string]any{"projectUuid": "project", "projectName": "fixture", "documentUuid": "board", "documentType": "pcb", "tabId": "tab"}, "result": results[req.Action]}

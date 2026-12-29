@@ -92,6 +92,10 @@ type appConfig struct {
 	// is the mechanism that removes the doc-switch race — a long op (autoLayout)
 	// can no longer scatter the wrong page because the foreground drifted.
 	doc string
+	// capture, when non-nil, observes every action response issued through
+	// requestAction with the shared identity/ordering evidence checks (used by
+	// `pcb check` to reject mixed-board reads). Nil for ordinary commands.
+	capture *pcbCaptureEvidence
 }
 
 // portRange parses the ports string and returns (start, end, err).
@@ -520,15 +524,16 @@ func saveFirstArtifact(res *actionResult, out string, stderr io.Writer) error {
 // commands (sch check/drc/sheet) can re-wrap their typed report in the same
 // {id,type,version,ok,result} envelope the transparent commands stream (#66).
 type actionResult struct {
-	WindowID  string         `json:"windowId,omitempty"`
-	CreatedAt time.Time      `json:"createdAt,omitempty"`
-	ID        string         `json:"id"`
-	Type      string         `json:"type"`
-	Version   string         `json:"version"`
-	OK        bool           `json:"ok"`
-	Result    map[string]any `json:"result"`
-	Artifacts []artifactRef  `json:"artifacts"`
-	Context   *actionContext `json:"context"`
+	WindowID    string         `json:"windowId,omitempty"`
+	PCBReloadID string         `json:"pcbReloadId,omitempty"`
+	CreatedAt   time.Time      `json:"createdAt,omitempty"`
+	ID          string         `json:"id"`
+	Type        string         `json:"type"`
+	Version     string         `json:"version"`
+	OK          bool           `json:"ok"`
+	Result      map[string]any `json:"result"`
+	Artifacts   []artifactRef  `json:"artifacts"`
+	Context     *actionContext `json:"context"`
 	// Seq is the connector's FIFO ordering evidence carried on this response
 	// (connector ≥ 1.0.3). Known=false means the connector is older and sent no
 	// such fields — callers MUST then fall back to a weaker judgement rather
@@ -561,12 +566,19 @@ func requestActionTimed(cfg *appConfig, action, window string, payload any, time
 	// 等它排空就行」。这里统一等(见 queue_blocked_retry.go):这是所有动作的
 	// 唯一底层出口,--doc guard 的 pages.list 也从这里走 —— 而恢复段正是被
 	// 那道 guard 挡在门外的(2026-08-26 U2 七条连接因此丢失)。
+	started := time.Now()
 	var res *actionResult
 	err := retryWhileQueueBlocked(action, func() error {
 		var e error
 		res, e = requestActionOnce(cfg, action, window, payload, timeout)
 		return e
 	}, queueBlockRetryPolicy{Stderr: queueWaitProgress})
+	if cfg != nil && cfg.capture != nil {
+		// Record identity drift on the shared evidence; callers inspect
+		// capture.IdentityVerified/mismatch after the read phase instead of
+		// aborting mid-collection.
+		_ = cfg.capture.observe(action, started, res, err)
+	}
 	return res, err
 }
 
@@ -582,16 +594,17 @@ func requestActionOnce(cfg *appConfig, action, window string, payload any, timeo
 	}
 
 	var parsed struct {
-		ID        string         `json:"id"`
-		WindowID  string         `json:"windowId,omitempty"`
-		CreatedAt time.Time      `json:"createdAt,omitempty"`
-		Type      string         `json:"type"`
-		Version   string         `json:"version"`
-		OK        bool           `json:"ok"`
-		Result    map[string]any `json:"result"`
-		Artifacts []artifactRef  `json:"artifacts"`
-		Context   *actionContext `json:"context"`
-		Error     *struct {
+		ID          string         `json:"id"`
+		WindowID    string         `json:"windowId,omitempty"`
+		PCBReloadID string         `json:"pcbReloadId,omitempty"`
+		CreatedAt   time.Time      `json:"createdAt,omitempty"`
+		Type        string         `json:"type"`
+		Version     string         `json:"version"`
+		OK          bool           `json:"ok"`
+		Result      map[string]any `json:"result"`
+		Artifacts   []artifactRef  `json:"artifacts"`
+		Context     *actionContext `json:"context"`
+		Error       *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Detail  string `json:"detail"`
@@ -600,7 +613,7 @@ func requestActionOnce(cfg *appConfig, action, window string, payload any, timeo
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
 		return nil, libraryWriteFailureError(action, respBody, fmt.Errorf("decode %s response: %w", action, err))
 	}
-	res := &actionResult{ID: parsed.ID, WindowID: parsed.WindowID, CreatedAt: parsed.CreatedAt, Type: parsed.Type, Version: parsed.Version, OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context, Seq: parseSeqCounters(respBody)}
+	res := &actionResult{ID: parsed.ID, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Type: parsed.Type, Version: parsed.Version, OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context, Seq: parseSeqCounters(respBody)}
 	if !parsed.OK {
 		msg := "ok=false"
 		code := ""
@@ -695,13 +708,14 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 	printArtifactPaths(respBody, os.Stderr)
 
 	var parsed struct {
-		OK        bool           `json:"ok"`
-		WindowID  string         `json:"windowId,omitempty"`
-		CreatedAt time.Time      `json:"createdAt,omitempty"`
-		Result    map[string]any `json:"result"`
-		Artifacts []artifactRef  `json:"artifacts"`
-		Context   *actionContext `json:"context"`
-		Error     *struct {
+		OK          bool           `json:"ok"`
+		WindowID    string         `json:"windowId,omitempty"`
+		PCBReloadID string         `json:"pcbReloadId,omitempty"`
+		CreatedAt   time.Time      `json:"createdAt,omitempty"`
+		Result      map[string]any `json:"result"`
+		Artifacts   []artifactRef  `json:"artifacts"`
+		Context     *actionContext `json:"context"`
+		Error       *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Detail  string `json:"detail"`
@@ -719,7 +733,7 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 		}
 		return nil, libraryWriteFailureError(action, respBody, errActionFailed)
 	}
-	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context}
+	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context}
 	if err := libraryWriteResultError(action, res.Result, respBody); err != nil {
 		return res, err
 	}

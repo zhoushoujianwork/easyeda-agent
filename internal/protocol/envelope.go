@@ -48,6 +48,7 @@ type Request struct {
 }
 
 type Response struct {
+	PCBReloadID string `json:"pcbReloadId,omitempty"`
 	Envelope
 	OK      bool           `json:"ok"`
 	Result  map[string]any `json:"result,omitempty"`
