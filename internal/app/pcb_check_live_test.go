@@ -22,6 +22,7 @@ func newClearanceCheckFixture(t *testing.T, foreignPadY float64, mutate ...func(
 // affecting the broad fixture used by existing live-rule tests.
 func newClearanceCheckFixtureWithHook(t *testing.T, foreignPadY float64, hook func(action string, call int, response map[string]any), mutate ...func(map[string]map[string]any)) *appConfig {
 	t.Helper()
+	fixtureReloadID := newFixtureReloadID()
 	pad := func(id, number, net string, x, y float64) map[string]any {
 		return map[string]any{"primitiveId": id, "padNumber": number, "net": net, "layer": 1, "x": x, "y": y, "shape": []any{"ELLIPSE", 10, 10}, "rotation": 0, "width": 10, "height": 10}
 	}

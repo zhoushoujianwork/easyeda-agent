@@ -14,7 +14,7 @@ func riskTestDigest(c byte) string { return strings.Repeat(string(c), 64) }
 
 func riskTestTarget() riskTarget {
 	return riskTarget{
-		ReloadID: fixtureReloadID, PouredDigest: riskTestDigest('c'), WindowID: "w1",
+		ReloadID: newFixtureReloadID(), PouredDigest: riskTestDigest('c'), WindowID: "w1",
 		Context: riskTargetContext{
 			ProjectUUID:  "P1",
 			DocumentUUID: "PCB1",
@@ -771,9 +771,10 @@ func TestPcbCheckDFMCoverageBlockerDoesNotRewriteLegacyPassed(t *testing.T) {
 	}
 	// The evaluator turns that structured blocker into dfmGate incomplete /
 	// passedForL3=false without touching passed/--strict.
+	target := riskTestTarget()
 	grade := evaluateRiskGrade(riskGradeInput{
-		Evidence:    &drcEvidence{CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Passed: true, Target: riskTestTarget(), EvidenceSHA256: riskTestDigest('a')},
-		Target:      func() *riskTarget { t := riskTestTarget(); return &t }(),
+		Evidence:    &drcEvidence{CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Passed: true, Target: target, EvidenceSHA256: riskTestDigest('a')},
+		Target:      &target,
 		PreSim:      riskTestPreSim(),
 		DfmBlockers: rep.dfmBlockers,
 		Summary:     rep.Summary,
@@ -785,11 +786,11 @@ func TestPcbCheckDFMCoverageBlockerDoesNotRewriteLegacyPassed(t *testing.T) {
 	}
 }
 
-var fixtureReloadID = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+func newFixtureReloadID() string { return time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano) }
 
 func TestRiskFreshnessAndPouredGeometry(t *testing.T) {
-	now := time.Now().UTC()
-	ev := &drcEvidence{Target: riskTestTarget(), CreatedAt: now.Format(time.RFC3339Nano)}
+	now := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	ev := &drcEvidence{Target: riskTarget{ReloadID: now.Add(-time.Minute).Format(time.RFC3339Nano)}, CreatedAt: now.Format(time.RFC3339Nano)}
 	if !freshRiskEvidence(ev, now) || freshRiskEvidence(ev, now.Add(11*time.Minute)) || freshRiskEvidence(ev, now.Add(-time.Second)) {
 		t.Fatal("freshness window")
 	}
