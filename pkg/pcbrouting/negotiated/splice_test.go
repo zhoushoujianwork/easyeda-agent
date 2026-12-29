@@ -108,3 +108,19 @@ func TestTerminalSplice(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldedTerminal(t *testing.T) {
+	p := &route.Problem{Rules: route.DefaultRules(), NX: 121, NY: 121}
+	path := []joint{{100, 100, 1}, {100, 250, 1}, {155, 250, 1}, {155, 20, 1}}
+	center := geom.Pt{X: 100, Y: 100}
+	pitch := p.Rules.ViaD + p.Rules.Clr
+	for _, scale := range []float64{2, 3, 4} {
+		if _, ok := cutChain(path, p, center, scale*pitch); ok {
+			t.Fatal("multiple crossings accepted", scale)
+		}
+	}
+	cut, ok := cutChain(path, p, center, pitch)
+	if !ok || !cut.padFirst || len(cut.keep.Lines) != 3 || cut.ends[0] != (joint{100, 132.5, 1}) {
+		t.Fatal(cut)
+	}
+}

@@ -179,13 +179,14 @@ func probeSplice(full, base *board.Board, requests, trial []NetSpec, grid *route
 	if math.IsInf(best, 1) {
 		return Result{}
 	}
-	for _, scale := range []float64{2, 3, 4} {
+	// 折返线可能在大窗口内多次进出。最后只为单端尝试更小的窗口。
+	for _, scale := range []float64{2, 3, 4, 1} {
 		if !time.Now().Before(deadline) {
 			break
 		}
 		radius := scale * (grid.Rules.ViaD + grid.Rules.Clr)
 		cut, ok := cutChain(path, grid, center, radius)
-		if !ok {
+		if !ok || (scale == 1 && len(cut.ends) != 1) {
 			continue
 		}
 		work := base.Clone()
