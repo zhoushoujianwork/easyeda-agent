@@ -42,7 +42,21 @@ type viaBox struct{ left, right, bottom, top int }
 // diagonal has an orthogonal detour on the static grid. Ignore congestion,
 // turns and the destination layer of each via to overestimate the options.
 func firstViaBox(p *Problem, id int16, src, dst PadCells, sites *[]int32) (viaBox, bool) {
-	if src.Virtual || dst.Virtual || len(src.Cells) == 0 || len(dst.Cells) == 0 {
+	var f viaFlood
+	return f.region(p, id, []PadCells{src, dst}, 0, sites)
+}
+
+type viaFlood struct {
+	seen  []bool
+	q     []int
+	limit int
+}
+
+// A limited flood must discard the entire region on overflow. A truncated
+// set of sites could incorrectly rule out a valid assignment.
+func (f *viaFlood) region(p *Problem, id int16, pads []PadCells, source int, sites *[]int32) (viaBox, bool) {
+	src := pads[source]
+	if src.Virtual || len(src.Cells) == 0 {
 		return viaBox{}, false
 	}
 	mask := src.Masks[0]
@@ -58,8 +72,16 @@ func firstViaBox(p *Problem, id int16, src, dst PadCells, sites *[]int32) (viaBo
 	if layer >= NL {
 		return viaBox{}, false
 	}
-	seen := make([]bool, p.NX*p.NY)
-	q := make([]int, 0, len(src.Cells))
+	if f.seen == nil {
+		f.seen = make([]bool, p.NX*p.NY)
+	}
+	seen, q := f.seen, f.q[:0]
+	defer func() {
+		for _, c := range q {
+			seen[c] = false
+		}
+		f.q = q
+	}()
 	for _, c := range src.Cells {
 		seen[c] = true
 		q = append(q, int(c))
@@ -72,6 +94,9 @@ func firstViaBox(p *Problem, id int16, src, dst PadCells, sites *[]int32) (viaBo
 	}
 	box := viaBox{p.NX, -1, p.NY, -1}
 	for h := 0; h < len(q); h++ {
+		if f.limit > 0 && len(q) > f.limit {
+			return viaBox{}, false
+		}
 		c := q[h]
 		x, y := c%p.NX, c/p.NX
 		if v := p.Sv[c]; v == 0 || v == id {
@@ -94,9 +119,17 @@ func firstViaBox(p *Problem, id int16, src, dst PadCells, sites *[]int32) (viaBo
 			visit(c + p.NX)
 		}
 	}
-	for j, c := range dst.Cells {
-		if dst.Masks[j]&mask != 0 && seen[c] {
+	for i, dst := range pads {
+		if i == source {
+			continue
+		}
+		if dst.Virtual || len(dst.Cells) == 0 {
 			return viaBox{}, false
+		}
+		for j, c := range dst.Cells {
+			if dst.Masks[j]&mask != 0 && seen[c] {
+				return viaBox{}, false
+			}
 		}
 	}
 	return box, box.right >= 0

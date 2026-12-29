@@ -67,3 +67,26 @@ func TestRetainBlockedMovable(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestViaCapacityRetainsPartialSearch(t *testing.T) {
+	b := &board.Board{DualLayer: true, MaxX: 120, MaxY: 80, Outline: []geom.Pt{{X: 0, Y: 0}, {X: 120, Y: 0}, {X: 120, Y: 80}, {X: 0, Y: 80}}}
+	var specs []NetSpec
+	for i, name := range []string{"A", "B", "C"} {
+		specs = append(specs, NetSpec{Net: name})
+		y := float64(20 + i*20)
+		for j, x := range []float64{20, 100} {
+			b.Pads = append(b.Pads, board.Pad{Net: name, Key: []string{"J.", "U."}[j] + name, X: x, Y: y, Layers: 1 << j, Rect: geom.Rect{X0: x - 5, Y0: y - 5, X1: x + 5, Y1: y + 5}})
+		}
+	}
+	r := route.DefaultRules()
+	r.ViaD = 40
+	warned := false
+	got, err := Solve(b, specs, Options{Rules: r, Seeds: 1, Budget: 5 * time.Second, Log: func(format string, args ...any) {
+		if strings.HasPrefix(format, "via capacity:") {
+			warned = true
+		}
+	}})
+	if err != nil || !warned || len(got.Gained) != 1 || len(got.Failed) != 2 || len(got.Violations) > 0 {
+		t.Fatalf("warning=%v result=%+v err=%v", warned, got, err)
+	}
+}
