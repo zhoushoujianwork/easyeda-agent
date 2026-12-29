@@ -63,6 +63,9 @@ type Response struct {
 	Artifacts                []Artifact `json:"artifacts,omitempty"`
 	Warnings                 []string   `json:"warnings,omitempty"`
 	Error                    *ErrorInfo `json:"error,omitempty"`
+	// Diagnosis is an optional, additive explanation of a failure or failed
+	// verification. It never changes OK, Error, exit status, or write results.
+	Diagnosis *Diagnosis `json:"diagnosis,omitempty"`
 	// StaleRisk is a daemon-attached advisory set on PCB read actions
 	// (list/DRC/report …) that arrive after a PCB mutation but before a `doc
 	// reload`: the per-document engine state may serve stale data (SKILL iron

@@ -80,6 +80,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
 
@@ -784,7 +785,20 @@ func (t *writeHealthTracker) annotateDegraded(req *protocol.Request, resp *proto
 	if len(h.DegradedActions) > 0 {
 		advice += fmt.Sprintf(". Worst road(s): %s", strings.Join(h.DegradedActions, ", "))
 	}
-	resp.Warnings = append(resp.Warnings, fmt.Sprintf(advice, h.FailureRate*100, h.ConsecutiveFailures))
+	warning := fmt.Sprintf(advice, h.FailureRate*100, h.ConsecutiveFailures)
+	resp.Warnings = append(resp.Warnings, warning)
+	if fakeSuccess && resp.Diagnosis == nil {
+		resp.Diagnosis = failureguide.Diagnose(failureguide.Input{
+			Command:             req.Command,
+			Action:              req.Action,
+			Mutates:             requestMutates(req),
+			Message:             warning,
+			Degraded:            true,
+			FakeSuccess:         true,
+			FailureRate:         h.FailureRate,
+			ConsecutiveFailures: h.ConsecutiveFailures,
+		})
+	}
 }
 
 // dispatchFn matches (*conn).dispatch — injected so the retry protocol is

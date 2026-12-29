@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
 
@@ -211,6 +212,24 @@ func (s *Server) checkQueueBlocked(req *protocol.Request) *protocol.Response {
 	}
 	blockedFor := s.queueBlocks.now().Sub(p.blockedSince)
 	resp := queueBlockedResponse(req.ID, p, waited, blockedFor)
+	code := ""
+	if resp.Error != nil {
+		code = resp.Error.Code
+	}
+	resp.Diagnosis = failureguide.Diagnose(failureguide.Input{
+		Command:               req.Command,
+		Action:                req.Action,
+		Mutates:               requestMutates(req),
+		Code:                  code,
+		Message:               resp.Error.Message,
+		Detail:                resp.Error.Detail,
+		QueueBlocked:          code == "CONNECTOR_QUEUE_BLOCKED",
+		QueueHealthUnverified: code == "CONNECTOR_HEALTH_UNVERIFIED",
+		QueueBlocker:          describeBlocker(p),
+		QueueWait:             waited.Round(100 * time.Millisecond).String(),
+		QueueBlockedFor:       blockedFor.Round(time.Second).String(),
+		QueueBypassOK:         p.bypassOK,
+	})
 	return &resp
 }
 

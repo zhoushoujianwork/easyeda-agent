@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
+
+	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
 
 func newSchTextCmd(cfg *appConfig, window *string, stdout, stderr io.Writer) *cobra.Command {
@@ -60,19 +62,32 @@ This does not prove persistence; explicitly save, reload and read back afterward
 				printArtifactPaths(raw, stderr)
 			}
 			if err != nil {
-				return fmt.Errorf("schematic.text.create: %w; inspect fresh target-page texts before any retry", err)
+				return withLocalActionDiagnosis(cfg, "schematic.text.create",
+					fmt.Errorf("schematic.text.create: %w; inspect fresh target-page texts before any retry", err))
 			}
 			var response struct {
-				OK     bool           `json:"ok"`
-				Result map[string]any `json:"result"`
+				OK        bool                `json:"ok"`
+				Result    map[string]any      `json:"result"`
+				Diagnosis *protocol.Diagnosis `json:"diagnosis"`
+				Error     *struct {
+					Code    string `json:"code"`
+					Message string `json:"message"`
+					Detail  string `json:"detail"`
+				} `json:"error"`
 			}
 			if err := json.Unmarshal(raw, &response); err != nil {
-				return fmt.Errorf("schematic.text.create: invalid response; do not retry automatically: %w", err)
+				decodeErr := fmt.Errorf("schematic.text.create: invalid response; do not retry automatically: %w", err)
+				return withDiagnosis(decodeErr, decodeDiagnosis(cfg, "schematic.text.create", decodeErr))
 			}
 			if !response.OK {
-				return errActionFailed
+				code, message, detail := "", "ok=false", ""
+				if response.Error != nil {
+					code, message, detail = response.Error.Code, response.Error.Message, response.Error.Detail
+				}
+				diag := actionDiagnosis(cfg, "schematic.text.create", code, message, detail, response.Diagnosis)
+				return withDiagnosis(errActionFailed, diag)
 			}
-			return schTextCreateResultError(response.Result)
+			return withPostconditionDiagnosis(cfg, "schematic.text.create", response.Diagnosis, schTextCreateResultError(response.Result))
 		},
 	}
 	cmd.Flags().StringVar(&content, "content", "", "Text content, Chinese and LF preserved (required; max 16000 Unicode characters)")

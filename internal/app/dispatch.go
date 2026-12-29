@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/version"
 )
@@ -117,7 +119,7 @@ func dispatch(cfg *appConfig, action, window string, payload any, stdout, stderr
 func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout time.Duration, stdout, stderr io.Writer) error {
 	respBody, err := postAction(cfg, action, window, payload, timeout)
 	if err != nil {
-		return libraryWriteFailureError(action, respBody, err)
+		return withLocalActionDiagnosis(cfg, action, libraryWriteFailureError(action, respBody, err))
 	}
 
 	_, _ = stdout.Write(respBody)
@@ -127,8 +129,9 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 	printArtifactPaths(respBody, stderr)
 
 	var parsed struct {
-		OK     bool `json:"ok"`
-		Result struct {
+		OK        bool                `json:"ok"`
+		Diagnosis *protocol.Diagnosis `json:"diagnosis"`
+		Result    struct {
 			PrimitiveID any    `json:"primitiveId"`
 			Saved       any    `json:"saved"`
 			Imported    bool   `json:"imported"`
@@ -145,45 +148,55 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		decodeErr := fmt.Errorf("decode %s response: %w", action, err)
+		diag := decodeDiagnosis(cfg, action, decodeErr)
 		if isVerifiedLibraryWrite(action) {
-			return libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, fmt.Errorf("decode %s response: %w", action, err)))
+			return withDiagnosis(libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, decodeErr)), diag)
 		}
-		return errActionFailed
+		return withDiagnosis(errors.Join(errActionFailed, decodeErr), diag)
+	}
+	wrapPost := func(err error) error {
+		return withPostconditionDiagnosis(cfg, action, parsed.Diagnosis, err)
 	}
 	if !parsed.OK {
-		if parsed.Error == nil {
-			return libraryWriteFailureError(action, respBody, errActionFailed)
+		code, message, detail := "", "ok=false", ""
+		if parsed.Error != nil {
+			code, message, detail = parsed.Error.Code, parsed.Error.Message, parsed.Error.Detail
 		}
-		return libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, &actionError{Action: action, Code: parsed.Error.Code,
-			Message: parsed.Error.Message, Detail: parsed.Error.Detail}))
+		diag := actionDiagnosis(cfg, action, code, message, detail, parsed.Diagnosis)
+		if parsed.Error == nil {
+			return withDiagnosis(libraryWriteFailureError(action, respBody, errActionFailed), diag)
+		}
+		return withDiagnosis(libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, &actionError{Action: action, Code: parsed.Error.Code,
+			Message: parsed.Error.Message, Detail: parsed.Error.Detail})), diag)
 	}
 	if action == "pcb.silk.align" || action == "pcb.silk.set" || action == "pcb.silk.delete" || action == "schematic.attribute.move" {
 		var envelope struct {
 			Result map[string]any `json:"result"`
 		}
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
-			return errActionFailed
+			return wrapPost(errActionFailed)
 		}
 		if err := schAttributeMoveResultError(action, envelope.Result); err != nil {
-			return err
+			return wrapPost(err)
 		}
 		if err := silkSetResultError(action, envelope.Result, respBody); err != nil {
-			return err
+			return wrapPost(err)
 		}
 		if err := silkDeleteResultError(action, envelope.Result, respBody); err != nil {
-			return err
+			return wrapPost(err)
 		}
-		return silkAlignmentError(action, envelope.Result)
+		return wrapPost(silkAlignmentError(action, envelope.Result))
 	}
 	if action == "schematic.component.place" {
 		var envelope struct {
 			Result map[string]any `json:"result"`
 		}
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
-			return errActionFailed
+			return wrapPost(errActionFailed)
 		}
 		if err := schPlaceResultError(envelope.Result); err != nil {
-			return err
+			return wrapPost(err)
 		}
 	}
 	if action == "schematic.page.create" {
@@ -191,10 +204,10 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 			Result map[string]any `json:"result"`
 		}
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
-			return errActionFailed
+			return wrapPost(errActionFailed)
 		}
 		if err := schPageCreateResultError(envelope.Result); err != nil {
-			return err
+			return wrapPost(err)
 		}
 	}
 	if isVerifiedLibraryWrite(action) {
@@ -202,55 +215,55 @@ func dispatchTimed(cfg *appConfig, action, window string, payload any, timeout t
 			Result map[string]any `json:"result"`
 		}
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
-			return libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, err))
+			return wrapPost(libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, err)))
 		}
-		return libraryWriteResultError(action, envelope.Result, respBody)
+		return wrapPost(libraryWriteResultError(action, envelope.Result, respBody))
 	}
 	if action == "pcb.route.delete" {
 		var envelope struct {
 			Result map[string]any `json:"result"`
 		}
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
-			return errActionFailed
+			return wrapPost(errActionFailed)
 		}
-		return routeDeleteResultError(action, envelope.Result)
+		return wrapPost(routeDeleteResultError(action, envelope.Result))
 	}
 	if action == "pcb.track.lock" {
 		var envelope struct {
 			Result map[string]any `json:"result"`
 		}
 		if err := json.Unmarshal(respBody, &envelope); err != nil {
-			return errActionFailed
+			return wrapPost(errActionFailed)
 		}
-		return trackLockResultError(action, envelope.Result)
+		return wrapPost(trackLockResultError(action, envelope.Result))
 	}
 	switch action {
 	case "schematic.save", "pcb.save":
 		if parsed.Result.Saved != true || parsed.Result.Partial {
-			return fmt.Errorf("%s: save was not confirmed (boolean saved:true required; saved=%#v, partial=%t); preserve the returned response and current document state before retrying", action, parsed.Result.Saved, parsed.Result.Partial)
+			return wrapPost(fmt.Errorf("%s: save was not confirmed (boolean saved:true required; saved=%#v, partial=%t); preserve the returned response and current document state before retrying", action, parsed.Result.Saved, parsed.Result.Partial))
 		}
 	case "pcb.import_changes":
-		return pcbImportResultError(action, map[string]any{"imported": parsed.Result.Imported,
+		return wrapPost(pcbImportResultError(action, map[string]any{"imported": parsed.Result.Imported,
 			"confirm": parsed.Result.Confirm, "noChanges": parsed.Result.NoChanges, "verified": parsed.Result.Verified != nil && *parsed.Result.Verified,
-			"partial": parsed.Result.Partial})
+			"partial": parsed.Result.Partial}))
 	case "pcb.pour.create", "pcb.fill.create":
-		return pourBoundaryError(action, map[string]any{"primitiveId": parsed.Result.PrimitiveID,
-			"verified": parsed.Result.Verified != nil && *parsed.Result.Verified, "partial": parsed.Result.Partial})
+		return wrapPost(pourBoundaryError(action, map[string]any{"primitiveId": parsed.Result.PrimitiveID,
+			"verified": parsed.Result.Verified != nil && *parsed.Result.Verified, "partial": parsed.Result.Partial}))
 	case "board.rename":
 		if parsed.Result.OK == nil || !*parsed.Result.OK {
-			return fmt.Errorf("%s: the host did not rename the Board (ok=false); read board list before retrying", action)
+			return wrapPost(fmt.Errorf("%s: the host did not rename the Board (ok=false); read board list before retrying", action))
 		}
 	case "schematic.page.rename":
 		if parsed.Result.Partial || parsed.Result.OK == nil || !*parsed.Result.OK ||
 			parsed.Result.Verified == nil || !*parsed.Result.Verified {
-			return fmt.Errorf("%s: page rename not verified; preserve this response and read the current page name before any retry", action)
+			return wrapPost(fmt.Errorf("%s: page rename not verified; preserve this response and read the current page name before any retry", action))
 		}
 	case "schematic.netflag.create", "schematic.power.connect_pin", "pcb.region.create", "pcb.add_component",
 		"pcb.via.modify",
 		"schematic.primitives.delete", "schematic.component.delete", "schematic.pin.disconnect",
 		"board.delete", "pcb.document.delete", "board.new", "pcb.model3d.set_transform", "pcb.model3d.bind":
 		if parsed.Result.Partial || (parsed.Result.Verified != nil && !*parsed.Result.Verified) {
-			return fmt.Errorf("%s: write not fully verified; inspect returned IDs and fresh state before retrying", action)
+			return wrapPost(fmt.Errorf("%s: write not fully verified; inspect returned IDs and fresh state before retrying", action))
 		}
 	}
 	return nil
@@ -524,16 +537,17 @@ func saveFirstArtifact(res *actionResult, out string, stderr io.Writer) error {
 // commands (sch check/drc/sheet) can re-wrap their typed report in the same
 // {id,type,version,ok,result} envelope the transparent commands stream (#66).
 type actionResult struct {
-	WindowID    string         `json:"windowId,omitempty"`
-	PCBReloadID string         `json:"pcbReloadId,omitempty"`
-	CreatedAt   time.Time      `json:"createdAt,omitempty"`
-	ID          string         `json:"id"`
-	Type        string         `json:"type"`
-	Version     string         `json:"version"`
-	OK          bool           `json:"ok"`
-	Result      map[string]any `json:"result"`
-	Artifacts   []artifactRef  `json:"artifacts"`
-	Context     *actionContext `json:"context"`
+	WindowID    string              `json:"windowId,omitempty"`
+	PCBReloadID string              `json:"pcbReloadId,omitempty"`
+	CreatedAt   time.Time           `json:"createdAt,omitempty"`
+	ID          string              `json:"id"`
+	Type        string              `json:"type"`
+	Version     string              `json:"version"`
+	OK          bool                `json:"ok"`
+	Result      map[string]any      `json:"result"`
+	Artifacts   []artifactRef       `json:"artifacts"`
+	Context     *actionContext      `json:"context"`
+	Diagnosis   *protocol.Diagnosis `json:"diagnosis,omitempty"`
 	// Seq is the connector's FIFO ordering evidence carried on this response
 	// (connector ≥ 1.0.3). Known=false means the connector is older and sent no
 	// such fields — callers MUST then fall back to a weaker judgement rather
@@ -590,20 +604,21 @@ var queueWaitProgress io.Writer = os.Stderr
 func requestActionOnce(cfg *appConfig, action, window string, payload any, timeout time.Duration) (*actionResult, error) {
 	respBody, err := postAction(cfg, action, window, payload, timeout)
 	if err != nil {
-		return nil, libraryWriteFailureError(action, respBody, err)
+		return nil, withLocalActionDiagnosis(cfg, action, libraryWriteFailureError(action, respBody, err))
 	}
 
 	var parsed struct {
-		ID          string         `json:"id"`
-		WindowID    string         `json:"windowId,omitempty"`
-		PCBReloadID string         `json:"pcbReloadId,omitempty"`
-		CreatedAt   time.Time      `json:"createdAt,omitempty"`
-		Type        string         `json:"type"`
-		Version     string         `json:"version"`
-		OK          bool           `json:"ok"`
-		Result      map[string]any `json:"result"`
-		Artifacts   []artifactRef  `json:"artifacts"`
-		Context     *actionContext `json:"context"`
+		ID          string              `json:"id"`
+		WindowID    string              `json:"windowId,omitempty"`
+		PCBReloadID string              `json:"pcbReloadId,omitempty"`
+		CreatedAt   time.Time           `json:"createdAt,omitempty"`
+		Type        string              `json:"type"`
+		Version     string              `json:"version"`
+		OK          bool                `json:"ok"`
+		Result      map[string]any      `json:"result"`
+		Artifacts   []artifactRef       `json:"artifacts"`
+		Context     *actionContext      `json:"context"`
+		Diagnosis   *protocol.Diagnosis `json:"diagnosis"`
 		Error       *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -611,14 +626,20 @@ func requestActionOnce(cfg *appConfig, action, window string, payload any, timeo
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
-		return nil, libraryWriteFailureError(action, respBody, fmt.Errorf("decode %s response: %w", action, err))
+		decodeErr := fmt.Errorf("decode %s response: %w", action, err)
+		return nil, withDiagnosis(libraryWriteFailureError(action, respBody, decodeErr), decodeDiagnosis(cfg, action, decodeErr))
 	}
-	res := &actionResult{ID: parsed.ID, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Type: parsed.Type, Version: parsed.Version, OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context, Seq: parseSeqCounters(respBody)}
+	res := &actionResult{ID: parsed.ID, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Type: parsed.Type, Version: parsed.Version, OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context, Diagnosis: parsed.Diagnosis, Seq: parseSeqCounters(respBody)}
+	wrapPost := func(err error) error {
+		return withPostconditionDiagnosis(cfg, action, parsed.Diagnosis, err)
+	}
 	if !parsed.OK {
 		msg := "ok=false"
-		code := ""
+		code, message, detail := "", "", ""
 		if parsed.Error != nil {
 			code = parsed.Error.Code
+			message = parsed.Error.Message
+			detail = parsed.Error.Detail
 			if parsed.Error.Message != "" {
 				msg = parsed.Error.Message
 			}
@@ -632,30 +653,31 @@ func requestActionOnce(cfg *appConfig, action, window string, payload any, timeo
 		}
 		res.errorMsg = msg
 		res.errorCode = code
+		diag := actionDiagnosis(cfg, action, code, message, detail, parsed.Diagnosis)
 		// 结构化错误(actionError):文本与旧版逐字一致,额外带上 error.code,
 		// 于是调用方能把「机械门拦下的」(STALE_READ)和「真的读失败了」分开处理
 		// —— 两者的下一步完全不同。见 stale_read_optin.go。
-		return res, libraryWriteFailureError(action, respBody, &actionError{Action: action, Code: code, Message: msg})
+		return res, withDiagnosis(libraryWriteFailureError(action, respBody, &actionError{Action: action, Code: code, Message: msg}), diag)
 	}
 	if err := libraryWriteResultError(action, res.Result, respBody); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := pourBoundaryError(action, res.Result); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := silkAlignmentError(action, res.Result); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := schAttributeMoveResultError(action, res.Result); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := silkSetResultError(action, res.Result, respBody); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := silkDeleteResultError(action, res.Result, respBody); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
-	return res, pcbImportResultError(action, res.Result)
+	return res, wrapPost(pcbImportResultError(action, res.Result))
 }
 
 // encodeResultEnvelope writes a reconstructed typed report wrapped in the same
@@ -698,7 +720,7 @@ func dispatchCapture(cfg *appConfig, action, window string, payload any, stdout 
 func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, stdout io.Writer, timeout time.Duration) (*actionResult, error) {
 	respBody, err := postAction(cfg, action, window, payload, timeout)
 	if err != nil {
-		return nil, libraryWriteFailureError(action, respBody, err)
+		return nil, withLocalActionDiagnosis(cfg, action, libraryWriteFailureError(action, respBody, err))
 	}
 
 	_, _ = stdout.Write(respBody)
@@ -708,13 +730,14 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 	printArtifactPaths(respBody, os.Stderr)
 
 	var parsed struct {
-		OK          bool           `json:"ok"`
-		WindowID    string         `json:"windowId,omitempty"`
-		PCBReloadID string         `json:"pcbReloadId,omitempty"`
-		CreatedAt   time.Time      `json:"createdAt,omitempty"`
-		Result      map[string]any `json:"result"`
-		Artifacts   []artifactRef  `json:"artifacts"`
-		Context     *actionContext `json:"context"`
+		OK          bool                `json:"ok"`
+		WindowID    string              `json:"windowId,omitempty"`
+		PCBReloadID string              `json:"pcbReloadId,omitempty"`
+		CreatedAt   time.Time           `json:"createdAt,omitempty"`
+		Result      map[string]any      `json:"result"`
+		Artifacts   []artifactRef       `json:"artifacts"`
+		Context     *actionContext      `json:"context"`
+		Diagnosis   *protocol.Diagnosis `json:"diagnosis"`
 		Error       *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
@@ -722,34 +745,47 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		decodeErr := fmt.Errorf("decode %s response: %w", action, err)
+		diag := decodeDiagnosis(cfg, action, decodeErr)
 		if isVerifiedLibraryWrite(action) {
-			return nil, libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, fmt.Errorf("decode %s response: %w", action, err)))
+			return nil, withDiagnosis(libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, decodeErr)), diag)
 		}
-		return nil, errActionFailed
+		return nil, withDiagnosis(errors.Join(errActionFailed, decodeErr), diag)
+	}
+	wrapPost := func(err error) error {
+		return withPostconditionDiagnosis(cfg, action, parsed.Diagnosis, err)
 	}
 	if !parsed.OK {
-		if isVerifiedLibraryWrite(action) && parsed.Error != nil {
-			return nil, libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, &actionError{Action: action, Code: parsed.Error.Code, Message: parsed.Error.Message, Detail: parsed.Error.Detail}))
+		code, message, detail := "", "ok=false", ""
+		if parsed.Error != nil {
+			code, message, detail = parsed.Error.Code, parsed.Error.Message, parsed.Error.Detail
 		}
-		return nil, libraryWriteFailureError(action, respBody, errActionFailed)
+		diag := actionDiagnosis(cfg, action, code, message, detail, parsed.Diagnosis)
+		if parsed.Error == nil {
+			return nil, withDiagnosis(libraryWriteFailureError(action, respBody, errActionFailed), diag)
+		}
+		if isVerifiedLibraryWrite(action) {
+			return nil, withDiagnosis(libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, &actionError{Action: action, Code: parsed.Error.Code, Message: parsed.Error.Message, Detail: parsed.Error.Detail})), diag)
+		}
+		return nil, withDiagnosis(libraryWriteFailureError(action, respBody, errors.Join(errActionFailed, &actionError{Action: action, Code: code, Message: message, Detail: detail})), diag)
 	}
-	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context}
+	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context, Diagnosis: parsed.Diagnosis}
 	if err := libraryWriteResultError(action, res.Result, respBody); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := silkAlignmentError(action, res.Result); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := schAttributeMoveResultError(action, res.Result); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := silkSetResultError(action, res.Result, respBody); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
 	if err := silkDeleteResultError(action, res.Result, respBody); err != nil {
-		return res, err
+		return res, wrapPost(err)
 	}
-	return res, pcbImportResultError(action, res.Result)
+	return res, wrapPost(pcbImportResultError(action, res.Result))
 }
 
 // healthWindow is the subset of a /health window entry the doc commands need to
@@ -1289,12 +1325,12 @@ func postAction(cfg *appConfig, action, window string, payload any, timeout time
 	// flag is set, a Mutates=true action is refused HERE — before any network
 	// traffic — so no dry-run path can ever write the canvas.
 	if err := dryRunGuard(action); err != nil {
-		return nil, err
+		return nil, failureguide.WrapLocal(failureguide.LocalGuard, err)
 	}
 	// 官方自动布线默认关闭（autoroute_consent.go）：启动/导入须带用户原话。
 	payload, err := gateAutorouteAction(action, payload)
 	if err != nil {
-		return nil, err
+		return nil, failureguide.WrapLocal(failureguide.LocalGuard, err)
 	}
 
 	// --doc guard: pin the action (mutating OR read — see docGuardApplies) to
@@ -1309,7 +1345,7 @@ func postAction(cfg *appConfig, action, window string, payload any, timeout time
 		} else {
 			uuid, err := ensureActiveDocUUID(cfg, window)
 			if err != nil {
-				return nil, err
+				return nil, failureguide.WrapLocal(failureguide.LocalGuard, err)
 			}
 			rememberDocPin(cfg, window, uuid)
 		}
@@ -1321,7 +1357,7 @@ func postAction(cfg *appConfig, action, window string, payload any, timeout time
 
 	portStart, portEnd, err := cfg.portRange()
 	if err != nil {
-		return nil, err
+		return nil, failureguide.WrapLocal(failureguide.LocalInput, err)
 	}
 
 	if timeout <= 0 {
@@ -1338,7 +1374,8 @@ func postAction(cfg *appConfig, action, window string, payload any, timeout time
 
 	scan := scanHealth(ctx, hostPortOptions{host: cfg.host, portStart: portStart, portEnd: portEnd})
 	if scan.Found == nil {
-		return nil, fmt.Errorf("no easyeda-agent daemon found on %s:%s (start it with `easyeda daemon start`)", cfg.host, scan.Ports)
+		return nil, failureguide.WrapLocal(failureguide.LocalDaemonUnavailable,
+			fmt.Errorf("no easyeda-agent daemon found on %s:%s (start it with `easyeda daemon start`)", cfg.host, scan.Ports))
 	}
 
 	body := map[string]any{"action": action}
@@ -1379,30 +1416,30 @@ func postAction(cfg *appConfig, action, window string, payload any, timeout time
 
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return nil, fmt.Errorf("encode request: %w", err)
+		return nil, failureguide.WrapLocal(failureguide.LocalInput, fmt.Errorf("encode request: %w", err))
 	}
 
 	url := fmt.Sprintf("http://%s:%d/action", cfg.host, scan.Found.Port)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(buf))
 	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
+		return nil, failureguide.WrapLocal(failureguide.LocalInput, fmt.Errorf("build request: %w", err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, wrapTransportError(err)
 	}
 	respBody, readErr := readBoundedResponse(resp.Body, actionResponseBodyLimit)
 	closeErr := resp.Body.Close()
 	if readErr != nil {
-		return nil, fmt.Errorf("read response: %w", readErr)
+		return nil, wrapTransportError(fmt.Errorf("read response: %w", readErr))
 	}
 	if closeErr != nil {
 		if isVerifiedLibraryWrite(action) {
-			return respBody, fmt.Errorf("close response: %w", closeErr)
+			return respBody, wrapTransportError(fmt.Errorf("close response: %w", closeErr))
 		}
-		return nil, fmt.Errorf("close response: %w", closeErr)
+		return nil, wrapTransportError(fmt.Errorf("close response: %w", closeErr))
 	}
 	// A read sent on a remembered pin must prove it ran on that page; if the
 	// foreground drifted, re-pin (live probe) and send it once more.
@@ -1426,6 +1463,33 @@ func postAction(cfg *appConfig, action, window string, payload any, timeout time
 	// Validate the typed identity contract without an implicit second request.
 	// Unsupported old connector evidence remains explicit for every consumer.
 	return validateSchematicIdentityRead(cfg, action, payload, respBody)
+}
+
+// wrapTransportError marks a CLI-side transport failure as a timeout or a
+// generic connection/read error so rules do not have to parse prose later.
+func wrapTransportError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if isTimeoutError(err) {
+		return failureguide.WrapLocal(failureguide.LocalTransportTimeout, err)
+	}
+	return failureguide.WrapLocal(failureguide.LocalTransportError, err)
+}
+
+func isTimeoutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return true
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "timeout") || strings.Contains(text, "timed out") || strings.Contains(text, "deadline exceeded")
 }
 
 // parsePortRange parses "start-end" into two ints.

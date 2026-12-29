@@ -17,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/pcb/svgimport"
+	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/spec"
 )
 
@@ -826,7 +827,7 @@ so in a single-design project you can just run 'easyeda pcb new-board'.`,
 					// instead of mistaking the anchor x/y for the body center.
 					respBody, err := postAction(cfg, "pcb.components.list", window, payload, defaultActionTimeout)
 					if err != nil {
-						return err
+						return withLocalActionDiagnosis(cfg, "pcb.components.list", err)
 					}
 					out := injectBBoxCenters(respBody)
 					_, _ = stdout.Write(out)
@@ -834,10 +835,25 @@ so in a single-design project you can just run 'easyeda pcb new-board'.`,
 						fmt.Fprintln(stdout)
 					}
 					var parsed struct {
-						OK bool `json:"ok"`
+						OK        bool                `json:"ok"`
+						Diagnosis *protocol.Diagnosis `json:"diagnosis"`
+						Error     *struct {
+							Code    string `json:"code"`
+							Message string `json:"message"`
+							Detail  string `json:"detail"`
+						} `json:"error"`
 					}
-					if json.Unmarshal(respBody, &parsed) != nil || !parsed.OK {
-						return errActionFailed
+					if err := json.Unmarshal(respBody, &parsed); err != nil {
+						decodeErr := fmt.Errorf("pcb.components.list: decode response: %w", err)
+						return withDiagnosis(decodeErr, decodeDiagnosis(cfg, "pcb.components.list", decodeErr))
+					}
+					if !parsed.OK {
+						code, message, detail := "", "ok=false", ""
+						if parsed.Error != nil {
+							code, message, detail = parsed.Error.Code, parsed.Error.Message, parsed.Error.Detail
+						}
+						diag := actionDiagnosis(cfg, "pcb.components.list", code, message, detail, parsed.Diagnosis)
+						return withDiagnosis(errActionFailed, diag)
 					}
 					return nil
 				}

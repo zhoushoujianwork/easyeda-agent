@@ -31,6 +31,7 @@ metadata:
    手写 playbook 的字段、`$.` 断言/捕获路径与判定式写法见 `easyeda sch apply --help`，先 `--dry-run` 校验。
 6. 操作后检查宿主弹窗/进度阻塞，按[恢复流程](references/environment-setup.md#宿主弹窗与进度阻塞)处理；CLI 成功不等于界面无阻塞。
    回读身份、逐脚连接和实际几何，与目标对账。部分成功、超时或 stale ID 时先回读，再修源并重算。
+   命令失败时先读 `stderr` 三段式块和 JSON `diagnosis`：按 `nextActions` 顺序处理，遵守 `avoid`；写入结果未知先回读，`humanIntervention.need=required` 立即停止自动写入，`conditional` 在触发条件出现时交给人。诊断不是写入授权，详见[失败诊断](references/failure-diagnosis.md)。
 7. 稳定检查点显式保存；最终完成 `save → doc reload → fresh readback/render`。
    必须返回布尔 `saved:true`；`saved:false`、缺失或其他类型均为失败，外层 `ok:true` 和 autosave 不替代保存证据。
 8. 交付具体结果、证据与未覆盖项；检查、评分、版本或旧 `workflow/stage` 状态不作为普通动作许可。

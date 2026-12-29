@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
 
 // planApplyLive backs planApplyBoard with typed actions. Every read checks that
@@ -27,7 +29,8 @@ type planApplyEnvelope struct {
 		ProjectName  string `json:"projectName"`
 		DocumentType string `json:"documentType"`
 	} `json:"context"`
-	Error *struct {
+	Diagnosis *protocol.Diagnosis `json:"diagnosis"`
+	Error     *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 		Detail  string `json:"detail"`
@@ -37,17 +40,23 @@ type planApplyEnvelope struct {
 func (b *planApplyLive) call(action string, payload any) (*planApplyEnvelope, error) {
 	body, err := postAction(b.cfg, action, b.window, payload, defaultActionTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", action, err)
+		return nil, withLocalActionDiagnosis(b.cfg, action, fmt.Errorf("%s: %w", action, err))
 	}
 	var env planApplyEnvelope
 	if err := json.Unmarshal(body, &env); err != nil {
-		return nil, fmt.Errorf("%s: decode response: %w", action, err)
+		decodeErr := fmt.Errorf("%s: decode response: %w", action, err)
+		return nil, withDiagnosis(decodeErr, decodeDiagnosis(b.cfg, action, decodeErr))
 	}
 	if !env.OK {
+		code, message, detail := "", "ok=false", ""
 		if env.Error != nil {
-			return nil, fmt.Errorf("%s: %s: %s %s", action, env.Error.Code, env.Error.Message, env.Error.Detail)
+			code, message, detail = env.Error.Code, env.Error.Message, env.Error.Detail
 		}
-		return nil, fmt.Errorf("%s: %w", action, errActionFailed)
+		diag := actionDiagnosis(b.cfg, action, code, message, detail, env.Diagnosis)
+		if env.Error != nil {
+			return nil, withDiagnosis(fmt.Errorf("%s: %s: %s %s", action, env.Error.Code, env.Error.Message, env.Error.Detail), diag)
+		}
+		return nil, withDiagnosis(fmt.Errorf("%s: %w", action, errActionFailed), diag)
 	}
 	return &env, nil
 }

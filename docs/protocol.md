@@ -109,6 +109,44 @@ and other generic-domain actions do not infer a save target.
 }
 ```
 
+### Failure diagnosis
+
+Action failure responses may carry an optional, additive top-level `diagnosis` object. It explains the most likely cause with evidence and limits, ordered next actions (only `retry` may write, and only with a `when` precondition), explicit `avoid` rules, and the human intervention point (`none` / `conditional` / `required`). Raw `error.code/message/detail`, `ok`, HTTP status and write result fields are unchanged. Older clients may ignore the field; older daemons omit it and the current CLI generates the same diagnosis locally for display. A successful response normally has no diagnosis; a connector-confirmed fake success (`ok:true` but its own readback proves the write did not land) may carry the verification diagnosis.
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "NO_CONNECTOR",
+    "message": "no connected window",
+    "detail": "open the project in EasyEDA (connector enabled), or run `easyeda health`"
+  },
+  "diagnosis": {
+    "schemaVersion": 1,
+    "ruleId": "target.no-connector",
+    "category": "environment",
+    "cause": {
+      "summary": "当前没有可用的 EasyEDA 连接器窗口（或没有窗口匹配目标工程）",
+      "confidence": "confirmed",
+      "evidence": [{ "source": "error", "text": "NO_CONNECTOR: no connected window" }],
+      "limits": "不能判断是 EasyEDA 未打开、工程未打开、连接器未启用，还是 daemon 尚未连接上窗口。"
+    },
+    "nextActions": [
+      { "kind": "read", "instruction": "只读检查 daemon、连接器和当前已连接窗口。", "command": "easyeda health" }
+    ],
+    "avoid": ["不要在连接器未连接时重试动作；本次请求没有发送到 EasyEDA。"],
+    "humanIntervention": {
+      "need": "required",
+      "owner": "user",
+      "action": "打开目标 EasyEDA 工程并确认连接器扩展已连接；若 daemon 尚未启动，按正常流程启动 daemon。",
+      "resume": "`easyeda health` 显示目标窗口后，重新运行原命令并核对返回的 windowId/context 身份。"
+    }
+  }
+}
+```
+
+See [失败诊断设计](failure-diagnosis-design.md) for categories, confidence levels, rule precedence and safety invariants.
+
 ## Artifact
 
 Artifacts are files produced by EasyEDA or the connector (snapshots, netlists, BOM files). The connector runs in a webview and cannot write to the daemon's disk, so it returns the bytes inline as base64. The daemon decodes them, writes the file under its artifact directory, fills `path`/`size`/`sha256`, and strips `inlineBase64` before returning to the caller.

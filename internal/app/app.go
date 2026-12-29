@@ -23,6 +23,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // Keep typed failures available to in-process callers such as Apply. Converting
 // them to an exit code alone would lose mandatory partial-write stop semantics.
 func runCommand(args []string, stdout, stderr io.Writer) (int, error) {
+	return runCommandWithReport(args, stdout, stderr, true)
+}
+
+// runCommandWithReport runs one CLI invocation. Nested in-process commands
+// (apply's run: steps) pass false so their captured stderr keeps only the
+// legacy error line; the outer apply failure renders the structured block once.
+func runCommandWithReport(args []string, stdout, stderr io.Writer, report bool) (int, error) {
 	root := newRootCmd(stdout, stderr)
 	root.SetArgs(args)
 	root.SetOut(stdout)
@@ -35,9 +42,32 @@ func runCommand(args []string, stdout, stderr io.Writer) (int, error) {
 		if errors.As(err, &ec) {
 			return ec.code, err
 		}
-		// errActionFailed / errQuiet mean the response was already printed to
-		// stdout; no further message needed. All other errors get printed here.
-		if !errors.Is(err, errActionFailed) && !errors.Is(err, errQuiet) {
+		if !report {
+			if !errors.Is(err, errActionFailed) && !errors.Is(err, errQuiet) {
+				fmt.Fprintln(stderr, err)
+			}
+			return 1, err
+		}
+
+		command := commandFromArgs(root, args)
+		diagnosis, hasDiagnosis := diagnosisFromError(err)
+		var applyErr *applyStepError
+		isApplyStep := errors.As(err, &applyErr)
+		if isApplyStep {
+			// Apply wraps its failed step's diagnosis with step/journal context;
+			// do not let errors.As reach the inner diagnosis directly.
+			diagnosis = diagnoseCommandError(command, err)
+			hasDiagnosis = diagnosis != nil
+		}
+		if !hasDiagnosis && !errors.Is(err, errActionFailed) && !errors.Is(err, errQuiet) {
+			diagnosis = diagnoseCommandError(command, err)
+			hasDiagnosis = diagnosis != nil
+		}
+		if hasDiagnosis {
+			renderFailureReport(stderr, command, err, diagnosis)
+		} else if !errors.Is(err, errActionFailed) && !errors.Is(err, errQuiet) {
+			// Legacy custom commands already printed the machine-readable
+			// response or error to stdout/stderr; keep their old output shape.
 			fmt.Fprintln(stderr, err)
 		}
 		return 1, err
