@@ -7,13 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func riskTestDigest(c byte) string { return strings.Repeat(string(c), 64) }
 
 func riskTestTarget() riskTarget {
 	return riskTarget{
-		WindowID: "w1",
+		ReloadID: fixtureReloadID, PouredDigest: riskTestDigest('c'), WindowID: "w1",
 		Context: riskTargetContext{
 			ProjectUUID:  "P1",
 			DocumentUUID: "PCB1",
@@ -51,7 +52,7 @@ func riskTestEvidenceJSON(t *testing.T, target riskTarget, passed bool, violatio
 			"projectUuid": target.Context.ProjectUUID, "projectName": "fixture",
 			"documentUuid": target.Context.DocumentUUID, "documentType": target.Context.DocumentType, "tabId": target.Context.TabID,
 		},
-		"windowId": target.WindowID, "createdAt": "2026-12-28T10:00:00Z",
+		"windowId": target.WindowID, "createdAt": time.Now().UTC().Format(time.RFC3339Nano),
 		"passed": passed, "total": len(violations), "counts": counts, "netCounts": netCounts,
 		"violations":   violations,
 		"nativeResult": map[string]any{"passed": passed},
@@ -77,7 +78,7 @@ func riskTestEvidenceMap(t *testing.T, target riskTarget, passed bool, violation
 func riskTestPreSim() *pcbPreSimReport {
 	return &pcbPreSimReport{
 		Enabled:  true,
-		Summary:  pcbPreSimSummary{MediumConfidence: 1},
+		Findings: []pcbCheckFinding{{Severity: "medium", Confidence: "high"}}, Summary: pcbPreSimSummary{HighConfidence: 1},
 		Blockers: []riskBlocker{},
 	}
 }
@@ -274,7 +275,7 @@ func TestRiskGradeTruthTable(t *testing.T) {
 
 	t.Run("high pre-sim finding", func(t *testing.T) {
 		in := base()
-		in.PreSim.Summary.HighConfidence = 2
+		in.PreSim.Findings = append(in.PreSim.Findings, pcbCheckFinding{Severity: "high", Confidence: "medium"})
 		g := evaluateRiskGrade(in)
 		if g.HighestLevel != "L1" || g.Levels.L2.Status != "fail" ||
 			findRiskBlocker(g.Levels.L2.Blockers, riskBlockerPresimHighRisk) == nil {
@@ -499,6 +500,15 @@ func TestPcbCheckRiskGradeIntegration(t *testing.T) {
 		t.Fatalf("expected L3: grade=%+v dfm=%+v preSim=%+v", rep.RiskGrade, rep.RiskGrade.DfmGate, rep.PreSim)
 	}
 
+	routingPath := writeEvidence("routing.json", mustJSON(t, map[string]any{"schemaVersion": 1, "reportKind": "pcb-routing", "target": target, "checks": []routingCheck{{Kind: "ground", Status: "fail", Detail: "plane cut"}}}))
+	var buf bytes.Buffer
+	if err := runPcbCheckWithOptions(cfg, "w1", 3, nil, false, true, pcbCheckOptions{DrcEvidencePath: passPath, RoutingEvidencePath: routingPath}, &buf, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var veto pcbCheckReport
+	if err := json.Unmarshal(buf.Bytes(), &veto); err != nil || veto.RiskGrade == nil || veto.RiskGrade.HighestLevel != "L1" || veto.RiskGrade.Levels.L3.Recommended {
+		t.Fatalf("expected routing veto: %v %s", err, buf.String())
+	}
 	rep = run(failPath)
 	if rep.RiskGrade.HighestLevel != "none" || rep.RiskGrade.Levels.L1.Status != "fail" ||
 		rep.RiskGrade.Levels.L2.Status != "not_evaluated" || !rep.RiskGrade.Levels.L2.PreSim.Run ||
@@ -762,7 +772,7 @@ func TestPcbCheckDFMCoverageBlockerDoesNotRewriteLegacyPassed(t *testing.T) {
 	// The evaluator turns that structured blocker into dfmGate incomplete /
 	// passedForL3=false without touching passed/--strict.
 	grade := evaluateRiskGrade(riskGradeInput{
-		Evidence:    &drcEvidence{Passed: true, Target: riskTestTarget(), EvidenceSHA256: riskTestDigest('a')},
+		Evidence:    &drcEvidence{CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Passed: true, Target: riskTestTarget(), EvidenceSHA256: riskTestDigest('a')},
 		Target:      func() *riskTarget { t := riskTestTarget(); return &t }(),
 		PreSim:      riskTestPreSim(),
 		DfmBlockers: rep.dfmBlockers,
@@ -772,5 +782,89 @@ func TestPcbCheckDFMCoverageBlockerDoesNotRewriteLegacyPassed(t *testing.T) {
 	if grade.DfmGate.Incomplete != true || grade.DfmGate.PassedForL3 || grade.HighestLevel != "L2" ||
 		findRiskBlocker(grade.Levels.L3.Blockers, riskBlockerDfmSilkUnavailable) == nil {
 		t.Fatalf("grade=%+v", grade)
+	}
+}
+
+var fixtureReloadID = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+
+func TestRiskFreshnessAndPouredGeometry(t *testing.T) {
+	now := time.Now().UTC()
+	ev := &drcEvidence{Target: riskTestTarget(), CreatedAt: now.Format(time.RFC3339Nano)}
+	if !freshRiskEvidence(ev, now) || freshRiskEvidence(ev, now.Add(11*time.Minute)) || freshRiskEvidence(ev, now.Add(-time.Second)) {
+		t.Fatal("freshness window")
+	}
+	ev.CreatedAt = now.Add(-2 * time.Minute).Format(time.RFC3339Nano)
+	if freshRiskEvidence(ev, now) {
+		t.Fatal("accepted pre-reload report")
+	}
+	fill := map[string]any{"id": "1", "source": []any{0, 0, 1, 2}, "lineWidth": 1}
+	c := &boardCopperSnapshot{Availability: map[string]string{"poured": "available"}, Poured: []any{map[string]any{"fills": []any{fill}}}}
+	digest := func() string {
+		d, e := riskPouredDigest(c)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return d
+	}
+	first := digest()
+	fill["id"] = "2"
+	if digest() != first || fill["id"] != "2" {
+		t.Fatal("fill ID changed geometry or digest mutated capture")
+	}
+	fill["source"] = []any{0, 0, 1, 3}
+	if digest() == first {
+		t.Fatal("accepted changed copper")
+	}
+	delete(fill, "source")
+	if _, err := riskPouredDigest(c); err == nil {
+		t.Fatal("accepted missing geometry")
+	}
+}
+
+func TestRiskRoutingVeto(t *testing.T) {
+	target := riskTestTarget()
+	ev := &drcEvidence{Passed: true, Target: target, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	in := riskGradeInput{Evidence: ev, Target: &target, PreSim: riskTestPreSim()}
+	for _, k := range []string{"ground", "crossLayer", "critical", "returnPath"} {
+		for _, s := range []string{"pass", "fail", "incomplete", "unknown"} {
+			raw := mustJSON(t, map[string]any{"schemaVersion": 1, "reportKind": "pcb-routing", "target": target, "checks": []routingCheck{{Kind: k, Status: s, Detail: "fixture"}}})
+			e, err := parseRoutingEvidence(raw)
+			if s == "unknown" {
+				if err == nil {
+					t.Fatal("accepted unknown")
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Routing = e
+			g := evaluateRiskGrade(in)
+			if g.Levels.L2.Status != s || g.Levels.L3.Recommended != (s == "pass") {
+				t.Fatalf("%s %s: %+v", k, s, g)
+			}
+			e.Target.PouredDigest = riskTestDigest('d')
+			if evaluateRiskGrade(in).Levels.L3.Recommended {
+				t.Fatal("accepted mismatched topology")
+			}
+		}
+	}
+	in.Routing = nil
+	ev.Target.ReloadID = time.Now().UTC().Format(time.RFC3339Nano)
+	if evaluateRiskGrade(in).HighestLevel != "unverified" {
+		t.Fatal("accepted different reload")
+	}
+}
+
+func TestRiskSeverityIndependentOfConfidence(t *testing.T) {
+	for _, tc := range []struct{ kind, source, conf, want string }{
+		{"return-path-risk", "geometry", "medium", "high"},
+		{"power-noise-risk", "declared", "high", "medium"},
+		{"critical-net-length", "name-heuristic", "low", "low"},
+	} {
+		f := presimFinding(tc.kind, "", "", "", "", tc.source, tc.conf, nil)
+		if f.Severity != tc.want || f.Confidence != tc.conf {
+			t.Fatalf("%+v", f)
+		}
 	}
 }

@@ -214,6 +214,8 @@ PCB mutation 后即时读取可能带 `staleRisk`。它提示宿主缓存风险�
 
 ### 风险分级（L1 / L2 / L3）固定流程与完成报告模板
 
+使用同一守护进程，重载后 10 分钟内完成 DRC 和证据核对。核对 `reloadId` 和实际铺铜 `pouredDigest`。有地铜、跨层、关键连通或回流检查结论时，必须将同目标结果通过 `--routing-evidence` 提交，缺测不得声称检查通过。
+
 终检必须使用同一最终 `save → doc reload` 板版本，固定顺序且两步之间不得写入：
 
 ```text
@@ -225,7 +227,7 @@ easyeda pcb check --json --drc-evidence drc.json
 - **L1 DRC 通过**：提供新鲜 `drc.json`，`reportKind:"pcb-drc"` / `schemaVersion:1` / 字段自洽，且证据 `target`
   （`windowId`、`context`、`snapshotDigest`）与当前板一致、`passed:true`。缺失/不合法/目标不一致时 L1 为
   `not_evaluated`，`highestLevel:"unverified"`；证据匹配但 `passed:false` 为 `fail`，`highestLevel:"none"`。
-- **L2 启发式 / 预仿真风险通过（无高危项）**：L1 通过、预仿真实际运行、`confidence=="high"` 的 finding 为 0、
+- **L2 启发式 / 预仿真风险通过（无高危项）**：L1 通过、预仿真实际运行、`severity=="high"` 的 finding 为 0、
   `disabledRules` 为空、无阻断性预仿真 limitation，且焊盘清单/捕获位置与弧线等预仿真几何前提完整；`--pre-sim=false`
   为 `not_run`。L1 非通过时 L2 状态固定 `not_evaluated`，但保留 `L2.preSim` 计数与 blockers 供诊断。
 - **L3 可打样建议**：L1、L2 通过且 `riskGrade.dfmGate.errors == 0`、`dfmGate.incomplete == false`；否则不提供，

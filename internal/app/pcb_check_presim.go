@@ -116,10 +116,11 @@ var presimAllowedDeclTypes = map[string]bool{
 // pcbCheckOptions are the optional switches for `pcb check`. The zero value
 // runs the pre-simulation layer in its default high/medium-confidence mode.
 type pcbCheckOptions struct {
-	DisablePreSim   bool
-	PreSimAll       bool
-	PreSimConfig    pcbPreSimConfig
-	DrcEvidencePath string
+	DisablePreSim       bool
+	PreSimAll           bool
+	PreSimConfig        pcbPreSimConfig
+	DrcEvidencePath     string
+	RoutingEvidencePath string
 	// capture, when set by runPcbCheckWithOptions, observes every live read so
 	// mixed-document responses can be detected before a risk grade is issued.
 	capture *pcbCaptureEvidence
@@ -1622,11 +1623,26 @@ func presimPrimitives(stats *presimNetTracks, vias []pcbViaP, limit int) []strin
 	return out
 }
 
+// Severity reflects the affected constraint, never the quality of its evidence.
+func presimSeverity(typ, source string) string {
+	if source == "name-heuristic" {
+		return "low"
+	}
+	switch typ {
+	case "return-path-risk", "thermal-risk", "critical-net-length":
+		return "high"
+	case "power-noise-risk":
+		return "medium"
+	default:
+		return "unknown"
+	}
+}
+
 func presimFinding(typ, category, net, msg, suggestion, source, confidence string, evidence map[string]any) pcbCheckFinding {
 	return pcbCheckFinding{
 		Type: typ, Level: "INFO", Category: category, Net: net,
 		Message: msg, Suggestion: suggestion,
-		Source: source, Confidence: confidence, Evidence: evidence,
+		Source: source, Severity: presimSeverity(typ, source), Confidence: confidence, Evidence: evidence,
 	}
 }
 
@@ -3867,7 +3883,9 @@ func findPresimPowerNoise(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFin
 			evidence["routedLengthMil"] = round2(length)
 			evidence["lengthSource"] = lengthSource
 		}
+		explicitViolation := false
 		if lengthOK && length > lengthBudget+pcbRuleEps {
+			explicitViolation = declared && decl.MaxLengthMil > 0
 			issues = append(issues, fmt.Sprintf("routed %.1fmil (> %.0fmil analog-rail budget)", length, lengthBudget))
 			if stats != nil {
 				setAt(stats.firstAt.X, stats.firstAt.Y)
@@ -3875,6 +3893,7 @@ func findPresimPowerNoise(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFin
 			suggestions = append(suggestions, fmt.Sprintf("缩短 %s 模拟电源走线或改为局部铺铜（≤%.0fmil，线宽 ≥%.1fmil）", net, lengthBudget, widthBudget))
 		}
 		if stats != nil && stats.minWidth > 0 && widthBudget > 0 && stats.minWidth < widthBudget-pcbWidthTolMil {
+			explicitViolation = explicitViolation || (declared && decl.TrackWidthMil > 0)
 			issues = append(issues, fmt.Sprintf("narrowest track %.1fmil < %.1fmil width budget", stats.minWidth, widthBudget))
 			evidence["minWidthMil"] = round2(stats.minWidth)
 			for _, t := range stats.tracks {
@@ -3982,6 +4001,9 @@ func findPresimPowerNoise(in *pcbPreSimInput, cfg pcbPreSimConfig) []pcbCheckFin
 			fmt.Sprintf("analog supply net %s (%s): %s — sensitive analog rails need tight decoupling and low-inductance routing", net, classNote, strings.Join(issues, "; ")),
 			strings.Join(suggestions, "；"),
 			source, confidence, evidence)
+		if explicitViolation {
+			f.Severity = "high"
+		}
 		if at != nil {
 			f.At = at
 		}

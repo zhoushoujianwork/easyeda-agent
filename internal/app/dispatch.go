@@ -524,15 +524,16 @@ func saveFirstArtifact(res *actionResult, out string, stderr io.Writer) error {
 // commands (sch check/drc/sheet) can re-wrap their typed report in the same
 // {id,type,version,ok,result} envelope the transparent commands stream (#66).
 type actionResult struct {
-	WindowID  string         `json:"windowId,omitempty"`
-	CreatedAt time.Time      `json:"createdAt,omitempty"`
-	ID        string         `json:"id"`
-	Type      string         `json:"type"`
-	Version   string         `json:"version"`
-	OK        bool           `json:"ok"`
-	Result    map[string]any `json:"result"`
-	Artifacts []artifactRef  `json:"artifacts"`
-	Context   *actionContext `json:"context"`
+	WindowID    string         `json:"windowId,omitempty"`
+	PCBReloadID string         `json:"pcbReloadId,omitempty"`
+	CreatedAt   time.Time      `json:"createdAt,omitempty"`
+	ID          string         `json:"id"`
+	Type        string         `json:"type"`
+	Version     string         `json:"version"`
+	OK          bool           `json:"ok"`
+	Result      map[string]any `json:"result"`
+	Artifacts   []artifactRef  `json:"artifacts"`
+	Context     *actionContext `json:"context"`
 	// Seq is the connector's FIFO ordering evidence carried on this response
 	// (connector ≥ 1.0.3). Known=false means the connector is older and sent no
 	// such fields — callers MUST then fall back to a weaker judgement rather
@@ -593,16 +594,17 @@ func requestActionOnce(cfg *appConfig, action, window string, payload any, timeo
 	}
 
 	var parsed struct {
-		ID        string         `json:"id"`
-		WindowID  string         `json:"windowId,omitempty"`
-		CreatedAt time.Time      `json:"createdAt,omitempty"`
-		Type      string         `json:"type"`
-		Version   string         `json:"version"`
-		OK        bool           `json:"ok"`
-		Result    map[string]any `json:"result"`
-		Artifacts []artifactRef  `json:"artifacts"`
-		Context   *actionContext `json:"context"`
-		Error     *struct {
+		ID          string         `json:"id"`
+		WindowID    string         `json:"windowId,omitempty"`
+		PCBReloadID string         `json:"pcbReloadId,omitempty"`
+		CreatedAt   time.Time      `json:"createdAt,omitempty"`
+		Type        string         `json:"type"`
+		Version     string         `json:"version"`
+		OK          bool           `json:"ok"`
+		Result      map[string]any `json:"result"`
+		Artifacts   []artifactRef  `json:"artifacts"`
+		Context     *actionContext `json:"context"`
+		Error       *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Detail  string `json:"detail"`
@@ -611,7 +613,7 @@ func requestActionOnce(cfg *appConfig, action, window string, payload any, timeo
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
 		return nil, libraryWriteFailureError(action, respBody, fmt.Errorf("decode %s response: %w", action, err))
 	}
-	res := &actionResult{ID: parsed.ID, WindowID: parsed.WindowID, CreatedAt: parsed.CreatedAt, Type: parsed.Type, Version: parsed.Version, OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context, Seq: parseSeqCounters(respBody)}
+	res := &actionResult{ID: parsed.ID, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Type: parsed.Type, Version: parsed.Version, OK: parsed.OK, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context, Seq: parseSeqCounters(respBody)}
 	if !parsed.OK {
 		msg := "ok=false"
 		code := ""
@@ -706,13 +708,14 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 	printArtifactPaths(respBody, os.Stderr)
 
 	var parsed struct {
-		OK        bool           `json:"ok"`
-		WindowID  string         `json:"windowId,omitempty"`
-		CreatedAt time.Time      `json:"createdAt,omitempty"`
-		Result    map[string]any `json:"result"`
-		Artifacts []artifactRef  `json:"artifacts"`
-		Context   *actionContext `json:"context"`
-		Error     *struct {
+		OK          bool           `json:"ok"`
+		WindowID    string         `json:"windowId,omitempty"`
+		PCBReloadID string         `json:"pcbReloadId,omitempty"`
+		CreatedAt   time.Time      `json:"createdAt,omitempty"`
+		Result      map[string]any `json:"result"`
+		Artifacts   []artifactRef  `json:"artifacts"`
+		Context     *actionContext `json:"context"`
+		Error       *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Detail  string `json:"detail"`
@@ -730,7 +733,7 @@ func dispatchCaptureTimed(cfg *appConfig, action, window string, payload any, st
 		}
 		return nil, libraryWriteFailureError(action, respBody, errActionFailed)
 	}
-	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context}
+	res := &actionResult{OK: parsed.OK, WindowID: parsed.WindowID, PCBReloadID: parsed.PCBReloadID, CreatedAt: parsed.CreatedAt, Result: parsed.Result, Artifacts: parsed.Artifacts, Context: parsed.Context}
 	if err := libraryWriteResultError(action, res.Result, respBody); err != nil {
 		return res, err
 	}

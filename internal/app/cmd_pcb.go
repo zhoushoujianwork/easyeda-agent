@@ -617,6 +617,7 @@ response-shape failures preserve the original response instead of a flat report.
 					return drcTimeoutHint(err, stderr)
 				}
 				var envelope struct {
+					ReloadID  string         `json:"pcbReloadId"`
 					Result    map[string]any `json:"result"`
 					Context   *actionContext `json:"context"`
 					WindowID  string         `json:"windowId"`
@@ -648,6 +649,8 @@ response-shape failures preserve the original response instead of a flat report.
 				} else if fields := riskTargetMismatchFields(*preTarget, *postTarget); len(fields) > 0 {
 					targetErr = fmt.Sprintf("board target drifted during native DRC (before=%s after=%s; changed: %s)",
 						shortDigest(preTarget.SnapshotDigest), shortDigest(postTarget.SnapshotDigest), strings.Join(fields, ", "))
+				} else if envelope.ReloadID != preTarget.ReloadID {
+					targetErr = "reload changed during native DRC"
 				} else if e := riskDrcResponseMatchesTarget(envelope.WindowID, envelope.Context, preTarget); e != nil {
 					targetErr = e.Error()
 				} else {
@@ -4406,7 +4409,7 @@ short/overlap/off-board errors still exit non-zero.`,
 	{
 		var strict, asJSON, preSim, preSimAll bool
 		var couplingW float64
-		var checkSpecPath, preSimConfigPath, drcEvidencePath string
+		var checkSpecPath, preSimConfigPath, drcEvidencePath, routingEvidencePath string
 		c := &cobra.Command{
 			Use:   "check",
 			Short: "DFM audit: acute angles / dangling copper / bad vias / neck-down / 3W coupling (read-only)",
@@ -4532,10 +4535,13 @@ Risk grade (always reported; existing passed/--strict semantics unchanged):
     --drc-evidence <file>; the evidence must structurally match the current
     save/reload board target (windowId, context, snapshotDigest).
   - L2 heuristic/pre-sim risk pass (no high-risk): requires L1 pass, pre-sim run,
-    high-confidence hints = 0, no disabled rules and complete geometry inputs.
+    high-severity hints = 0, no disabled rules and complete geometry inputs.
   - L3 prototyping advice: requires L1+L2 pass, no DFM ERROR findings and no DFM
     incomplete coverage. It carries the verbatim disclaimer
     "未做完整 SI/PI/热仿真、未做实物验证".
+  Use the same daemon within 10 minutes of save/close/reopen. Actual poured
+  geometry and reloadId must match. --routing-evidence accepts a pcb-routing
+  report with schemaVersion 1, the same target and checks [{kind,status,detail}].
   Fixed order (no writes in between):
     save -> doc reload -> easyeda pcb drc --json > drc.json
          -> easyeda pcb check --json --drc-evidence drc.json
@@ -4562,7 +4568,7 @@ Risk grade (always reported; existing passed/--strict semantics unchanged):
 						return perr
 					}
 				}
-				opts := pcbCheckOptions{DisablePreSim: !preSim, PreSimAll: preSimAll, DrcEvidencePath: drcEvidencePath}
+				opts := pcbCheckOptions{DisablePreSim: !preSim, PreSimAll: preSimAll, DrcEvidencePath: drcEvidencePath, RoutingEvidencePath: routingEvidencePath}
 				if preSimAll && !preSim {
 					return fmt.Errorf("--pre-sim-all requires the pre-sim layer (remove --pre-sim=false)")
 				}
@@ -4589,6 +4595,7 @@ Risk grade (always reported; existing passed/--strict semantics unchanged):
 		c.Flags().BoolVar(&preSim, "pre-sim", true, "run the separate advisory pre-simulation layer (default ON, high/medium confidence only; disable with --pre-sim=false)")
 		c.Flags().BoolVar(&preSimAll, "pre-sim-all", false, "also include low-confidence name-heuristic rules in the pre-sim layer")
 		c.Flags().StringVar(&preSimConfigPath, "pre-sim-config", "", "JSON config for the pre-sim layer (thresholds, disabledRules, includeNameHeuristics)")
+		c.Flags().StringVar(&routingEvidencePath, "routing-evidence", "", "same-target pcb-routing JSON checks (ground, crossLayer, critical, returnPath); fail or incomplete blocks L2/L3")
 		c.Flags().StringVar(&drcEvidencePath, "drc-evidence", "", "fresh `easyeda pcb drc --json` output used as L1 DRC evidence for the current saved board")
 		c.Flags().StringVar(&checkSpecPath, "spec", "", "S0 spec JSON — lets the connector rules (internal-on-edge) read the declared facing\n"+
 			"instead of guessing. A spec-declared internal connector reports WARN; a heuristic\n"+

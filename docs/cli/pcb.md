@@ -129,3 +129,26 @@ PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令�
 
 *本文只记最终功能形态;实现历史与状态细节见 [`docs/FEATURES.md`](../FEATURES.md)。
 改动 PCB 命令后请同步本文。*
+
+### PCB 终检的布线证据
+
+在同一窗口、同一守护进程中执行 `pcb save`、`doc reload`、`pcb drc --json > drc.json`。
+记录 DRC 退出码，再执行 `pcb check --json --drc-evidence drc.json`。从重开到完成分级最多 10 分钟。
+如果期间写入、重铺、再次保存或重开，重新走完整流程。没有重载记录仍可读取原生 DRC，不能据此获得 L1。
+
+有独立布线检查结果时，在最后一步附加 `--routing-evidence routing.json`。检查器须核对自己的输入与
+`drc.json` 的 `target` 完全一致，写出 UTF-8 JSON，包含以下字段。
+
+| 字段 | 内容 |
+|---|---|
+| `schemaVersion`、`reportKind` | `1`、`"pcb-routing"` |
+| `target` | 带窗口、文档上下文、`reloadId`、`snapshotDigest` 和 `pouredDigest` 的完整目标 |
+| `checks` | 非空数组，每项含 `kind`、`status` 和非空 `detail`，记录受影响网络、位置或判据 |
+| `kind` | `ground` 逐层地铜、`crossLayer` 跨层、`critical` 关键网络、`returnPath` 回流 |
+| `status` | `pass`、`fail` 或 `incomplete`，任一失败优先于缺测，两者均阻断 L2 和 L3 |
+
+例如，检查器确认地铜切断时可输出一项
+`{"kind":"ground","status":"fail","detail":"GND bottom plane cut between U1.2 and C1.1"}`。
+不得把未解释的端子对直接换算成断网数，也不得给旧实验结果补贴当前目标。目标漂移阻断升级。
+`levels.L2.routing` 只汇总已提交的检查，`not_provided` 表示未接入，不保证整板拓扑通过。
+当前接口不启动实验求解器，不代替原有逐层检查，也不改变 `passed` 和 `--strict`。

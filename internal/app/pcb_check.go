@@ -260,7 +260,8 @@ type pcbCheckFinding struct {
 	AngleDeg   float64        `json:"angleDeg,omitempty"`
 	Widths     []float64      `json:"widths,omitempty"`
 	Message    string         `json:"message"`
-	Source     string         `json:"source,omitempty"`     // declared | geometry | name-heuristic
+	Source     string         `json:"source,omitempty"` // declared | geometry | name-heuristic
+	Severity   string         `json:"severity,omitempty"`
 	Confidence string         `json:"confidence,omitempty"` // high | medium | low
 	Suggestion string         `json:"suggestion,omitempty"`
 	Evidence   map[string]any `json:"evidence,omitempty"`
@@ -2052,6 +2053,20 @@ func runPcbCheckWithOptions(cfg *appConfig, window string, couplingW float64, ch
 		}
 	}
 
+	var routing *routingEvidence
+	if opts.RoutingEvidencePath != "" {
+		if evidence == nil {
+			return fmt.Errorf("--routing-evidence requires --drc-evidence")
+		}
+		raw, err := readRiskFile(opts.RoutingEvidencePath, "routing")
+		if err != nil {
+			return err
+		}
+		routing, err = parseRoutingEvidence(raw)
+		if err != nil {
+			return fmt.Errorf("routing evidence: %w", err)
+		}
+	}
 	capture := newPCBCaptureEvidence()
 	// Validate rules before any geometry/snapshot read, preserving the existing
 	// fail-fast contract for unreadable DRC rule units.
@@ -2101,7 +2116,7 @@ func runPcbCheckWithOptions(cfg *appConfig, window string, couplingW float64, ch
 		}
 	}
 	rep.Target = target
-	grade := evaluateRiskGrade(riskGradeInput{
+	grade := evaluateRiskGrade(riskGradeInput{Routing: routing,
 		Evidence:             evidence,
 		Target:               target,
 		TargetStabilityError: targetErr,

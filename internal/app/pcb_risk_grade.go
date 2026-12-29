@@ -79,6 +79,8 @@ type riskTargetContext struct {
 }
 
 type riskTarget struct {
+	ReloadID       string            `json:"reloadId"`
+	PouredDigest   string            `json:"pouredDigest"`
 	WindowID       string            `json:"windowId"`
 	Context        riskTargetContext `json:"context"`
 	SnapshotDigest string            `json:"snapshotDigest"`
@@ -108,6 +110,7 @@ type riskL2PreSim struct {
 }
 
 type riskL2 struct {
+	Routing  string        `json:"routing"`
 	Status   string        `json:"status"`
 	PreSim   riskL2PreSim  `json:"preSim"`
 	Blockers []riskBlocker `json:"blockers"`
@@ -154,6 +157,7 @@ type drcEvidence struct {
 }
 
 type riskGradeInput struct {
+	Routing              *routingEvidence
 	Evidence             *drcEvidence
 	Target               *riskTarget
 	TargetStabilityError string
@@ -332,6 +336,14 @@ func parseRiskTarget(obj map[string]json.RawMessage, what string) (riskTarget, e
 	}
 	if ok {
 		t.Context.TabID = tab
+	}
+	t.ReloadID, _, err = fieldString(tobj, "reloadId", what+": target", false)
+	if err != nil {
+		return t, err
+	}
+	t.PouredDigest, _, err = fieldString(tobj, "pouredDigest", what+": target", true)
+	if err != nil || !isHex64Lower(t.PouredDigest) {
+		return t, fmt.Errorf("%s: invalid target.pouredDigest", what)
 	}
 	t.SnapshotDigest, _, err = fieldString(tobj, "snapshotDigest", what+": target", true)
 	if err != nil {
@@ -579,20 +591,23 @@ func sumIntMap(m map[string]int) int {
 }
 
 func readDrcEvidenceFile(path string) ([]byte, error) {
+	return readRiskFile(path, "drc")
+}
+func readRiskFile(path, kind string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("read drc evidence: %w", err)
+		return nil, fmt.Errorf("read %s evidence: %w", kind, err)
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err == nil && info.IsDir() {
-		return nil, fmt.Errorf("read drc evidence: %s is a directory", path)
+		return nil, fmt.Errorf("read %s evidence: %s is a directory", kind, path)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxDrcEvidenceBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read drc evidence: %w", err)
+		return nil, fmt.Errorf("read %s evidence: %w", kind, err)
 	}
 	if len(raw) > maxDrcEvidenceBytes {
-		return nil, fmt.Errorf("drc evidence exceeds %d bytes", maxDrcEvidenceBytes)
+		return nil, fmt.Errorf("%s evidence exceeds %d bytes", kind, maxDrcEvidenceBytes)
 	}
 	return raw, nil
 }
@@ -649,7 +664,15 @@ func buildRiskTarget(window string, snap *boardSnapshot) (*riskTarget, error) {
 	if strings.TrimSpace(window) != "" && cap.WindowID != window {
 		return nil, fmt.Errorf("board snapshot window %q differs from requested window %q", cap.WindowID, window)
 	}
+	if cap.reloadDrift {
+		return nil, fmt.Errorf("reload changed during snapshot")
+	}
+	digest, err := riskPouredDigest(snap.Copper)
+	if err != nil {
+		return nil, err
+	}
 	return &riskTarget{
+		ReloadID: cap.reloadID, PouredDigest: digest,
 		WindowID: cap.WindowID,
 		Context: riskTargetContext{
 			ProjectUUID:  cap.ProjectUUID,
@@ -662,6 +685,9 @@ func buildRiskTarget(window string, snap *boardSnapshot) (*riskTarget, error) {
 }
 
 func riskCaptureMatchesTarget(cap *pcbCaptureEvidence, target *riskTarget) error {
+	if cap != nil && target != nil && (cap.reloadDrift || cap.reloadID != target.ReloadID) {
+		return fmt.Errorf("reload changed during check")
+	}
 	if cap == nil || target == nil {
 		return fmt.Errorf("capture evidence unavailable")
 	}
@@ -722,6 +748,12 @@ func riskTargetMismatchFields(ev, cur riskTarget) []string {
 	if ev.Context.TabID != cur.Context.TabID {
 		fields = append(fields, "context.tabId")
 	}
+	if ev.ReloadID != cur.ReloadID {
+		fields = append(fields, "reloadId")
+	}
+	if ev.PouredDigest != cur.PouredDigest {
+		fields = append(fields, "pouredDigest")
+	}
 	if ev.SnapshotDigest != cur.SnapshotDigest {
 		fields = append(fields, "snapshotDigest")
 	}
@@ -749,6 +781,8 @@ func riskTargetMismatchMessage(ev, cur riskTarget, fields []string) string {
 			parts = append(parts, fmt.Sprintf("context.documentType(evidence=%q,current=%q)", ev.Context.DocumentType, cur.Context.DocumentType))
 		case "context.tabId":
 			parts = append(parts, fmt.Sprintf("context.tabId(evidence=%q,current=%q)", ev.Context.TabID, cur.Context.TabID))
+		case "reloadId", "pouredDigest":
+			parts = append(parts, f+" changed")
 		case "snapshotDigest":
 			parts = append(parts, fmt.Sprintf("snapshotDigest(evidence=%s,current=%s)", shortDigest(ev.SnapshotDigest), shortDigest(cur.SnapshotDigest)))
 		}
@@ -876,6 +910,8 @@ func evaluateRiskGrade(in riskGradeInput) riskGradeReport {
 			fields := riskTargetMismatchFields(ev.Target, *in.Target)
 			if len(fields) > 0 {
 				l1.Blockers = append(l1.Blockers, riskBlocker{Code: riskBlockerL1TargetMismatch, Message: riskTargetMismatchMessage(ev.Target, *in.Target, fields)})
+			} else if !freshRiskEvidence(ev, time.Now()) {
+				l1.Blockers = append(l1.Blockers, riskBlocker{Code: "L1_RELOAD_UNVERIFIED", Message: "repeat doc reload, pcb drc and pcb check within 10 minutes on the same daemon"})
 			} else {
 				l1.Evidence.TargetMatched = true
 				if ev.Passed {
@@ -907,9 +943,18 @@ func evaluateRiskGrade(in riskGradeInput) riskGradeReport {
 		l2Blockers = append(l2Blockers, riskBlocker{Code: riskBlockerPresimDisabled, Message: "--pre-sim=false; pre-simulation layer did not run"})
 	} else if in.PreSim != nil {
 		l2.PreSim.Run = true
-		l2.PreSim.HighRisk = in.PreSim.Summary.HighConfidence
-		l2.PreSim.MediumRisk = in.PreSim.Summary.MediumConfidence
-		l2.PreSim.LowRisk = in.PreSim.Summary.LowConfidence
+		for _, f := range in.PreSim.Findings {
+			switch f.Severity {
+			case "high":
+				l2.PreSim.HighRisk++
+			case "medium":
+				l2.PreSim.MediumRisk++
+			case "low":
+				l2.PreSim.LowRisk++
+			default:
+				l2Blockers = append(l2Blockers, riskBlocker{Code: "PRESIM_SEVERITY_UNKNOWN", Message: f.Type + " severity missing or unknown"})
+			}
+		}
 		if len(in.PreSim.DisabledRules) > 0 {
 			l2.PreSim.DisabledRules = append([]string(nil), in.PreSim.DisabledRules...)
 		}
@@ -923,13 +968,15 @@ func evaluateRiskGrade(in riskGradeInput) riskGradeReport {
 		if l2.PreSim.HighRisk > 0 {
 			l2Blockers = append(l2Blockers, riskBlocker{
 				Code:    riskBlockerPresimHighRisk,
-				Message: fmt.Sprintf("%d high-confidence pre-sim finding(s); see preSim.findings", l2.PreSim.HighRisk),
+				Message: fmt.Sprintf("%d high-severity pre-sim finding(s); see preSim.findings", l2.PreSim.HighRisk),
 			})
 		}
 	} else {
 		preSimMissing = true
 	}
-	l2.Blockers = normalizeRiskBlockers(l2Blockers)
+	routingStatus, problems := in.Routing.assess(in.Target)
+	l2.Routing = routingStatus
+	l2.Blockers = normalizeRiskBlockers(append(l2Blockers, problems...))
 	switch {
 	case l1.Status != "pass":
 		l2.Status = "not_evaluated"
@@ -937,7 +984,7 @@ func evaluateRiskGrade(in riskGradeInput) riskGradeReport {
 		l2.Status = "not_run"
 	case preSimMissing:
 		l2.Status = "incomplete"
-	case l2.PreSim.HighRisk > 0:
+	case l2.PreSim.HighRisk > 0 || l2.Routing == "fail":
 		l2.Status = "fail"
 	case len(l2.Blockers) > 0:
 		l2.Status = "incomplete"
@@ -1012,19 +1059,21 @@ func riskL1Text(l1 riskL1) string {
 		if b := findRiskBlocker(l1.Blockers, riskBlockerL1TargetMismatch); b != nil {
 			return "NOT EVALUATED — " + b.Message
 		}
+		if b := findRiskBlocker(l1.Blockers, "L1_RELOAD_UNVERIFIED"); b != nil {
+			return "NOT EVALUATED — " + b.Message
+		}
 		return "NOT EVALUATED — supply fresh `easyeda pcb drc --json` via --drc-evidence (requires passed, violations, target)"
 	}
 }
 
 func riskL2Text(l2 riskL2) string {
-	diag := fmt.Sprintf("high=%d medium=%d low=%d; blockers=%d; disabledRules=%d",
-		l2.PreSim.HighRisk, l2.PreSim.MediumRisk, l2.PreSim.LowRisk, len(l2.Blockers), len(l2.PreSim.DisabledRules))
+	diag := fmt.Sprintf("high=%d medium=%d low=%d; blockers=%d; disabledRules=%d; routing=%s",
+		l2.PreSim.HighRisk, l2.PreSim.MediumRisk, l2.PreSim.LowRisk, len(l2.Blockers), len(l2.PreSim.DisabledRules), l2.Routing)
 	switch l2.Status {
 	case "pass":
 		return "PASS — " + diag
 	case "fail":
-		return fmt.Sprintf("FAIL — high=%d medium=%d low=%d (see preSim.findings)",
-			l2.PreSim.HighRisk, l2.PreSim.MediumRisk, l2.PreSim.LowRisk)
+		return "FAIL — " + riskBlockerCodeSummary(l2.Blockers, 4) + "; " + diag
 	case "incomplete":
 		return fmt.Sprintf("INCOMPLETE — %s; %s", riskBlockerCodeSummary(l2.Blockers, 3), diag)
 	case "not_run":
@@ -1068,4 +1117,48 @@ func renderRiskGradeBlock(g *riskGradeReport, target *riskTarget, w io.Writer) {
 	fmt.Fprintf(w, "  L1 DRC pass: %s\n", riskL1Text(g.Levels.L1))
 	fmt.Fprintf(w, "  L2 heuristic/pre-sim risk pass (no high-risk): %s\n", riskL2Text(g.Levels.L2))
 	fmt.Fprintf(w, "  L3 prototyping advice: %s\n", riskL3Text(*g))
+}
+
+func freshRiskEvidence(ev *drcEvidence, now time.Time) bool {
+	opened, e1 := time.Parse(time.RFC3339, ev.Target.ReloadID)
+	drc, e2 := time.Parse(time.RFC3339, ev.CreatedAt)
+	return e1 == nil && e2 == nil && !drc.Before(opened) && !drc.After(now) && now.Sub(opened) <= 10*time.Minute
+}
+
+// Keep the shared design hash stable across reloads. Within a reload compare
+// actual materialized polygons and strokes too, ignoring regenerated fill IDs.
+func riskPouredDigest(c *boardCopperSnapshot) (string, error) {
+	if c == nil || c.Availability["poured"] != "available" {
+		return "", fmt.Errorf("materialized copper unavailable")
+	}
+	raw, err := json.Marshal(c.Poured)
+	if err != nil {
+		return "", err
+	}
+	var pours []any
+	if err = json.Unmarshal(raw, &pours); err != nil {
+		return "", err
+	}
+	for _, v := range pours {
+		m, _ := v.(map[string]any)
+		fills, ok := m["fills"].([]any)
+		if !ok {
+			return "", fmt.Errorf("missing poured fills")
+		}
+		for _, item := range fills {
+			f, _ := item.(map[string]any)
+			if src, ok := f["source"].([]any); !ok || len(src) == 0 {
+				return "", fmt.Errorf("missing poured fill geometry")
+			}
+			delete(f, "id")
+		}
+		roundSemanticNumbers(m)
+		sortJSONValues(fills)
+	}
+	sortJSONValues(pours)
+	raw, err = json.Marshal(pours)
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(raw), nil
 }

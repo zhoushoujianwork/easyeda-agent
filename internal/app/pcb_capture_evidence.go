@@ -24,6 +24,8 @@ type pcbCaptureEvidence struct {
 	Missing          []string            `json:"missing,omitempty"`
 	Requests         []pcbCaptureRequest `json:"requests"`
 	mismatch         error
+	reloadID         string
+	reloadDrift      bool
 }
 
 type pcbCaptureRequest struct {
@@ -66,6 +68,11 @@ func (c *pcbCaptureEvidence) observe(action string, started time.Time, res *acti
 		return err
 	}
 	r.RequestID, r.WindowID, r.Context = res.ID, res.WindowID, res.Context
+	if len(c.Requests) == 0 {
+		c.reloadID = res.PCBReloadID
+	} else if c.reloadID != res.PCBReloadID {
+		c.reloadDrift = true
+	}
 	r.Sequence = res.Seq
 	if res.Seq.Unordered {
 		c.missingEvidence(action + ": unordered response boundary")

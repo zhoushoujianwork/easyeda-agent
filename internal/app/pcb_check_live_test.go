@@ -74,7 +74,7 @@ func newClearanceCheckFixtureWithHook(t *testing.T, foreignPadY float64, hook fu
 			t.Errorf("unexpected action %s", request.Action)
 		}
 		response := map[string]any{
-			"id": "req-" + request.Action, "windowId": "w1", "createdAt": "2026-12-28T10:00:00Z", "ok": true,
+			"pcbReloadId": fixtureReloadID, "id": "req-" + request.Action, "windowId": "w1", "createdAt": "2026-12-28T10:00:00Z", "ok": true,
 			"context": map[string]any{"projectUuid": "project", "projectName": "fixture", "documentUuid": "board", "documentType": "pcb", "tabId": "tab"},
 			"result":  result,
 		}

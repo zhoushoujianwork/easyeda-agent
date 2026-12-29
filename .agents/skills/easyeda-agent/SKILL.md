@@ -68,7 +68,7 @@ metadata:
   离线通过、导出成功或截图不能代替现场持久化、制造或硬件验证。
 - 交付终检按同一最终 `save → doc reload` 板版本报告三级风险分级（L1 DRC 通过 / L2 启发式与预仿真风险通过 / L3 可打样建议）。
   固定顺序为 `easyeda pcb drc --json > drc.json`（有违规时非零退出但仍写出文件，先记录退出码，不要用 `&&` 短路）
-  `→ easyeda pcb check --json --drc-evidence drc.json`，两步之间不得写入。三层必须始终逐行出现；L1 未通过或未验证时
+  `→ easyeda pcb check --json --drc-evidence drc.json`，两步之间不得写入。重开后 10 分钟内完成，有布线检查结果时追加 `--routing-evidence routing.json`；已知断网、地铜切断或相关证据缺失时禁止建议打样。三层必须始终逐行出现；L1 未通过或未验证时
   L2 写“未进入（L1 未通过/未验证）”；出具 L3 时逐字附带“未做完整 SI/PI/热仿真、未做实物验证”。风险分级不改变
   `pcb check` 的 `passed`/`--strict` 语义，详见[写后读取与完成证据](references/design-flow.md#写后读取与完成证据)。
 

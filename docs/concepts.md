@@ -769,14 +769,14 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
 | 等级 | 固定文案 | 通过条件 | 状态 |
 |---|---|---|---|
 | L1 | DRC 通过 | 新鲜 `pcb drc --json` 证据结构自洽、`target` 与当前板一致且 `passed:true` | `pass` / `fail` / `not_evaluated` |
-| L2 | 启发式 / 预仿真风险通过（无高危项） | L1 通过；预仿真实际运行；`confidence=="high"` finding 为 0；`disabledRules` 为空；无阻断性 limitation 且预仿真几何前提完整 | `pass` / `fail` / `incomplete` / `not_run` / `not_evaluated` |
+| L2 | 启发式 / 预仿真风险通过（无高危项） | L1 通过；预仿真实际运行；`severity=="high"` finding 为 0；`disabledRules` 为空；无阻断性 limitation 且预仿真几何前提完整 | `pass` / `fail` / `incomplete` / `not_run` / `not_evaluated` |
 | L3 | 可打样建议（未做完整 SI/PI/热仿真、未做实物验证） | L1、L2 通过；`dfmGate.errors==0 && !dfmGate.incomplete` | `issued` / `not_issued` |
 
 - `highestLevel` 为 `unverified | none | L1 | L2 | L3`。L1 非 `pass` 时 L2 状态固定 `not_evaluated`，但保留
   `L2.preSim` 诊断计数、`disabledRules` 与 blockers。L3 出具时 `levels.L3.disclaimer` 逐字为
   `未做完整 SI/PI/热仿真、未做实物验证`；该常量为 Go 单一来源，同时用于 JSON、文本与 Skill 模板。
 - **目标绑定**：`pcb drc --json` 与 `pcb check --json` 输出统一 `target`（`windowId`、`context` 四身份字段、
-  `snapshotDigest`）；摘要复用 `fetchBoardSnapshot` 完整快照与 `boardSnapshotSemanticSHA256`（0.001mil 取整、
+  `snapshotDigest`）；另以 `reloadId` 区分守护进程观察到的同一窗口、工程和 PCB 的保存、关闭与重开，以 `pouredDigest` 绑定实际填充几何。原摘要复用 `fetchBoardSnapshot` 完整快照与 `boardSnapshotSemanticSHA256`（0.001mil 取整、
   无序集合规范化、排除重放填充几何与采集时间等噪声）。`pcb drc --json` 在原生 DRC 前后取完整快照，失败输出
   `targetError`（无 `target`）且非零退出；`pcb check` 在 `--json`/`--drc-evidence` 时前后取完整快照并校验
   本次采集的 `pcbCaptureEvidence` 身份边界，任一步身份未验证、快照不完整或摘要/身份漂移记
@@ -790,7 +790,9 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
   `evidenceSha256` 仍按原始文件字节计算。合法证据但目标不匹配时 L1=`not_evaluated`、blocker
   `L1_EVIDENCE_TARGET_MISMATCH`、`highestLevel:"unverified"`，不进入 L2/L3。校验只证明字段自洽与目标匹配，
   不提供密码学来源证明；核心防误用靠固定顺序与 `snapshotDigest`。
-- **L1 blockers**：`L1_NOT_EVALUATED`（未提供证据）、`L1_EVIDENCE_TARGET_MISMATCH`、`L1_FAILED`
+- **重载时效**：`reloadId` 是守护进程观察到同一 PCB 保存、关闭后重新打开的请求时间。要求重开时间 ≤ DRC 时间 ≤ 当前时间，重开至分级不超过 10 分钟。再次保存、关闭、切换打开文档、改铜、重铺或重启守护进程都会使凭据失效。未观察到的宿主手工操作仍须按流程重新采集。`pouredDigest` 单独比较填充路径、线宽和填充标志，忽略填充 ID 和集合顺序，保留路径点顺序。
+- **风险与置信度**：`severity` 决定阻断，`confidence` 只描述判断依据。按名称推断的提示为低危。回流缺口、已声明关键网超限、大电流窄线和模拟电源显式长度或线宽超限为高危。其余模拟电源噪声提示为中危。未知等级按缺测处理。外部检查按[布线证据](cli/pcb.md#pcb-终检的布线证据)单独阻断，不能覆盖其他失败。
+- **L1 blockers**：`L1_RELOAD_UNVERIFIED`（重载缺失、过期或时序错误）、`L1_NOT_EVALUATED`（未提供证据）、`L1_EVIDENCE_TARGET_MISMATCH`、`L1_FAILED`
   （匹配且 `passed:false`；零 flat violation 时文案标 `native pcb drc passed:false (0 flattened violations; inspect nativeResult/counts)`）、
   `CHECK_TARGET_UNSTABLE`。
 - **L2 预仿真 blockers**：`preSim.limitations` 原字符串保持不变，另以结构化 `preSim.blockers` / `L2.blockers`
