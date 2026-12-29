@@ -208,10 +208,8 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 						count++
 					}
 				}
-				if full.DualLayer && len(nn)-count >= 3 && time.Now().Before(stageEnd) {
-					if nets, capacity := route.ViaConflict(p); len(nets) > 0 {
-						log("via capacity: %v need %d first vias, at most %d fit on this grid; keep partial search\n", nets, len(nets), capacity)
-					}
+				if full.DualLayer && len(nn)-count >= 2 && time.Now().Before(stageEnd) {
+					escapeBlocked(p, "keep partial search", log)
 				}
 				if count > 0 && count < len(nn) {
 					log("skip %d blocked pairs in mixed group\n", count)

@@ -61,6 +61,9 @@ func probePair(full *board.Board, requests []NetSpec, target, extra NetSpec, rul
 		log("skip %s + %s: required vias cannot meet %.2f mil centre spacing\n", target.Net, extra.Net, rules.ViaD+rules.Clr)
 		return Result{Failed: []string{target.Net}, viaConflict: true}
 	}
+	if full.DualLayer && escapeBlocked(p, "try detour", log) {
+		return Result{Failed: []string{target.Net}, viaConflict: true}
+	}
 	outs, st := route.Solve(p, route.Options{Iters: 4, RipRounds: 2, Deadline: deadline, LayerCost: costs})
 	return checkedLocal(b, requests, p, outs, st, limits)
 }
@@ -139,8 +142,7 @@ func probeDetour(full *board.Board, requests []NetSpec, target, extra NetSpec, n
 			if len(local.Gained) > 0 || !time.Now().Before(deadline) {
 				return local
 			}
-			if nets, capacity := route.ViaConflict(p); len(nets) > 0 {
-				log("via capacity: %v need %d first vias, at most %d fit with this reservation; try next\n", nets, len(nets), capacity)
+			if escapeBlocked(p, "try next reservation", log) {
 				continue
 			}
 			route.GuideTracks(p, full.Segs, name)
@@ -152,4 +154,17 @@ func probeDetour(full *board.Board, requests []NetSpec, target, extra NetSpec, n
 		}
 	}
 	return Result{Failed: []string{target.Net}}
+}
+
+func escapeBlocked(p *route.Problem, next string, log func(string, ...any)) bool {
+	nets, cap, gated := route.ViaEscapeConflict(p)
+	if len(nets) == 0 {
+		return false
+	}
+	if gated {
+		log("via access: %v need %d first vias, one opening blocks another; %s\n", nets, len(nets), next)
+	} else {
+		log("via capacity: %v need %d first vias, at most %d fit on this grid; %s\n", nets, len(nets), cap, next)
+	}
+	return true
 }
