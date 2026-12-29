@@ -39,6 +39,7 @@ type Fanout struct {
 }
 
 type PadCells struct {
+	Radius  float64
 	Key     string
 	Virtual bool // a target that is not copper (the window ring of an escape problem)
 	X, Y    float64
@@ -211,6 +212,15 @@ func BuildJoin(b *board.Board, nets []string, fans []Fanout, r Rules, joins map[
 	trackMargin := math.Max(et, r.Width/2+r.ClrTT)
 	for _, pd := range b.Pads {
 		id := owner(pd.Net)
+		if pd.Radius > 0 {
+			c := geom.Pt{X: pd.X, Y: pd.Y}
+			seg(&p.St, pd.Layers, c, c, et+pd.Radius, id)
+			seg(&sv, pd.Layers, c, c, ev+pd.Radius, id)
+			if r.PadVia > 0 {
+				seg(&sv, pd.Layers, c, c, r.PadVia+pd.Radius, -2)
+			}
+			continue
+		}
 		rect(&p.St, pd.Layers, pd.Rect, et, id)
 		rect(&sv, pd.Layers, pd.Rect, ev, id)
 		rect(&sv, pd.Layers, pd.Rect, r.PadVia, -2) // nobody, not even the owner, drops a via on a pad
@@ -298,12 +308,16 @@ func BuildJoin(b *board.Board, nets []string, fans []Fanout, r Rules, joins map[
 				ni.Pads = append(ni.Pads, pc)
 				continue
 			}
+			pc.Radius = pd.Radius
 			rc := pd.Rect
 			s := math.Min(2, math.Min((rc.X1-rc.X0)/2-0.1, (rc.Y1-rc.Y0)/2-0.1))
 			i0, i1, j0, j1 := win(rc.X0, rc.Y0, rc.X1, rc.Y1)
 			for j := j0; j <= j1; j++ {
 				for ii := i0; ii <= i1; ii++ {
 					x, y := p.X0+float64(ii)*g, p.Y0+float64(j)*g
+					if pd.Radius > 0 && math.Hypot(x-pd.X, y-pd.Y) > pd.Radius-s {
+						continue
+					}
 					if x < rc.X0+s || x > rc.X1-s || y < rc.Y0+s || y > rc.Y1-s {
 						continue
 					}

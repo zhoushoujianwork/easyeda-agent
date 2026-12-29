@@ -76,6 +76,9 @@ func ToPlan(p *Problem, outs []NetOut) []PlanNet {
 				if pd.Virtual {
 					continue
 				}
+				if pd.Radius > 0 && math.Hypot(x-pd.X, y-pd.Y) > pd.Radius+1e-6 {
+					continue
+				}
 				if x >= pd.Rect.X0-1e-6 && x <= pd.Rect.X1+1e-6 && y >= pd.Rect.Y0-1e-6 && y <= pd.Rect.Y1+1e-6 {
 					return pd
 				}

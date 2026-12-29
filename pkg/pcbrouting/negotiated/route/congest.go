@@ -159,10 +159,10 @@ func detach(b *board.Board, comp string) {
 			if pd.Comp != comp || pd.Net != s.Net || pd.Layers>>s.Layer&1 == 0 {
 				continue
 			}
-			if pd.Rect.Contains(a) {
+			if pd.PointDistance(a) == 0 {
 				hit |= 1
 			}
-			if pd.Rect.Contains(c) {
+			if pd.PointDistance(c) == 0 {
 				hit |= 2
 			}
 		}

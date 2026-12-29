@@ -465,3 +465,56 @@ func BenchmarkCorridorRetry(b *testing.B) {
 	b.ReportMetric(float64(recovered)/float64(b.N), "recovered/op")
 	b.ReportMetric(float64(lost)/float64(b.N), "lost/op")
 }
+
+func TestRoundPadCornerClearance(t *testing.T) {
+	b := newBoard(240, 240)
+	pad(b, "C", "fixed", 0, 100, 100, 60, 60)
+	b.Pads[0].Radius = 30
+	r := route.DefaultRules()
+	r.Grid = 1
+	r.Width = 6
+	r.Clr = 6
+	lim := check.Limits{Clr: r.Clr, ViaD: r.ViaD}
+	g := route.Build(b, []string{"S"}, nil, r)
+	for _, tc := range []struct {
+		x            float64
+		via, blocked bool
+	}{
+		{128, false, false}, {127, false, true}, {134, true, false}, {133, true, true},
+	} {
+		c := g.Cell(tc.x, tc.x)
+		blocked := g.St[0][c] != 0
+		n := route.PlanNet{Net: "S", Width: r.Width}
+		if tc.via {
+			blocked = g.Sv[c] != 0
+			n.Vias = [][2]float64{{tc.x, tc.x}}
+		} else {
+			n.Lines = []route.Line{{X1: tc.x - 10, Y1: tc.x + 10, X2: tc.x + 10, Y2: tc.x - 10}}
+		}
+		vv := check.Plan(b, []route.PlanNet{n}, lim)
+		if blocked != tc.blocked || (len(vv) > 0) != tc.blocked {
+			t.Fatalf("%+v grid %v violations %v", tc, blocked, vv)
+		}
+	}
+	own := route.Build(b, []string{"fixed"}, nil, r)
+	for _, c := range own.Nets[0].Pads[0].Cells {
+		x, y := own.XY(c)
+		if b.Pads[0].PointDistance(geom.Pt{X: x, Y: y}) > 0 {
+			t.Fatal("entry outside circle", x, y)
+		}
+	}
+}
+
+func TestRoundPadCornerIsNotAnEndpoint(t *testing.T) {
+	b := newBoard(240, 240)
+	pad(b, "C", "S", 0, 100, 100, 60, 60)
+	b.Pads[0].Radius = 30
+	pad(b, "D", "S", 0, 180, 180, 20, 20)
+	for _, x := range []float64{128, 120} {
+		p := route.PlanNet{Net: "S", Width: 6, Lines: []route.Line{{X1: x, Y1: x, X2: 180, Y2: 180}}}
+		vv := check.Plan(b, []route.PlanNet{p}, check.Limits{})
+		if x == 128 && (len(vv) != 1 || vv[0].Kind != "open") || x == 120 && len(vv) != 0 {
+			t.Fatalf("endpoint %g: %v", x, vv)
+		}
+	}
+}

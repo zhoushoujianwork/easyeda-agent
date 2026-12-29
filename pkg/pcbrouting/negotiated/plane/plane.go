@@ -229,6 +229,15 @@ func prepare(b *board.Board, pl board.Plane, o Options) baseline {
 		if pd.Layers&bit == 0 {
 			continue
 		}
+		if pd.Radius > 0 {
+			c := geom.Pt{X: pd.X, Y: pd.Y}
+			if pd.Net == pl.Net {
+				terms = append(terms, term{pad: i, key: pd.Key, x: pd.X, y: pd.Y, rect: geom.Rect{X0: pd.X, Y0: pd.Y, X1: pd.X, Y1: pd.Y}, r: pd.Radius})
+			} else {
+				rs.mark(c, c, e+pd.Radius, 1)
+			}
+			continue
+		}
 		if pd.Net == pl.Net {
 			terms = append(terms, term{pad: i, key: pd.Key, x: pd.X, y: pd.Y, rect: pd.Rect})
 		} else {

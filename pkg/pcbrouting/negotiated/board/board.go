@@ -20,6 +20,21 @@ type Pad struct {
 	Layers uint8 // bit per layer index
 	X, Y   float64
 	Rect   geom.Rect
+	Radius float64 `json:",omitempty"` // 仅普通圆形铜面非零，Rect 保留外接框
+}
+
+func (p Pad) PointDistance(q geom.Pt) float64 {
+	if p.Radius > 0 {
+		return math.Max(0, math.Hypot(q.X-p.X, q.Y-p.Y)-p.Radius)
+	}
+	return geom.PtRect(q, p.Rect)
+}
+
+func (p Pad) SegmentDistance(a, b geom.Pt) float64 {
+	if p.Radius > 0 {
+		return math.Max(0, geom.SegPt(a, b, geom.Pt{X: p.X, Y: p.Y})-p.Radius)
+	}
+	return geom.SegRect(a, b, p.Rect)
 }
 
 type Seg struct {
@@ -96,17 +111,19 @@ func (b *Board) PadsOf(net string) []Pad {
 var easyLayer = map[int]int{1: 0, 2: 1, 16: 2}
 
 type easyPad struct {
-	PadNumber any      `json:"padNumber"`
-	Net       string   `json:"net"`
-	Layer     int      `json:"layer"`
-	X, Y      float64  `json:"-"`
-	RawX      float64  `json:"x"`
-	RawY      float64  `json:"y"`
-	Rotation  float64  `json:"rotation"`
-	Shape     []any    `json:"shape"`
-	Hole      []any    `json:"hole"`
-	Width     *float64 `json:"width"`
-	Height    *float64 `json:"height"`
+	PadNumber         any             `json:"padNumber"`
+	Net               string          `json:"net"`
+	Layer             int             `json:"layer"`
+	X, Y              float64         `json:"-"`
+	RawX              float64         `json:"x"`
+	RawY              float64         `json:"y"`
+	Rotation          float64         `json:"rotation"`
+	SpecialPadPresent bool            `json:"specialPadPresent"`
+	SpecialPad        json.RawMessage `json:"specialPad"`
+	Shape             []any           `json:"shape"`
+	Hole              []any           `json:"hole"`
+	Width             *float64        `json:"width"`
+	Height            *float64        `json:"height"`
 }
 
 type bbox struct{ MinX, MinY, MaxX, MaxY float64 }
@@ -156,6 +173,24 @@ type easyDump struct {
 }
 
 func num(v any) (float64, bool) { f, ok := v.(float64); return f, ok }
+
+// 只收窄有明确圆形证据的焊盘。特殊焊盘可能在不同层使用不同铜面。
+func circleRadius(p easyPad) float64 {
+	if p.SpecialPadPresent || len(p.Shape) != 3 || p.Shape[0] != "ELLIPSE" {
+		return 0
+	}
+	switch string(p.SpecialPad) {
+	case "", "null", "[]":
+	default:
+		return 0
+	}
+	w, ok := num(p.Shape[1])
+	h, ok2 := num(p.Shape[2])
+	if !ok || !ok2 || w <= 0 || w != h {
+		return 0
+	}
+	return w / 2
+}
 
 // padRect is the axis-aligned bounding box of the pad copper (conservative for
 // rotated, round and polygon pads).
@@ -290,7 +325,7 @@ func ParseEasyEDA(raw []byte) (*Board, error) {
 			if li, ok := easyLayer[p.Layer]; ok && !big && p.Layer != 16 {
 				ls = 1 << li
 			}
-			b.Pads = append(b.Pads, Pad{Key: fmt.Sprintf("%s.%v", c.Designator, p.PadNumber), Comp: c.Designator, Net: p.Net, Layers: ls, X: p.RawX, Y: p.RawY, Rect: padRect(p)})
+			b.Pads = append(b.Pads, Pad{Key: fmt.Sprintf("%s.%v", c.Designator, p.PadNumber), Comp: c.Designator, Net: p.Net, Layers: ls, X: p.RawX, Y: p.RawY, Rect: padRect(p), Radius: circleRadius(p)})
 		}
 	}
 	for _, l := range d.Copper.Lines {

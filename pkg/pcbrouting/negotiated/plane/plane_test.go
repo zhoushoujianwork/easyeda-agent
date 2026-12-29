@@ -84,3 +84,29 @@ func TestLayerSpecificReroute(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+func TestCircleCornersDoNotBlockOrConnect(t *testing.T) {
+	b := &board.Board{MaxX: 200, MaxY: 200, Outline: []geom.Pt{{}, {X: 200}, {X: 200, Y: 200}, {Y: 200}},
+		Pads: []board.Pad{{Layers: 1, Net: "S", X: 100, Y: 100, Radius: 30, Rect: geom.Rect{X0: 70, Y0: 70, X1: 130, Y1: 130}}}}
+	o := DefaultOptions()
+	o.Grid = 1
+	pl := board.Plane{Net: "GND"}
+	rs := prepare(b, pl, o).grid
+	if rs.cell[130*rs.nx+130] != 0 || rs.cell[129*rs.nx+129] == 0 {
+		t.Fatal("round obstacle clearance")
+	}
+	b.Pads[0].Net = "GND"
+	base := prepare(b, pl, o)
+	labels := make([]int32, len(rs.cell))
+	for i := range labels {
+		labels[i] = -1
+	}
+	labels[125*rs.nx+125] = 1
+	if base.grid.piece(labels, base.terms[0]) != -1 {
+		t.Fatal("contact in empty corner")
+	}
+	labels[120*rs.nx+120] = 1
+	if base.grid.piece(labels, base.terms[0]) != 1 {
+		t.Fatal("missed contact")
+	}
+}

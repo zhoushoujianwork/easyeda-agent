@@ -113,7 +113,7 @@ func Plan(b *board.Board, plans []route.PlanNet, lim Limits) []Violation {
 	// a piece lying wholly inside one of its own pads adds no copper
 	insideOwnPad := func(s seg) bool {
 		for _, pd := range b.Pads {
-			if pd.Net == s.net && pd.Layers>>s.l&1 == 1 && pd.Rect.Contains(s.a) && pd.Rect.Contains(s.b) {
+			if pd.Net == s.net && pd.Layers>>s.l&1 == 1 && pd.PointDistance(s.a) == 0 && pd.PointDistance(s.b) == 0 {
 				return true
 			}
 		}
@@ -135,7 +135,7 @@ func Plan(b *board.Board, plans []route.PlanNet, lim Limits) []Violation {
 			if pd.Rect.X1 < math.Min(s.a.X, s.b.X)-30 || pd.Rect.X0 > math.Max(s.a.X, s.b.X)+30 || pd.Rect.Y1 < math.Min(s.a.Y, s.b.Y)-30 || pd.Rect.Y0 > math.Max(s.a.Y, s.b.Y)+30 {
 				continue
 			}
-			if d := geom.SegRect(s.a, s.b, pd.Rect) - s.w/2; d < lim.Clr-eps {
+			if d := pd.SegmentDistance(s.a, s.b) - s.w/2; d < lim.Clr-eps {
 				out = append(out, Violation{"track-pad", s.net, pd.Key, s.a.X, s.a.Y, d})
 			}
 		}
@@ -172,7 +172,7 @@ func Plan(b *board.Board, plans []route.PlanNet, lim Limits) []Violation {
 			if pd.Net == v.net {
 				continue
 			}
-			if d := geom.PtRect(v.p, pd.Rect) - r; d < lim.Clr-eps {
+			if d := pd.PointDistance(v.p) - r; d < lim.Clr-eps {
 				out = append(out, Violation{"via-pad", v.net, pd.Key, v.p.X, v.p.Y, d})
 			}
 		}
@@ -270,7 +270,7 @@ func opens(b *board.Board, plans []route.PlanNet) []Violation {
 			a := nodes[i]
 			// endpoint on a pad
 			for k, pd := range pads {
-				if (a.l < 0 || pd.Layers>>a.l&1 == 1) && geom.PtRect(a.p, pd.Rect) < 1e-6 {
+				if (a.l < 0 || pd.Layers>>a.l&1 == 1) && pd.PointDistance(a.p) < 1e-6 {
 					union(i, k)
 				}
 			}

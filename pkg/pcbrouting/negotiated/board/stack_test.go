@@ -23,3 +23,27 @@ func TestTwoLayerInput(t *testing.T) {
 		t.Fatal("accepted inner copper")
 	}
 }
+
+func TestRoundCopperRequiresPlainCircle(t *testing.T) {
+	raw := []byte(`{"copperLayers":2,"outline":{"points":[[0,0],[100,0],[100,100]]},"components":[{"pads":[
+ {"shape":["ELLIPSE",20,20],"rotation":90,"specialPad":[]},
+ {"shape":["ELLIPSE",20,18]},
+ {"shape":["ELLIPSE",20,20],"specialPadPresent":true},
+ {"shape":["ELLIPSE",20,20],"specialPad":[1]},
+ {"shape":["RECT",20,20]},
+ {"shape":["ELLIPSE",0,0]}
+ ]}]}`)
+	b, err := ParseEasyEDA(raw)
+	if err != nil || len(b.Pads) != 6 {
+		t.Fatal(b, err)
+	}
+	for i, p := range b.Pads {
+		want := 0.
+		if i == 0 {
+			want = 10
+		}
+		if p.Radius != want {
+			t.Fatalf("pad %d radius %g", i, p.Radius)
+		}
+	}
+}
