@@ -381,3 +381,19 @@ func (base baseline) report(rs raster, nets []string, after []int32) Report {
 	}
 	return rep
 }
+
+// DetachmentCounter caches the unmodified pours for repeated local trials.
+// The returned count ranks search hints only. Always validate the final plan.
+func DetachmentCounter(b *board.Board, o Options) func([]route.PlanNet) int {
+	var bases []baseline
+	for _, pl := range b.Planes {
+		bases = append(bases, prepare(b, pl, o))
+	}
+	return func(p []route.PlanNet) int {
+		total := 0
+		for _, base := range bases {
+			total += len(base.evaluate(p).Detached)
+		}
+		return total
+	}
+}
