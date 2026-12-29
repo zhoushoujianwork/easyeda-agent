@@ -2,6 +2,7 @@ package negotiated
 
 import (
 	"math"
+	"sort"
 	"time"
 
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting/negotiated/board"
@@ -190,52 +191,91 @@ func probeAlternatives(full *board.Board, requests []NetSpec, near []string, opt
 			return Result{}
 		}
 	}
-	first := map[string]NetSpec{}
-	for _, name := range near[:min(len(near), 16)] {
+	trial := alternativeGroup(full, requests, near, opt, r, until)
+	if len(trial) == 0 || !time.Now().Before(until) {
+		return Result{}
+	}
+	b := full.Clone()
+	stripSpecs(b, trial)
+	log("alternative blockers: %v on %.3g mil grid\n", names(trial), fine.Grid)
+	p := route.Build(b, names(trial), nil, fine)
+	if !time.Now().Before(until) {
+		return Result{}
+	}
+	out, st := route.Solve(p, route.Options{Iters: 5, RipRounds: 1, Deadline: until})
+	if st.Unrouted != 0 {
+		return Result{}
+	}
+	q := route.ToPlan(p, out)
+	vs := check.Plan(b, q, limits)
+	if len(vs) > 0 && onlyPlane(vs) {
+		next, k := planeStep(b, q, r, costs, limits, until, log, len(vs))
+		if next != nil {
+			q = next
+			log("alternative blockers: %d -> %d detached\n", len(vs), k)
+		}
+		if k > 0 {
+			q = bridgeRepair(b, q, r, limits, until, log)
+		}
+	}
+	if len(q) == len(trial) {
+		return checkedPlans(b, requests, q, st, limits)
+	}
+	return Result{}
+}
+
+// Prefer a short request, then try the longer existing route first.
+// Break length ties by board order rather than request or map iteration.
+func alternativeGroup(full *board.Board, requests []NetSpec, near []string, opt Options, r route.Rules, until time.Time) []NetSpec {
+	length := map[string]float64{}
+	order := map[string]int{}
+	for i, s := range full.Segs {
+		if _, ok := order[s.Net]; !ok {
+			order[s.Net] = i
+		}
+		length[s.Net] += math.Hypot(s.X2-s.X1, s.Y2-s.Y1)
+	}
+	names := append([]string{}, near...)
+	sort.SliceStable(names, func(i, j int) bool {
+		a, b := names[i], names[j]
+		if length[a] != length[b] {
+			return length[a] > length[b]
+		}
+		return order[a] < order[b]
+	})
+	unlocked := map[string][]NetSpec{}
+	for _, name := range names[:min(len(names), 16)] {
 		if !time.Now().Before(until) {
-			break
+			return nil
 		}
 		if len(full.PadsOf(name)) != 2 {
 			continue
 		}
 		extra := movableSpec(full, name, opt)
 		for _, target := range unlocks(full, requests, extra, r) {
-			prev, found := first[target.Net]
-			if !found {
-				first[target.Net] = extra
-				continue
-			}
-			trial := []NetSpec{target, extra, prev}
-			b := full.Clone()
-			stripSpecs(b, trial)
-			log("alternative blockers: %v on %.3g mil grid\n", names(trial), fine.Grid)
-			p := route.Build(b, names(trial), nil, fine)
-			if !time.Now().Before(until) {
-				return Result{}
-			}
-			out, st := route.Solve(p, route.Options{Iters: 5, RipRounds: 1, Deadline: until})
-			if st.Unrouted != 0 {
-				return Result{}
-			}
-			q := route.ToPlan(p, out)
-			vs := check.Plan(b, q, limits)
-			if len(vs) > 0 && onlyPlane(vs) {
-				next, k := planeStep(b, q, r, costs, limits, until, log, len(vs))
-				if next != nil {
-					q = next
-					log("alternative blockers: %d -> %d detached\n", len(vs), k)
-				}
-				if k > 0 {
-					q = bridgeRepair(b, q, r, limits, until, log)
-				}
-			}
-			if len(q) == len(trial) {
-				return checkedPlans(b, requests, q, st, limits)
-			}
-			return Result{}
+			unlocked[target.Net] = append(unlocked[target.Net], extra)
 		}
 	}
-	return Result{}
+	targets := map[string]NetSpec{}
+	for _, n := range requests {
+		targets[n.Net] = n
+	}
+	var best []NetSpec
+	span := math.Inf(1)
+	for _, pad := range full.Pads {
+		options := unlocked[pad.Net]
+		if len(options) < 2 {
+			continue
+		}
+		delete(unlocked, pad.Net)
+		pads := full.PadsOf(pad.Net)
+		d := math.Hypot(pads[0].X-pads[1].X, pads[0].Y-pads[1].Y)
+		if d < span {
+			span = d
+			best = []NetSpec{targets[pad.Net], options[0], options[1]}
+		}
+	}
+	return best
 }
 
 // A splice bypasses the grid. Check the router's pad and block exclusions

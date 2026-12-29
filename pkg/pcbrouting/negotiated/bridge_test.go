@@ -1,6 +1,7 @@
 package negotiated
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -82,6 +83,25 @@ func TestAlternativeBlockers(t *testing.T) {
 	back.Net = "BACK"
 	back.Layer = 1
 	b.Segs = append(b.Segs, back)
+	// Both old traces unlock both requests. Reversing request and
+	// blocker enumeration must leave the short target and order unchanged.
+	for _, x := range []float64{80, 220} {
+		b.Pads = append(b.Pads, board.Pad{Key: fmt.Sprintf("S%g", x), Net: "SHORT", Layers: 1, X: x, Y: 130, Rect: geom.Rect{X0: x - 5, X1: x + 5, Y0: 125, Y1: 135}})
+	}
+	b.Segs[1].Y1 = 16
+	for _, reverse := range []bool{false, true} {
+		req := []NetSpec{{Net: "NEW", Width: 6}, {Net: "SHORT", Width: 6}}
+		near := []string{"OLD", "BACK"}
+		if reverse {
+			req[0], req[1] = req[1], req[0]
+			near[0], near[1] = near[1], near[0]
+		}
+		group := alternativeGroup(b, req, near, o, o.Rules, time.Now().Add(3*time.Second))
+		if !reflect.DeepEqual(names(group), []string{"SHORT", "BACK", "OLD"}) {
+			t.Fatal(group)
+		}
+	}
+	b.Pads = b.Pads[:len(b.Pads)-2]
 	original := b.Clone()
 	trial := false
 	o.Log = func(f string, args ...any) {
