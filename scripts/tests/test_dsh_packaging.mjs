@@ -10,16 +10,25 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 const repository = fileURLToPath(new URL('../../', import.meta.url));
+// Resolving the consumer dependency tree needs a live registry metadata lookup
+// on a clean profile; Windows runners can exceed one minute under load.
+const NPM_TIMEOUT_MS = 180_000;
+const PACKAGING_TEST_TIMEOUT_MS = 300_000;
 
 async function npm(args, cwd) {
   assert.ok(process.env.npm_execpath, 'run this regression through npm run test:dsh');
-  const result = await execFileAsync(process.execPath, [process.env.npm_execpath, ...args], {
-    cwd, env: process.env, encoding: 'utf8', timeout: 60_000, maxBuffer: 16 * 1024 * 1024,
-  });
-  return result.stdout;
+  try {
+    const result = await execFileAsync(process.execPath, [process.env.npm_execpath, ...args], {
+      cwd, env: process.env, encoding: 'utf8', timeout: NPM_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
+    });
+    return result.stdout;
+  } catch (err) {
+    const detail = (err.stderr || '').trim();
+    throw new Error(detail ? `${err.message}\n${detail}` : err.message, { cause: err });
+  }
 }
 
-test('packed DSH bundle installs outside the checkout and starts its actual MCP', { timeout: 120_000 }, async (t) => {
+test('packed DSH bundle installs outside the checkout and starts its actual MCP', { timeout: PACKAGING_TEST_TIMEOUT_MS }, async (t) => {
   const temporary = realpathSync(mkdtempSync(path.join(tmpdir(), 'easyeda-dsh-packaging-')));
   t.after(() => rmSync(temporary, { recursive: true, force: true }));
   const packed = JSON.parse(await npm(['pack', '--ignore-scripts', '--json', '--pack-destination', temporary], repository));
