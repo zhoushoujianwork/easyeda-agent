@@ -4518,11 +4518,18 @@ Pre-simulation heuristic layer (default ON, high/medium-confidence subset only):
   stay in JSON preSim.findings. Zero-hint text output is one compact line
   (dynamic limitation count; details in JSON preSim.limitations; static
   boundaries in preSim.scope).
-  Not judged: via-density clusters; via stitching/layer spans (pcb.via.list has
-  no layer span; return-via-far owns via-to-ground-via distance); power-device
-  copper-area/thermal-via sufficiency; negative-plane voids are not exposed by
-  the API (same-layer coplanar reference only applies in adjacent-coplanar /
-  nearest-plane reference models).
+  Extension framework (M0, opt-in via --pre-sim-config "extensions"):
+  critical-length-v2, via-density, power-noise-zone, thermal-spread accept
+  per-extension switches/thresholds, noiseSource roles, thermalTargets and
+  viaDensityExemptRegions. Until each rule milestone lands, an enabled
+  applicable extension reports status unsupported with blocker
+  PRESIM_EXTENSION_UNSUPPORTED (preSim.extensions); disabled/not applicable
+  extensions add no blockers. Legacy default (no extensions) does not judge
+  via-density clusters; via stitching/layer spans require the read-only
+  capability probe (return-via-far owns via-to-ground-via distance);
+  power-device copper-area/thermal-via sufficiency and negative-plane voids
+  are not judged (same-layer coplanar reference only applies in
+  adjacent-coplanar / nearest-plane reference models).
   --pre-sim-config <json> overrides thresholds / disabledRules / includeNameHeuristics
   / netDeclarations / currentCopperThicknessOz / currentOuterCopperThicknessOz /
   currentInnerCopperThicknessOz / currentMaxTempRiseC / minReferenceGapMil /
