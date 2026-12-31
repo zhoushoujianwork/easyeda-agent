@@ -14,6 +14,8 @@
 不覆盖：
 
 - `pcb drc`、`pcb check`、`pcb layout solve/route` 等命令正常结束但报告检查未通过的情况；它们继续使用已有的 `findings`、`blockers` 和求解诊断。
+- `pcb stage`、`workflow advance` 等流程/设计门禁和人工签字失败；它们已打印具体的门禁事实和修复路径，不以通用失败诊断替代。
+- 外部脚本（如 `bom-enrich`）自己输出到 stderr 的失败；工具无法从退出码可靠判断原因。
 - 自动修复、自动重试、放宽检查或绕过授权。失败诊断只描述证据与建议，是否执行仍由调用方按授权和流程决定。
 
 ## 数据模型
@@ -78,15 +80,16 @@
   - 队列堵塞/健康未知规则的旁路与入队探针结果；
   - `writeHealth` 的假成功与连续写超时证据；
   - 路由（无连接器/旧窗口/歧义）、未知动作、宿主接口不支持、响应窗口不一致等状态。
-- **CLI**：渲染 daemon 诊断；旧版 daemon 无 `diagnosis` 时从 `error.code/message/detail` 本地分类；同时处理 daemon 不可达、HTTP 传输错误、解码错误、本地前置守卫、后置校验失败和 `apply` 步骤失败。CLI 已收到 `diagnosis` 时优先使用，不覆盖。
+- **CLI**：先用 `Validate` 校验 daemon 提供的 `diagnosis`；只有 `schemaVersion` 支持且满足安全约束时才渲染，否则丢弃并从 `error.code/message/detail` 本地分类，不渲染非法或未来版本的建议。旧版 daemon 无 `diagnosis` 时同样本地兜底；同时处理 daemon 不可达、HTTP 传输错误、解码错误、本地前置守卫、目标身份不符、后置校验失败和 `apply` 步骤失败。CLI 已收到合法 `diagnosis` 时优先使用，不覆盖。
 - **连接器**：继续只返回原始错误与上下文，不生成处置建议。
 
 不新增写探针，诊断阶段不重试动作。复用的探针必须保留原有超时与只读边界；探测失败只降低置信度，不改变原动作结果。
 
 ## 输出与呈现
 
-- **JSON**：动作响应的顶层 `diagnosis`（可选、增量字段）。旧客户端忽略，旧 daemon 不返回时由新 CLI 本地兜底。
+- **JSON**：动作响应的顶层 `diagnosis`（可选、增量字段）。旧客户端忽略，旧 daemon 不返回时由新 CLI 本地兜底；daemon 返回非法、缺证据或未知 `schemaVersion` 的诊断时，CLI 不渲染它，改用本地规则或原始错误。
 - **终端/Agent**：`runCommand` 在 `stderr` 统一渲染一次三段式块（原始错误行 + 最可能原因 + 建议下一步 + 人工介入点），`stdout` 的 JSON/报告保持不变。`errActionFailed`/`errQuiet` 携带诊断时也会渲染，不会因响应已打印到 stdout 而丢失。
+- **证据收敛**：已知规则只保留错误码和消息的首个事实分句；旧消息分号/换行后的“下一步”文案不复制进证据。依赖 `detail` 的规则（几何守卫、前置条件、宿主接口、响应窗口不一致、未知兜底）才保留完整 `message/detail`，仍限长 600 字。
 - **多步 apply**：外层 `apply.step-failed` 包住失败步骤的内层诊断，补充步骤号和 journal 路径；只渲染一次，不从头重放，续跑建议显式使用 `--resume`。
 - 诊断代码位于 `internal/app/failure_report.go`；渲染位于 `internal/failureguide/render.go`。
 
@@ -107,6 +110,7 @@
 | `state.precondition-refused` / `state.schematic-geometry-invalid` | 写入前拒绝、几何守卫拒绝 | 条件触发 |
 | `state.stale-read-refused` | 旧版 daemon 的 `STALE_READ` 拒绝 | 条件触发 |
 | `state.primitive-not-found` / `state.invalid-state` | 目标对象不存在、状态不满足 | 条件触发 |
+| `target.response-target-mismatch` | 动作回包工程/文档身份与预期目标不符（含 plan-apply 目标校验） | 条件触发 |
 | `input.invalid-request` / `input.local-guard-refused` / `input.command-invalid` | 参数、命令或本地守卫拒绝 | `none` / 条件触发 |
 | `environment.daemon-unavailable` | daemon 未发现 | 条件触发 |
 | `tool.response-decode-failed` | 响应无法解析 | 条件触发 |
@@ -127,5 +131,5 @@
 
 - `internal/failureguide` 表驱动测试覆盖每条规则的规则 ID、分类、置信度、人工介入级别、校验与通用不变量；`RenderText` 的 JSON/终端输出测试验证固定三段顺序和安全提示。
 - `internal/daemon` 测试验证动作失败响应附加诊断且原始字段不变、成功响应不附加诊断、文档类型探测与队列拒绝携带对应诊断。
-- `internal/app` 测试验证旧版 daemon 无诊断时的 CLI 兜底、daemon 诊断优先且不被覆盖、保存后置校验失败诊断、未知命令的三段式块、apply 步骤诊断包装与 `--resume`。
+- `internal/app` 测试验证旧版 daemon 无诊断时的 CLI 兜底、非法/未来版本 daemon 诊断被拒绝并回退、daemon 诊断优先且不被覆盖、保存后置校验失败诊断、plan-apply 目标不符、图元删除未确认/残留、`api show` 输入错误、未知命令的三段式块、apply 步骤诊断包装与 `--resume`。
 - 尚未进行真实 EasyEDA 现场失败场景的定向复验；离线测试通过不代表现场宿主弹窗、连接器版本差异等场景都已复现。

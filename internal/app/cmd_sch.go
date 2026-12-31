@@ -2317,7 +2317,9 @@ func failOnSurvivingPrimitives(res *actionResult, stderr io.Writer) error {
 	}
 	if res.Result["verified"] == false {
 		fmt.Fprintln(stderr, "✗ 删除后回读不完整，部分 ID 的结果未知；停止依赖步骤，保留回包并 fresh 回读，不自动重试或清理分组。")
-		return errActionFailed
+		msg := "schematic.primitives.delete: deletion result unverified; some IDs may still exist"
+		return withDiagnosis(fmt.Errorf("%s: %w", msg, errActionFailed),
+			postconditionDiagnosis(nil, "schematic.primitives.delete", res.Diagnosis, errors.New(msg)))
 	}
 	partial, _ := res.Result["partial"].(bool)
 	if !partial {
@@ -2327,7 +2329,9 @@ func failOnSurvivingPrimitives(res *actionResult, stderr io.Writer) error {
 	fmt.Fprintf(stderr, "✗ %d primitive(s) survived the delete (settle 复核后仍在) — they are still on the page.\n",
 		int(survived))
 	primDeleteResidueGuidance(stderr, res)
-	return errActionFailed
+	msg := fmt.Sprintf("schematic.primitives.delete: %d primitive(s) survived delete", int(survived))
+	return withDiagnosis(fmt.Errorf("%s: %w", msg, errActionFailed),
+		postconditionDiagnosis(nil, "schematic.primitives.delete", res.Diagnosis, errors.New(msg)))
 }
 
 // splitPinRef parses a "DESIGNATOR:PIN" reference (e.g. "U1:5") into its parts.

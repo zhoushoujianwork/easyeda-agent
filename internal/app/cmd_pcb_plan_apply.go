@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
 
@@ -63,10 +64,12 @@ func (b *planApplyLive) call(action string, payload any) (*planApplyEnvelope, er
 
 func (b *planApplyLive) checkTarget(env *planApplyEnvelope, action string) error {
 	if env.Context.ProjectUUID != b.projectUUID {
-		return fmt.Errorf("%s answered for project %q (%s), not the expected --project-uuid %s; the window changed — stop, find the window again and re-run", action, env.Context.ProjectName, env.Context.ProjectUUID, b.projectUUID)
+		err := fmt.Errorf("%s answered for project %q (%s), not the expected --project-uuid %s; the window changed — stop, find the window again and re-run", action, env.Context.ProjectName, env.Context.ProjectUUID, b.projectUUID)
+		return withLocalActionDiagnosis(b.cfg, action, failureguide.WrapLocal(failureguide.LocalTargetMismatch, err))
 	}
 	if env.Context.DocumentType != "pcb" {
-		return fmt.Errorf("%s answered for a %q document, not a PCB; open the PCB (`easyeda doc open`) and re-run", action, env.Context.DocumentType)
+		err := fmt.Errorf("%s answered for a %q document, not a PCB; open the PCB (`easyeda doc open`) and re-run", action, env.Context.DocumentType)
+		return withLocalActionDiagnosis(b.cfg, action, failureguide.WrapLocal(failureguide.LocalTargetMismatch, err))
 	}
 	return nil
 }

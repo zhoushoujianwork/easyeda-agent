@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/daemon"
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/selfupdate"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/version"
 )
@@ -192,7 +193,13 @@ func newDaemonHealthCmd(cfg *appConfig, stdout, stderr io.Writer) *cobra.Command
 			}
 			printHealthChecklist(stderr, result.Checks)
 			if result.Found == nil {
-				return errActionFailed // daemon absent; response already printed
+				msg := fmt.Sprintf("no easyeda-agent daemon found on %s:%s", result.Host, result.Ports)
+				diag := failureguide.Diagnose(failureguide.Input{
+					Command:   "easyeda health",
+					LocalKind: failureguide.LocalDaemonUnavailable,
+					Message:   msg,
+				})
+				return withDiagnosis(fmt.Errorf("%s: %w", msg, errActionFailed), diag)
 			}
 			return nil
 		},

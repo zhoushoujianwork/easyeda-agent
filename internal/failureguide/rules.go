@@ -34,6 +34,7 @@ var rules = []rule{
 	ruleDaemonUnavailable,
 	ruleDecodeError,
 	ruleLocalGuard,
+	ruleLocalTargetMismatch,
 	ruleLocalInput,
 	rulePostcondition,
 	rulePrimitiveNotFound,
@@ -205,9 +206,6 @@ func ruleNoConnector(in Input) (*protocol.Diagnosis, bool) {
 		return nil, false
 	}
 	ev := []protocol.DiagnosisEvidence{rawEvidence(in)}
-	if in.Message != "" {
-		ev = append(ev, evidence("routing", "daemon 没有找到可路由的已连接窗口"))
-	}
 	return &protocol.Diagnosis{
 		RuleID:   "target.no-connector",
 		Category: protocol.DiagnosisCategoryEnvironment,
@@ -346,7 +344,7 @@ func ruleHostAPIUnsupported(in Input) (*protocol.Diagnosis, bool) {
 		Cause: protocol.DiagnosisCause{
 			Summary:    "当前 EasyEDA 宿主不支持该动作所需的接口或参数",
 			Confidence: protocol.DiagnosisConfidenceConfirmed,
-			Evidence:   []protocol.DiagnosisEvidence{rawEvidence(in)},
+			Evidence:   []protocol.DiagnosisEvidence{fullErrorEvidence(in)},
 			Limits:     "错误信息不证明其他宿主版本或其他动作也不可用。",
 		},
 		NextActions: []protocol.NextAction{
@@ -382,7 +380,7 @@ func ruleResponseWindowMismatch(in Input) (*protocol.Diagnosis, bool) {
 		Cause: protocol.DiagnosisCause{
 			Summary:    "连接器回包携带的窗口身份与 daemon 路由的窗口不一致，本次响应不可信",
 			Confidence: protocol.DiagnosisConfidenceConfirmed,
-			Evidence:   []protocol.DiagnosisEvidence{rawEvidence(in)},
+			Evidence:   []protocol.DiagnosisEvidence{fullErrorEvidence(in)},
 			Limits:     "不能证明动作实际落在哪个窗口，也不能证明没有落地。",
 		},
 		NextActions: next,
@@ -415,7 +413,7 @@ func ruleDispatchFailed(in Input) (*protocol.Diagnosis, bool) {
 }
 
 func transportDiagnosis(in Input, ruleID, causeSummary, limits string) *protocol.Diagnosis {
-	ev := []protocol.DiagnosisEvidence{rawEvidence(in)}
+	ev := []protocol.DiagnosisEvidence{fullErrorEvidence(in)}
 	if in.LocalKind == "" && in.HTTPStatus != 0 {
 		ev = append(ev, evidence("http_status", fmt.Sprintf("daemon 返回 HTTP %d", in.HTTPStatus)))
 	}
@@ -474,7 +472,7 @@ func rulePreconditionRefused(in Input) (*protocol.Diagnosis, bool) {
 		Cause: protocol.DiagnosisCause{
 			Summary:    "请求在写入前被前置条件检查拒绝；本次动作没有执行",
 			Confidence: protocol.DiagnosisConfidenceConfirmed,
-			Evidence:   []protocol.DiagnosisEvidence{rawEvidence(in)},
+			Evidence:   []protocol.DiagnosisEvidence{fullErrorEvidence(in)},
 			Limits:     "具体是哪条前置条件不满足，需要以 `error.detail` 或新鲜回读为准。",
 		},
 		NextActions: []protocol.NextAction{
@@ -501,7 +499,7 @@ func ruleInvalidRequest(in Input) (*protocol.Diagnosis, bool) {
 		Cause: protocol.DiagnosisCause{
 			Summary:    "请求缺少必填字段、格式不合法或字段类型不符合要求；动作没有执行",
 			Confidence: protocol.DiagnosisConfidenceConfirmed,
-			Evidence:   []protocol.DiagnosisEvidence{rawEvidence(in)},
+			Evidence:   []protocol.DiagnosisEvidence{fullErrorEvidence(in)},
 			Limits:     "错误信息未列出的其他字段仍可能不合法。",
 		},
 		NextActions: []protocol.NextAction{
@@ -522,7 +520,7 @@ func ruleSchematicGeometryInvalid(in Input) (*protocol.Diagnosis, bool) {
 		Cause: protocol.DiagnosisCause{
 			Summary:    "候选几何没有通过原理图几何守卫，写入在发送前被拒绝（具体规则和对象在 `error.detail` 中）",
 			Confidence: protocol.DiagnosisConfidenceConfirmed,
-			Evidence:   []protocol.DiagnosisEvidence{rawEvidence(in)},
+			Evidence:   []protocol.DiagnosisEvidence{fullErrorEvidence(in)},
 			Limits:     "该回执只说明候选几何违反已启用的守卫规则，不证明目标布局在几何上无解。",
 		},
 		NextActions: []protocol.NextAction{
@@ -649,6 +647,33 @@ func ruleLocalGuard(in Input) (*protocol.Diagnosis, bool) {
 			"错误信息要求用户授权、确认设计/布局变更，或无法自行满足守卫条件",
 			"按正常确认流程决定是否授权该动作及其范围；是否授权不由本诊断决定。",
 			"获得正常授权或完成修正后重试，并核对回执与回读。",
+		),
+	}, true
+}
+
+func ruleLocalTargetMismatch(in Input) (*protocol.Diagnosis, bool) {
+	if in.LocalKind != LocalTargetMismatch {
+		return nil, false
+	}
+	return &protocol.Diagnosis{
+		RuleID:   "target.response-target-mismatch",
+		Category: protocol.DiagnosisCategoryTarget,
+		Cause: protocol.DiagnosisCause{
+			Summary:    "动作回包中的工程或文档身份与预期目标不一致；窗口可能已切换，或目标参数与当前窗口不符",
+			Confidence: protocol.DiagnosisConfidenceConfirmed,
+			Evidence:   []protocol.DiagnosisEvidence{rawEvidence(in)},
+			Limits:     "回包身份不符说明不能继续沿用该结果做写入，但不能证明窗口切换的原因。",
+		},
+		NextActions: []protocol.NextAction{
+			readAction("核对当前窗口的工程、前台文档和窗口 ID，确认哪个窗口才是目标。", "easyeda health"),
+			retryAction("用核对后的目标参数重新运行原命令；不要沿用旧窗口或旧计划继续写入。",
+				"已根据 `easyeda health` 确认目标工程/窗口与回包身份一致后"),
+		},
+		Avoid: []string{"不要在工程或文档身份不一致时继续写入，也不要只换一个窗口 ID 重放旧计划。"},
+		HumanIntervention: conditionalHuman(
+			"无法确认哪个窗口属于目标工程，或窗口已经切换且目标文档不再打开",
+			"确认目标工程和窗口；必要时重新打开目标 PCB/页面，并固定新的窗口或项目目标。",
+			"重新运行 `easyeda health` 和原命令，核对回包身份后再继续。",
 		),
 	}, true
 }

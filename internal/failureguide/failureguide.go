@@ -22,6 +22,7 @@ const (
 	LocalPostcondition     = "postcondition"
 	LocalGuard             = "guard"
 	LocalInput             = "input"
+	LocalTargetMismatch    = "target_mismatch"
 	LocalApplyStep         = "apply_step"
 )
 
@@ -263,7 +264,33 @@ func requiredHuman(owner, actionText, resume string) protocol.HumanIntervention 
 	}
 }
 
+// rawEvidence is the compact basis shown for a known rule: code plus the first
+// factual clause of the message. Legacy messages often embed "next step" prose
+// after a semicolon/newline; that belongs to nextActions, not duplicated here.
+// Full raw error text still reaches the JSON error and the stderr raw line.
 func rawEvidence(in Input) protocol.DiagnosisEvidence {
+	code := strings.TrimSpace(in.Code)
+	msg := conciseErrorText(in.Message)
+	if msg == "" {
+		msg = conciseErrorText(in.Detail)
+	}
+	parts := make([]string, 0, 2)
+	if code != "" {
+		parts = append(parts, code)
+	}
+	if msg != "" {
+		parts = append(parts, msg)
+	}
+	text := strings.Join(parts, ": ")
+	if text == "" {
+		text = "未提供原始错误文本"
+	}
+	return evidence(errorSource(in), text)
+}
+
+// fullErrorEvidence keeps code, message and detail for rules that rely on the
+// detail (geometry rule/object, precondition reason, unknown fallback, etc.).
+func fullErrorEvidence(in Input) protocol.DiagnosisEvidence {
 	var parts []string
 	if strings.TrimSpace(in.Code) != "" {
 		parts = append(parts, in.Code)
@@ -278,15 +305,32 @@ func rawEvidence(in Input) protocol.DiagnosisEvidence {
 	if text == "" {
 		text = "未提供原始错误文本"
 	}
-	source := "error"
+	return evidence(errorSource(in), text)
+}
+
+func errorSource(in Input) string {
 	if in.LocalKind != "" {
-		source = "cli_error"
+		return "cli_error"
 	}
-	return evidence(source, text)
+	return "error"
+}
+
+// conciseErrorText keeps the first factual line/clause of a message, bounded
+// so a host stack trace or multi-line help text cannot bloat evidence.
+func conciseErrorText(text string) string {
+	s := strings.TrimSpace(text)
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	if i := strings.IndexAny(s, ";；"); i > 0 {
+		s = s[:i]
+	}
+	return clip(strings.TrimSpace(s), 240)
 }
 
 func hasEvidence(in Input) protocol.DiagnosisEvidence {
-	d := rawEvidence(in)
+	d := fullErrorEvidence(in)
 	if strings.TrimSpace(in.Code) == "" && strings.TrimSpace(in.Message) == "" && strings.TrimSpace(in.Detail) == "" {
 		d.Text = "没有可用的错误码或错误文本"
 	}

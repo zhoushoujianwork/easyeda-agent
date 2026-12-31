@@ -792,7 +792,7 @@ func (t *writeHealthTracker) annotateDegraded(req *protocol.Request, resp *proto
 			Command:             req.Command,
 			Action:              req.Action,
 			Mutates:             requestMutates(req),
-			Message:             warning,
+			Message:             fmt.Sprintf("%s returned ok=true but its own re-read proves the write did not fully land", req.Action),
 			Degraded:            true,
 			FakeSuccess:         true,
 			FailureRate:         h.FailureRate,

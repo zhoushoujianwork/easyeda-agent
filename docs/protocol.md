@@ -145,7 +145,7 @@ Action failure responses may carry an optional, additive top-level `diagnosis` o
 }
 ```
 
-See [失败诊断设计](failure-diagnosis-design.md) for categories, confidence levels, rule precedence and safety invariants.
+Consumers must validate `diagnosis` before rendering: only `schemaVersion: 1` with complete evidence, next actions and valid human-intervention rules may be presented. An unsupported version or invalid diagnosis is ignored and the consumer falls back to local classification or the raw error; the raw response stays untouched. See [失败诊断设计](failure-diagnosis-design.md) for categories, confidence levels, rule precedence and safety invariants.
 
 ## Artifact
 

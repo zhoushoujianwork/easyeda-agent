@@ -15,4 +15,5 @@
 - 诊断不会自动重试或修改工程。Agent 仍须遵守写入授权、先回读再补写、`save → doc reload → fresh readback` 等规则。
 - `pcb drc`、`pcb check`、布局/布线求解等命令正常结束但报告 `passed:false` 时，使用各自的 `findings`/`blockers`，不套用本失败诊断。
 - 人工步骤只涉及环境恢复、授权/确认、设计取舍或报告工具问题；不要用 GUI 改画布、`debug.exec_js` 或手工编辑工程文件来绕过 typed 流程。
-- 诊断字段为 `schemaVersion:1`；遇到未知版本或无法识别的字段时以原始 `error` 和本文件的安全原则为准，不猜测原因。
+- 诊断字段为 `schemaVersion:1`；CLI 会拒绝不合法或未知版本的 daemon 诊断并回退到本地规则/原始错误。Agent 遇到缺失、未知版本、缺少证据或与原始错误矛盾的内容时，同样以原始 `error` 和本文件的安全原则为准，不猜测原因。
+- 已知规则只把错误码和首个事实分句放进 `evidence`；旧消息里的“下一步”文字不会复制进来。需要完整上下文时看原始错误行或 JSON `error`。

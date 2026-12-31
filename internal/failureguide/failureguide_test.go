@@ -220,6 +220,13 @@ func TestRuleTable(t *testing.T) {
 			need: protocol.DiagnosisInterventionConditional,
 		},
 		{
+			name: "local target mismatch",
+			in: Input{Action: "pcb.line.list", LocalKind: LocalTargetMismatch,
+				Message: `pcb.line.list answered for project "other" (p2), not the expected --project-uuid p1`},
+			ruleID: "target.response-target-mismatch", category: protocol.DiagnosisCategoryTarget,
+			conf: protocol.DiagnosisConfidenceConfirmed, need: protocol.DiagnosisInterventionConditional,
+		},
+		{
 			name:     "local input",
 			in:       Input{LocalKind: LocalInput, Message: "unknown command \"wat\""},
 			ruleID:   "input.command-invalid",
@@ -389,6 +396,48 @@ func TestUnknownDiagnosisDoesNotInventCause(t *testing.T) {
 	if strings.Contains(strings.ToLower(d.Cause.Summary), "document") {
 		t.Fatalf("unknown must not guess: %q", d.Cause.Summary)
 	}
+}
+
+func evidenceText(d *protocol.Diagnosis) string {
+	var parts []string
+	for _, ev := range d.Cause.Evidence {
+		parts = append(parts, ev.Text)
+	}
+	return strings.Join(parts, " | ")
+}
+
+func TestKnownRulesKeepEvidenceConciseAndUnchangedForUnknown(t *testing.T) {
+	t.Run("queue blocked drops legacy next-step detail", func(t *testing.T) {
+		d := Diagnose(Input{Action: "schematic.wire.create", Mutates: true, Code: "CONNECTOR_QUEUE_BLOCKED",
+			Message: "queue blocked", Detail: "Next step: wait and retry", QueueBlocked: true, QueueBypassOK: true})
+		if got := strings.ToLower(evidenceText(d)); strings.Contains(got, "next step") {
+			t.Fatalf("legacy advice leaked into diagnosis evidence: %s", got)
+		}
+	})
+	t.Run("postcondition evidence cuts at first factual clause", func(t *testing.T) {
+		d := Diagnose(Input{Action: "pcb.save", Mutates: true, LocalKind: LocalPostcondition,
+			Message: "pcb.save: save was not confirmed (boolean saved:true required; saved=false, partial=false); preserve this response before retrying"})
+		got := evidenceText(d)
+		if !strings.Contains(got, "saved:true") || strings.Contains(got, "preserve") {
+			t.Fatalf("unexpected postcondition evidence: %s", got)
+		}
+	})
+	t.Run("detail-dependent geometry rule keeps detail", func(t *testing.T) {
+		d := Diagnose(Input{Action: "schematic.wire.create", Code: "SCHEMATIC_GEOMETRY_INVALID",
+			Message: "schematic geometry guard failed (preflight)", Detail: "pin-exit-direction (R3:2): pin 2 outward rotation 0 requires its first wire segment to leave outward"})
+		got := evidenceText(d)
+		if !strings.Contains(got, "pin-exit-direction") || !strings.Contains(got, "leave outward") {
+			t.Fatalf("geometry detail missing from evidence: %s", got)
+		}
+	})
+	t.Run("unknown keeps full detail as its only basis", func(t *testing.T) {
+		d := Diagnose(Input{Action: "pcb.components.list", Code: "EDA_CALL_FAILED",
+			Message: "Failed to read components", Detail: "Cannot read properties of null (reading 'map')"})
+		got := evidenceText(d)
+		if !strings.Contains(got, "EDA_CALL_FAILED") || !strings.Contains(got, "reading 'map'") {
+			t.Fatalf("unknown fallback dropped raw detail: %s", got)
+		}
+	})
 }
 
 func TestValidateRejectsUnsafeDiagnoses(t *testing.T) {

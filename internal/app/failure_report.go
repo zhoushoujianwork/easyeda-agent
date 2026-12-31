@@ -24,7 +24,7 @@ func (e *diagnosedError) Unwrap() error                         { return e.err }
 func (e *diagnosedError) FailureDiagnosis() *protocol.Diagnosis { return e.diagnosis }
 
 func withDiagnosis(err error, d *protocol.Diagnosis) error {
-	if err == nil || d == nil {
+	if err == nil || d == nil || failureguide.Validate(d) != nil {
 		return err
 	}
 	return &diagnosedError{err: err, diagnosis: d}
@@ -43,9 +43,19 @@ func diagnosisFromError(err error) (*protocol.Diagnosis, bool) {
 	return nil, false
 }
 
+// validatedSuppliedDiagnosis accepts a daemon-supplied diagnosis only when it
+// is a supported schema version and satisfies the safety invariants. Invalid or
+// future versions fall back to the local rule catalog instead of being rendered.
+func validatedSuppliedDiagnosis(d *protocol.Diagnosis) *protocol.Diagnosis {
+	if d == nil || failureguide.Validate(d) != nil {
+		return nil
+	}
+	return d
+}
+
 func actionDiagnosis(cfg *appConfig, action, code, message, detail string, supplied *protocol.Diagnosis) *protocol.Diagnosis {
-	if supplied != nil {
-		return supplied
+	if d := validatedSuppliedDiagnosis(supplied); d != nil {
+		return d
 	}
 	command := ""
 	if cfg != nil {
@@ -100,8 +110,8 @@ func withLocalActionDiagnosis(cfg *appConfig, action string, err error) error {
 }
 
 func postconditionDiagnosis(cfg *appConfig, action string, supplied *protocol.Diagnosis, err error) *protocol.Diagnosis {
-	if supplied != nil {
-		return supplied
+	if d := validatedSuppliedDiagnosis(supplied); d != nil {
+		return d
 	}
 	command := ""
 	if cfg != nil {

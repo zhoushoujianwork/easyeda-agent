@@ -3,6 +3,9 @@ package app
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +76,65 @@ func TestDaemonDiagnosisIsPreferredAndRendered(t *testing.T) {
 	}
 }
 
+func TestInvalidDaemonDiagnosisFallsBackToLocalRules(t *testing.T) {
+	bad := map[string]any{
+		"schemaVersion": 99,
+		"ruleId":        "future.invalid",
+		"category":      "environment",
+		"cause": map[string]any{
+			"summary":    "UNSUPPORTED FUTURE DIAGNOSIS",
+			"confidence": "confirmed",
+			"evidence":   []any{map[string]any{"source": "future", "text": "should not render"}},
+		},
+		"nextActions":       []any{map[string]any{"kind": "wait", "instruction": "wait"}},
+		"humanIntervention": map[string]any{"need": "none"},
+	}
+	bodyBytes, err := json.Marshal(map[string]any{
+		"ok":        false,
+		"error":     map[string]any{"code": "STALE_WINDOW", "message": `window "old" is not connected, but 1 connector window(s) ARE`},
+		"diagnosis": bad,
+	})
+	if err != nil {
+		t.Fatalf("marshal fixture: %v", err)
+	}
+	code, stdout, stderr := runWithDaemon(t, string(bodyBytes), "call", "schematic.components.list")
+	if code == 0 {
+		t.Fatalf("expected failure exit")
+	}
+	if !strings.Contains(stdout, "UNSUPPORTED FUTURE DIAGNOSIS") {
+		t.Fatalf("raw response should remain untouched on stdout: %s", stdout)
+	}
+	if strings.Contains(stderr, "UNSUPPORTED FUTURE DIAGNOSIS") {
+		t.Fatalf("invalid daemon diagnosis must not be rendered:\n%s", stderr)
+	}
+	for _, want := range []string{"最可能原因（已证实）", "windowId 已失效", "建议下一步", "人工介入点：条件触发"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("fallback stderr missing %q:\n%s", want, stderr)
+		}
+	}
+
+	t.Run("unsafe v1 diagnosis rejected", func(t *testing.T) {
+		invalid := &protocol.Diagnosis{
+			SchemaVersion: protocol.DiagnosisSchemaVersion,
+			RuleID:        "bad.required-retry",
+			Category:      protocol.DiagnosisCategoryEnvironment,
+			Cause: protocol.DiagnosisCause{
+				Summary: "unsafe", Confidence: protocol.DiagnosisConfidenceConfirmed,
+				Evidence: []protocol.DiagnosisEvidence{{Source: "test", Text: "test"}},
+			},
+			NextActions:       []protocol.NextAction{{Kind: protocol.DiagnosisActionRetry, Instruction: "retry", When: "now"}},
+			HumanIntervention: protocol.HumanIntervention{Need: protocol.DiagnosisInterventionRequired, Owner: protocol.DiagnosisOwnerUser, Action: "do", Resume: "resume"},
+		}
+		d := actionDiagnosis(nil, "pcb.components.list", "STALE_WINDOW", "window old is not connected", "", invalid)
+		if d == nil || d.RuleID != "target.stale-window" {
+			t.Fatalf("invalid supplied diagnosis was not replaced by local fallback: %+v", d)
+		}
+		if err := failureguide.Validate(d); err != nil {
+			t.Fatalf("fallback diagnosis invalid: %v", err)
+		}
+	})
+}
+
 func TestPostconditionFailureGetsVerificationDiagnosis(t *testing.T) {
 	cfg, cleanup := errorDaemon(t, `{"ok":true,"result":{"saved":false,"partial":false}}`)
 	defer cleanup()
@@ -101,6 +163,108 @@ func TestPostconditionFailureGetsVerificationDiagnosis(t *testing.T) {
 	}
 	if len(d.Cause.Evidence) == 0 || !strings.Contains(d.Cause.Evidence[0].Text, "saved:true") {
 		t.Fatalf("expected save criterion evidence, got %+v", d.Cause.Evidence)
+	}
+}
+
+func TestPlanApplyTargetMismatchCarriesDiagnosis(t *testing.T) {
+	b := &planApplyLive{cfg: &appConfig{command: "easyeda pcb plan-apply"}, projectUUID: "project-a"}
+	env := &planApplyEnvelope{}
+	env.Context.ProjectUUID = "project-b"
+	env.Context.ProjectName = "other"
+	env.Context.DocumentType = "pcb"
+	err := b.checkTarget(env, "pcb.line.list")
+	if err == nil {
+		t.Fatal("expected target mismatch error")
+	}
+	d, ok := diagnosisFromError(err)
+	if !ok || d == nil {
+		t.Fatalf("checkTarget error lacks diagnosis: %v", err)
+	}
+	if d.RuleID != "target.response-target-mismatch" {
+		t.Fatalf("rule = %q, want target.response-target-mismatch", d.RuleID)
+	}
+	if err := failureguide.Validate(d); err != nil {
+		t.Fatalf("invalid diagnosis: %v", err)
+	}
+}
+
+func TestPrimDeleteFailureCarriesVerificationDiagnosis(t *testing.T) {
+	cases := []struct {
+		name   string
+		result map[string]any
+	}{
+		{"unverified", map[string]any{"verified": false, "partial": true}},
+		{"survivors", map[string]any{"verified": true, "partial": true, "survivedTotal": float64(2)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res := &actionResult{Result: tc.result}
+			var stderr bytes.Buffer
+			err := failOnSurvivingPrimitives(res, &stderr)
+			if err == nil {
+				t.Fatal("expected failure")
+			}
+			if !errors.Is(err, errActionFailed) {
+				t.Fatalf("lost errActionFailed sentinel: %v", err)
+			}
+			d, ok := diagnosisFromError(err)
+			if !ok || d == nil {
+				t.Fatalf("error lacks diagnosis: %v", err)
+			}
+			if d.RuleID != "verification.postcondition-failed" {
+				t.Fatalf("rule = %q, want verification.postcondition-failed", d.RuleID)
+			}
+			if err := failureguide.Validate(d); err != nil {
+				t.Fatalf("invalid diagnosis: %v", err)
+			}
+			for _, a := range d.NextActions {
+				if a.Kind == protocol.DiagnosisActionRetry {
+					t.Fatalf("partial/unverified delete must not retry: %+v", d.NextActions)
+				}
+			}
+		})
+	}
+}
+
+func TestApiUnknownNamespaceCarriesInputDiagnosis(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"api", "show", "eda.definitely_not_a_namespace"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatal("expected failure")
+	}
+	text := stderr.String()
+	for _, want := range []string{"no namespace", "最可能原因（已证实）", "人工介入点：不需要"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("stderr missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestHealthWithoutDaemonCarriesDaemonUnavailableDiagnosis(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	ports := fmt.Sprintf("%d-%d", port, port)
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--host", "127.0.0.1", "--ports", ports, "health"}, &stdout, &stderr)
+	if code == 0 {
+		t.Fatalf("expected health failure without daemon; stdout=%s stderr=%s", stdout.String(), stderr.String())
+	}
+	text := stderr.String()
+	for _, want := range []string{
+		"没有发现可用的 easyeda-agent daemon",
+		"最可能原因（已证实）",
+		"建议下一步：",
+		"人工介入点：条件触发",
+		"easyeda health",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("stderr missing %q:\n%s", want, text)
+		}
 	}
 }
 
