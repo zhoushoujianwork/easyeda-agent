@@ -76,16 +76,26 @@ func copperChain(b *board.Board, net string, r route.Rules) []joint {
 }
 
 type splice struct {
-	ends []joint
-	keep route.PlanNet
+	ends     []joint // 不含真实焊盘，只记录保留铜上的切点
+	padFirst bool    // 单切点时，窗口内是否为原链的起点
+	keep     route.PlanNet
 }
 
 // 沿旧线寻找落在网格上的切点，不吸附或平移原铜。只替换进入窗口的连续一段。
 func cutChain(path []joint, p *route.Problem, center geom.Pt, radius float64) (splice, bool) {
 	var s splice
 	inside := func(a joint) bool { return math.Hypot(a.x-center.X, a.y-center.Y) <= radius }
-	if len(path) < 2 || inside(path[0]) || inside(path[len(path)-1]) {
+	if len(path) < 2 {
 		return s, false
+	}
+	start, end := inside(path[0]), inside(path[len(path)-1])
+	if start && end {
+		return s, false
+	}
+	want := 2
+	if start || end {
+		want = 1
+		s.padFirst = start
 	}
 	for i, a := range path[:len(path)-1] {
 		z := path[i+1]
@@ -113,7 +123,7 @@ func cutChain(path []joint, p *route.Problem, center geom.Pt, radius float64) (s
 			s.keep.Lines = append(s.keep.Lines, route.Line{Layer: start.layer, X1: start.x, Y1: start.y, X2: anchor.x, Y2: anchor.y})
 		}
 	}
-	return s, len(s.ends) == 2
+	return s, len(s.ends) == want
 }
 
 // 求直线进入圆形窗口的交点，再沿原线向外取第一个网格点。
@@ -169,13 +179,14 @@ func probeSplice(full, base *board.Board, requests, trial []NetSpec, grid *route
 	if math.IsInf(best, 1) {
 		return Result{}
 	}
-	for _, scale := range []float64{2, 3, 4} {
+	// 折返线可能在大窗口内多次进出。最后只为单端尝试更小的窗口。
+	for _, scale := range []float64{2, 3, 4, 1} {
 		if !time.Now().Before(deadline) {
 			break
 		}
 		radius := scale * (grid.Rules.ViaD + grid.Rules.Clr)
 		cut, ok := cutChain(path, grid, center, radius)
-		if !ok {
+		if !ok || (scale == 1 && len(cut.ends) != 1) {
 			continue
 		}
 		work := base.Clone()
@@ -239,17 +250,32 @@ func (cut splice) reachable(p *route.Problem) bool {
 			return false
 		}
 	}
-	p.Nets[2].Pads = nil
+	// copperChain 和 Build 均按 PadsOf 顺序处理。若网格丢掉了不可达
+	// 焊盘，就不能再按位置选端点。保留真实焊盘的所有入口和层掩码。
+	original := p.Nets[2].Pads
+	var pads []route.PadCells
+	if len(cut.ends) == 1 {
+		if len(original) != 2 {
+			return false
+		}
+		if cut.padFirst {
+			pads = append(pads, original[0])
+		}
+	}
 	for _, a := range cut.ends {
 		c := p.Cell(a.x, a.y)
 		if v := p.St[a.layer][c]; v != 0 && v != 3 {
 			return false
 		}
-		p.Nets[2].Pads = append(p.Nets[2].Pads, route.PadCells{Virtual: true, X: a.x, Y: a.y, Cells: []int32{c}, Masks: []uint8{1 << a.layer}})
+		pads = append(pads, route.PadCells{Virtual: true, X: a.x, Y: a.y, Cells: []int32{c}, Masks: []uint8{1 << a.layer}})
 	}
-	if len(p.Nets[2].Pads) != 2 {
+	if len(cut.ends) == 1 && !cut.padFirst {
+		pads = append(pads, original[1])
+	}
+	if len(pads) != 2 {
 		return false
 	}
+	p.Nets[2].Pads = pads
 	blocked := route.BlockedPairs(p)
 	return !blocked[0] && !blocked[1] && !blocked[2]
 }

@@ -105,7 +105,7 @@ func checkedPlans(b *board.Board, requests []NetSpec, plans []route.PlanNet, st 
 	return r
 }
 
-// 仅试拆名单中第二条可动旧线。若无法释放足够的换层空间，回到普通邻域搜索。
+// 先试拆名单中第二条可动旧线，共用窄口时再定向试拆一条。若无法释放足够的换层空间，回到普通邻域搜索。
 func probeDetour(full *board.Board, requests []NetSpec, target, extra NetSpec, near []string, opt Options, costs [route.NL]float64, limits check.Limits, deadline time.Time, log func(string, ...any)) Result {
 	if !full.DualLayer {
 		return Result{}
@@ -137,6 +137,12 @@ func probeDetour(full *board.Board, requests []NetSpec, target, extra NetSpec, n
 			blocked := route.BlockedPairs(p)
 			if blocked[0] || blocked[1] || blocked[2] || !time.Now().Before(deadline) {
 				continue
+			}
+			if variant == 0 && len(near) > 1 {
+				extraResult := probeChannel(full, b, requests, trial, near, opt, costs, limits, time.Now().Add(time.Until(deadline)/3), log)
+				if len(extraResult.Gained) > 0 {
+					return extraResult
+				}
 			}
 			local := probeSplice(full, b, requests, trial, p, variant, costs, limits, time.Now().Add(time.Until(deadline)/2), log)
 			if len(local.Gained) > 0 || !time.Now().Before(deadline) {

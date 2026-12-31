@@ -6,7 +6,7 @@ import { describeThrown, requireString } from './util';
 
 type Payload = Record<string, unknown>;
 type DocumentType = 'schematic' | 'pcb';
-type Comparison = 'exact' | 'dochead-volatile-v1';
+type Comparison = 'pcb-dochead-v1' | 'exact' | 'dochead-volatile-v1';
 interface Target { projectUuid: string; documentUuid: string; documentType: DocumentType }
 interface VolatileFields { client: string; updateTime: number; version: string }
 interface SourceComparison { projection: string; volatile?: VolatileFields }
@@ -107,6 +107,11 @@ function comparisonOf(payload: Payload): Comparison {
  * are replaced for comparison; the complete fresh source is still written. */
 function compareSource(source: string, target: Target, comparison: Comparison): SourceComparison {
 	if (comparison === 'exact') return { projection: source };
+	if (comparison === 'pcb-dochead-v1') {
+		if (target.documentType !== 'pcb' || !source.startsWith('{"type":"DOCHEAD"}||{"docType":"PCB",')) refuse('Expected PCB DOCHEAD.');
+		const result = compareSource(source.replace('"PCB"', '"SCH_PAGE"'), { ...target, documentType: 'schematic' }, 'dochead-volatile-v1');
+		return { ...result, projection: result.projection.replace('"SCH_PAGE"', '"PCB"') };
+	}
 	if (target.documentType !== 'schematic') refuse('dochead-volatile-v1 supports only schematic documents.');
 	const header = /^(\{"type":"DOCHEAD"\}\|\|\{"docType":"SCH_PAGE","client":")([0-9a-f]{16})(","uuid":")([0-9a-f]{16})(","updateTime":)([0-9]{13})(,"version":")([0-9]{13})(","editVersion":"[0-9]+\.[0-9]+\.[0-9]+"\}\|)(\r?\n)/.exec(source);
 	if (!header) refuse('Document source does not match the narrow dochead-volatile-v1 header byte grammar.');
@@ -166,19 +171,20 @@ async function writeOnce(readable: SourceManager & Required<Pick<SourceManager, 
 /** Write one earlier snapshot of the same schematic page back, once. Unlike the
  * roundtrip probe the setter receives the caller's snapshot, so the page must
  * first equal the caller's `expected` snapshot: edits nobody recorded are never
- * overwritten. Both comparisons use dochead-volatile-v1, which is schematic
- * only; the PCB setter has no live evidence. The returned beforeSource is the
+ * overwritten. PCB requires explicit opt-in and the same narrow grammar with PCB
+ * header; the PCB setter has no live evidence. The returned beforeSource is the
  * only way back, so the caller must keep it. */
 export async function documentSourceRestore(payload: Payload): Promise<ActionResult> {
-	fields(payload, ['projectUuid', 'documentUuid', 'snapshot', 'expected', 'dryRun'], 'document source restore');
+	fields(payload, ['projectUuid', 'documentUuid', 'snapshot', 'expected', 'dryRun', 'pcb'], 'document source restore');
 	if (payload.dryRun !== undefined && typeof payload.dryRun !== 'boolean') refuse('dryRun must be a boolean.');
-	const comparison: Comparison = 'dochead-volatile-v1';
+	if (payload.pcb !== undefined && payload.pcb !== true) refuse('pcb must be true or omitted.');
+	const comparison: Comparison = payload.pcb ? 'pcb-dochead-v1' : 'dochead-volatile-v1';
 	const requested = targetRequest(payload);
 	const snapshot = snapshotOf(payload, requested);
 	const expected = snapshotOf(payload, requested, 'expected');
 	const snapshotComparison = compareSource(snapshot.source, snapshot, comparison);
 	const expectedComparison = compareSource(expected.source, expected, comparison);
-	const target = await contextFor(requested, 'schematic');
+	const target = await contextFor(requested, payload.pcb ? 'pcb' : 'schematic');
 	const { manager, availability } = sourceManager();
 	const readable = requireGetter(manager);
 	if (typeof readable.setDocumentSource !== 'function') {
