@@ -110,3 +110,34 @@ func TestCircleCornersDoNotBlockOrConnect(t *testing.T) {
 		t.Fatal("missed contact")
 	}
 }
+
+func TestOriginalCopperPreservesGroupsPerLayer(t *testing.T) {
+	b := &board.Board{MaxX: 200, MaxY: 200, Outline: []geom.Pt{{X: 0, Y: 0}, {X: 200, Y: 0}, {X: 200, Y: 200}, {X: 0, Y: 200}},
+		Planes: []board.Plane{{Layer: 0, Net: "GND"}, {Layer: 1, Net: "GND"}},
+		Segs:   []board.Seg{{Net: "SIG", X1: 70, X2: 70, Y2: 200, W: 6}, {Net: "FIXED", X1: 30, X2: 40, Y1: 30, Y2: 30, W: 6}},
+		Vias:   []board.Via{{Net: "SIG", X: 70, Y: 35, D: 20}, {Net: "GND", X: 40, Y: 100, D: 24}, {Net: "GND", X: 100, Y: 100, D: 24}, {Net: "GND", X: 160, Y: 100, D: 24}}}
+	opts := DefaultOptions().WithOriginalCopper(b)
+	b.Strip(map[string]bool{"SIG": true})
+	old := []route.PlanNet{{Net: "SIG", Width: 6, Lines: []route.Line{{X1: 70, X2: 70, Y2: 200}}}}
+	if got := DetachmentCounter(b, DefaultOptions())(old); got != 1 {
+		t.Fatal(got)
+	}
+	count := DetachmentCounter(b, opts)
+	if got := Analyze(b, nil, opts)[0]; got.Pieces != 1 {
+		t.Fatalf("old copper leaked into candidate: %+v", got)
+	}
+	for _, tc := range []struct {
+		x           float64
+		layer, want int
+	}{{70, 0, 0}, {130, 0, 1}, {70, 1, 1}, {70, 0, 0}} {
+		old[0].Lines[0] = route.Line{X1: tc.x, X2: tc.x, Y2: 200, Layer: tc.layer}
+		reports := Analyze(b, old, opts)
+		if got := count(old); got != tc.want || len(reports[tc.layer].Detached) != tc.want {
+			t.Fatalf("%+v: count=%d reports=%+v", tc, got, reports)
+		}
+	}
+	b.Vias = b.Vias[:2]
+	if got := DetachmentCounter(b, opts)(old); got != 1 {
+		t.Fatalf("changed plane terminals should use working board: %d", got)
+	}
+}
