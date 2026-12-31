@@ -134,3 +134,7 @@ Web 4.1.60 非空 PCB 的只读样例返回 89 个 COMPONENT、242 个 PAD_NET�
 这不是包含全部封装库的工程包。PAD_NET 可复核焊盘身份和网名，不能据它推导铜形状、
 尺寸或钻孔。getter 成功、网表相等与几何采集完整分别报告；需要封装依赖时先通过
 typed 库读取采集并核对实际实例，缺少依赖保持 unknown，不由截图或源码中的空库存补签。
+
+### PCB 快照恢复（实验性，待现场验证）
+
+仅在用户明确确认目标板及覆盖范围后，先用 `easyeda doc source restore --pcb --window W --to backup.json --expected now.json --out check.json --dry-run` 预检。保留当前快照，正式执行去掉 dry-run 并换新输出文件。仅接受与原理图同结构、docType 为 PCB 的单一 DOCHEAD，绑定相同工程和板。旧连接器、格式差异、版本漂移均停止。写后另行保存、重载并回读核对，失败勿自动重试。

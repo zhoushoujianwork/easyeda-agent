@@ -615,3 +615,17 @@ func TestDocumentSourceRestoreEvidenceIsRederivedFromOriginalStrings(t *testing.
 		t.Fatal("accepted missing evidence")
 	}
 }
+
+func TestPCBRestoreComparison(t *testing.T) {
+	target := documentSourceTarget{"p", "0123456789abcdef", "pcb"}
+	source := restoreSource("aaaaaaaaaaaaaaaa", "1791126900000", "layers")
+	pcb := strings.Replace(source, "SCH_PAGE", "PCB", 1)
+	if _, _, err := documentSourceComparison(pcb, target, restoreComparison(target)); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{source, strings.Replace(pcb, target.DocumentUUID, "aaaaaaaaaaaaaaaa", 1), pcb + "DOCHEAD"} {
+		if _, _, err := documentSourceComparison(bad, target, restoreComparison(target)); err == nil {
+			t.Fatal("accepted invalid PCB")
+		}
+	}
+}

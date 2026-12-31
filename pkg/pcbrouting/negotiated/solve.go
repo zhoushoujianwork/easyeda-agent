@@ -154,6 +154,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 	start := time.Now()
 	final := start.Add(opt.Budget)
 	timedOut := false
+	limits := check.Limits{Clr: opt.Rules.Clr, ClrTT: opt.Rules.ClrTT, Edge: opt.Rules.Edge, ViaD: opt.Rules.ViaD, Plane: &po, MinWidth: opt.Classes.WidthFor}
 	// attempt routes specs on b (already stripped of them) until deadline
 	attempt := func(b *board.Board, specs []NetSpec, deadline time.Time) []route.PlanNet {
 		pristine := b.Clone()
@@ -229,6 +230,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 			}
 			type res struct {
 				outs []route.NetOut
+				cut  []route.PlanNet
 				st   route.Stats
 			}
 			results := make([]res, opt.Seeds)
@@ -238,10 +240,26 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 				go func(i int) {
 					defer wg.Done()
 					o := route.Options{Blocked: blocked, Iters: 35, RipRounds: 60, Seed: int64(i), Margin: 0, Deadline: stageEnd, LayerCost: layerCost}
+					var cut []route.PlanNet
 					if planes != 0 { // nets that cut a plane lose the plane layers while the rest can still make room
 						o.BanLayers = planes
 						o.AuditLayers = func(outs []route.NetOut) map[string]uint8 {
-							return plane.CulpritLayers(b, route.ToPlan(p, outs), po, o.Log)
+							plans := route.ToPlan(p, outs)
+							masks := plane.CulpritLayers(b, plans, po, o.Log)
+							// Keep the first complete signal solution for a local plane retry.
+							if len(masks) > 0 && cut == nil && len(plans) <= 4 && len(fans) == 0 && len(joins) == 0 {
+								complete := true
+								for _, pn := range plans {
+									if pn.Failed {
+										complete = false
+										break
+									}
+								}
+								if complete {
+									cut = plans
+								}
+							}
+							return masks
 						}
 					}
 					if opt.Log != nil {
@@ -250,7 +268,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 						}
 					}
 					outs, st := route.Solve(p, o)
-					results[i] = res{outs, st}
+					results[i] = res{outs: outs, st: st, cut: cut}
 				}(i)
 			}
 			wg.Wait()
@@ -262,6 +280,12 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 			}
 			timedOut = timedOut || results[best].st.TimedOut
 			plans := route.ToPlan(p, results[best].outs)
+			if results[best].st.Unrouted > 0 {
+				if q := retryPlane(b, results[best].cut, rules, layerCost, limits, stageEnd, log); q != nil {
+					plans = q
+					results[best].st.Unrouted = 0
+				}
+			}
 			for _, pn := range plans { // freeze this level for the next ones
 				if pn.Failed {
 					continue
@@ -298,7 +322,7 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 	for _, n := range opt.Movable {
 		movable[n] = true
 	}
-	limits := check.Limits{Clr: opt.Rules.Clr, ClrTT: opt.Rules.ClrTT, Edge: opt.Rules.Edge, ViaD: opt.Rules.ViaD, Plane: &po, MinWidth: opt.Classes.WidthFor}
+
 	var best Result
 	rejected := map[string]bool{}
 	// Every attempt starts from the original board. Never let a failed
@@ -376,9 +400,15 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 		// A detour can depend on copper outside the pad bounding box.
 		// Probe only allowlisted signals, with nearby ones first.
 		if round == 0 && len(best.Gained) == 0 && len(fans) == 0 && uniformStage(specs) && (len(specs) > 1 || len(movable) > 1 || len(add) == 0) {
+			if candidate := probeAlternatives(full, specs, add, opt, layerCost, limits, time.Now().Add(time.Until(final)*4/5), log); len(candidate.Gained) > 0 {
+				best = extendGroup(full, specs, candidate, opt, layerCost, limits, time.Now().Add(time.Until(final)/2), log)
+				if len(best.Failed) == 0 {
+					break
+				}
+			}
 			stop := time.Now().Add(time.Until(final) / 3)
 			for _, n := range blockerOrder(add, movable) {
-				if !time.Now().Before(stop) {
+				if len(best.Gained) > 0 || !time.Now().Before(stop) {
 					break
 				}
 				extra := movableSpec(full, n, opt)
