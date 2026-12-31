@@ -4546,7 +4546,46 @@ Risk grade (always reported; existing passed/--strict semantics unchanged):
     save -> doc reload -> easyeda pcb drc --json > drc.json
          -> easyeda pcb check --json --drc-evidence drc.json
   A non-zero exit from 'pcb drc --json' still writes drc.json; do not use
-  '&&' to chain the two commands, otherwise the failed-DRC risk report is skipped.`,
+  '&&' to chain the two commands, otherwise the failed-DRC risk report is skipped.
+
+Delivery conclusion (always reported as top-level 'delivery', version:1;
+  additive to riskGrade; existing passed/incomplete/--strict semantics unchanged):
+  - delivery.confidence: {level, basis, reason}. level is high|medium|low
+    (text prints HIGH/MEDIUM/LOW) and states how sufficient the evidence for
+    the delivery conclusion is, not product reliability. high requires L3
+    issued AND routing=pass; medium requires L1/L2 pass while L3 is not issued
+    or routing=not_provided (routing=not_provided always caps at medium); any
+    other state is low. basis always lists L1=.., L2=.., L3=.., routing=.. .
+  - delivery.residualRisks: always an array (never null), deduplicated by key;
+    each item has key, source, category (blocker|finding|coverage_gap|boundary),
+    severity (blocking|high|medium|low|info), count, summary, sourceRefs (the
+    report field paths this item came from, not quantified evidence), status=open
+    and optional confidence/suggestion. Grouped finding items also carry
+    members: up to 8 {summary, evidence, suggestion} entries preserving each
+    finding's message/affected scope and an excerpt of its quantified evidence
+    (count remains the full group size). confidence on a grouped item is the
+    lowest member finding confidence (preSim or DFM judgment basis), not the
+    whole-delivery confidence. Items retain: all riskGrade blockers grouped by
+    source+code; routing=not_provided as an unverified coverage gap;
+    medium/low preSim.findings grouped by type+severity (high is covered by the
+    blocker); DFM WARN/INFO findings grouped by level+type (WARN -> medium,
+    INFO -> info; ERROR is covered by DFM_ERROR_FINDINGS, whose summary keeps
+    the omitted count); dynamic preSim.limitations and report limitations
+    deduplicated across both sources and skipping entries already contained in
+    a blocker message; and the mandatory BOUNDARY:scope item carrying the
+    verbatim disclaimer "未做完整 SI/PI/热仿真、未做实物验证". The
+    PRESIM_HIGH_RISK blocker summary includes high finding types and affected
+    objects, carries up to 8 high-finding members, sets count to the high
+    finding count, adds preSim.findings to sourceRefs, and is synthesized if a
+    hand-built grade omits it. Member evidence prefers measured numeric values
+    before descriptive metadata and keeps at most 6 excerpt entries. accepted
+    features are never waived automatically. Sorted by severity (blocking >
+    high > medium > low > info) then key, with BOUNDARY:scope always last.
+  - Text output prints "Delivery confidence: ..." and "Residual risks (N): ..."
+    right after the three Risk grade lines, before limitations and findings.
+    Grouped items with multiple members print member summaries; suggestion
+    lines render only for blocker/finding items (generic coverage-gap/boundary
+    suggestions stay in JSON).`,
 			Args: cobra.NoArgs,
 			Example: `  easyeda pcb check
   easyeda pcb check --json

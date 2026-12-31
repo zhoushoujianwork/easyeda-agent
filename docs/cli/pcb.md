@@ -112,7 +112,7 @@ PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令�
 |---|---|---|
 | 叠层 | `pcb stackup` | 2–32 铜层 + 内层类型(信号↔内电层) |
 | 规则 | `pcb drc-rules` / `drc-rules-set --from` / `net-class list/create` / `net-classes` | 完整规则与真实 EasyEDA 网络类可写入、回读和失败回滚；复数 `net-classes` 是路由器的启发式线宽表，不能冒充持久化网络类 |
-| 检查 | `pcb drc` / `pcb check` / `pcb dfm` / `pcb net-path` | 官方 DRC + 重建的逐项检查（`pcb check` 默认附独立 advisory 仿真前启发式层：默认仅高/中置信度声明约束+配置/块信号 `netDeclarations`+真实铺铜填充宽度感知覆盖几何；`--pre-sim-all` 加低置信度名称启发式；含 source/confidence/evidence/suggestion，不影响 `passed`/`--strict`） + 嘉立创下单前 PCB/SMT 工艺 DFM 体检（支持 `--from` 离线快照或实时板级回读，`--material`/`--smt`/`--same-net-pad-spacing`，缺测报 `unknown`/`incomplete`） + 指定焊盘间的只读铜路径证据；dangling pad anchor 按 shape/rotation，legacy 尺寸只用保守几何并在 `limitations` 说明(报错带 `[规范 §N]` 指向手册章节)；终检按同一最终 `save → doc reload` 版本报告 `riskGrade`（L1 DRC 通过 / L2 启发式与预仿真风险通过 / L3 可打样建议），固定顺序为 `pcb drc --json > drc.json`（有违规时非零退出仍写出文件，勿用 `&&` 短路）`→ pcb check --json --drc-evidence drc.json`，`--drc-evidence` 严格校验证据格式/目标且不改变既有 `passed`/`--strict` 语义；报告模板见 [design-flow.md](../../.agents/skills/easyeda-agent/references/design-flow.md#风险分级l1--l2--l3固定流程与完成报告模板) |
+| 检查 | `pcb drc` / `pcb check` / `pcb dfm` / `pcb net-path` | 官方 DRC + 重建的逐项检查（`pcb check` 默认附独立 advisory 仿真前启发式层：默认仅高/中置信度声明约束+配置/块信号 `netDeclarations`+真实铺铜填充宽度感知覆盖几何；`--pre-sim-all` 加低置信度名称启发式；含 source/confidence/evidence/suggestion，不影响 `passed`/`--strict`） + 嘉立创下单前 PCB/SMT 工艺 DFM 体检（支持 `--from` 离线快照或实时板级回读，`--material`/`--smt`/`--same-net-pad-spacing`，缺测报 `unknown`/`incomplete`） + 指定焊盘间的只读铜路径证据；dangling pad anchor 按 shape/rotation，legacy 尺寸只用保守几何并在 `limitations` 说明(报错带 `[规范 §N]` 指向手册章节)；终检按同一最终 `save → doc reload` 版本报告 `riskGrade`（L1 DRC 通过 / L2 启发式与预仿真风险通过 / L3 可打样建议）与顶层 `delivery`（`version:1`：`confidence` 证据充分度 + `residualRisks` 去重清单；`routing == not_provided` 时置信度最高 `medium`，只有 L3 已出具且 `routing == pass` 才可能 `high`；固定边界项 `BOUNDARY:scope` 始终最后），固定顺序为 `pcb drc --json > drc.json`（有违规时非零退出仍写出文件，勿用 `&&` 短路）`→ pcb check --json --drc-evidence drc.json`，`--drc-evidence` 严格校验证据格式/目标且不改变既有 `passed`/`--strict` 语义；三层判据见 [design-flow.md](../../.agents/skills/easyeda-agent/references/design-flow.md#风险分级l1--l2--l3固定流程与完成报告模板)，交付模板与置信度真值表见 [交付结论](../../.agents/skills/easyeda-agent/references/delivery-report.md) |
 | 历史流程记录 | `workflow status/advance` | 兼容读取/记录 `outline_confirmed`、`pre_route_passed`、`post_route_checked`；typed action 不再据此拒绝执行 |
 
 ## 二、待支持 / 路线
@@ -150,5 +150,33 @@ PNG/JPEG 转制造丝印需要人工调节图稿，不提供自动转换命令�
 例如，检查器确认地铜切断时可输出一项
 `{"kind":"ground","status":"fail","detail":"GND bottom plane cut between U1.2 and C1.1"}`。
 不得把未解释的端子对直接换算成断网数，也不得给旧实验结果补贴当前目标。目标漂移阻断升级。
-`levels.L2.routing` 只汇总已提交的检查，`not_provided` 表示未接入，不保证整板拓扑通过。
+`levels.L2.routing` 只汇总已提交的检查，`not_provided` 表示未接入，不保证整板拓扑通过；
+此时 `delivery.confidence.level` 最高为 `medium`，并在 `delivery.residualRisks` 留下未验证项。
 当前接口不启动实验求解器，不代替原有逐层检查，也不改变 `passed` 和 `--strict`。
+
+### PCB 终检的交付结论（`delivery`）
+
+`pcb check --json` 在 `riskGrade` 旁始终输出顶层 `delivery`（`version:1`），不新增命令，也不改变
+`passed`、`incomplete`、`--strict` 与 `riskGrade` 语义：
+
+- `confidence`：`{level, basis, reason}`。`level` 为 `high | medium | low`（文本为 `HIGH | MEDIUM | LOW`，
+  交付报告写中文高/中/低），只表示交付结论的证据充分度，不是产品可靠性概率。`high` 仅在 L3 已出具且
+  `routing == pass` 时成立；L1/L2 通过但 L3 未出具或 `routing == not_provided` 封顶为 `medium`；
+  其余为 `low`。`basis` 固定列出 `L1=..`、`L2=..`、`L3=..`、`routing=..`。不要与
+  `preSim.findings[].confidence`（单条启发式判断依据）混淆。
+- `residualRisks`：始终为数组（非 `null`），按 `key` 去重，按严重度
+  `blocking > high > medium > low > info` 再按 `key` 排序，`BOUNDARY:scope` 固定最后。条目含 `key`、
+  `source`、`category`、`severity`、`count`、`summary`、`sourceRefs`（来源字段路径，不是量化证据）、`status`，
+  以及可选 `confidence`/`suggestion`；分组 finding 条目另含最多 8 个 `members`（`summary`/`evidence`/
+  `suggestion`，`members[].evidence` 是 finding 量化证据的截断摘要，`count` 仍是整组总数）。分组项的
+  `confidence` 是组内成员 finding 判断依据的最低值（DFM 与 preSim 同义），不是 `delivery.confidence`。
+  逐项保留全部 blocker（`PRESIM_HIGH_RISK` 摘要补充高危 finding 的 type/受影响对象，并带高危
+  `members`、高危 `count` 与 `preSim.findings` 来源）、`routing` 非通过项
+  （`not_provided` 生成未验证 `coverage_gap`）、`preSim` 的 medium/low findings、DFM WARN/INFO 与 `omitted`
+  计数、动态 `preSim.limitations`/报告 limitations，以及摘要逐字为
+  “未做完整 SI/PI/热仿真、未做实物验证”的强制边界项。`accepted-feature` 不自动豁免；用户接受项保留并标注。
+- 文本输出在头部行与三行 `Risk grade` 之后、limitations/DFM/预仿真明细之前输出
+  `Delivery confidence: ...` 与 `Residual risks (N): ...`；多成员分组打印成员摘要，`suggestion` 行仅用于
+  blocker/finding（`coverage_gap`/boundary 的通用建议只保留在 JSON）。完整固定模板、阶段证据封顶规则与示例见
+  [交付结论](../../.agents/skills/easyeda-agent/references/delivery-report.md)；字段定义与排序见
+  [概念：交付结论](../concepts.md#交付结论deliveryversion1)。

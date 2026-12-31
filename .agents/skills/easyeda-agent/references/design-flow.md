@@ -209,7 +209,8 @@ PCB mutation 后即时读取可能带 `staleRisk`。它提示宿主缓存风险�
 运行 `pcb pour-rebuild`。若保存、重载或读取失败，报告数据不可用或 `incomplete`，不沿用旧回执。
 
 完成报告分别列出：目标需求、实际连接、几何与机械、规则、DRC、整板集成图、两轮自检、保存重开结果、
-`planned` / `unsupported` 能力和未覆盖项。
+`planned` / `unsupported` 能力和未覆盖项。最终交付结论块（L1/L2/L3、交付置信度、剩余风险清单）
+按[交付结论](delivery-report.md)的固定模板输出；失败、阻塞或部分交付时同样不能省略。
 现场验证、离线测试和文档推导分别标记，不互相替代。
 
 ### 风险分级（L1 / L2 / L3）固定流程与完成报告模板
@@ -236,19 +237,15 @@ easyeda pcb check --json --drc-evidence drc.json
 - `riskGrade.highestLevel` 取值 `unverified | none | L1 | L2 | L3`。高危入 L2 阻断，medium/low 预仿真提示、
   DFM WARN/INFO 与 `accepted-feature` 不自动豁免，只展示残余计数。
 
-完成报告固定三行（基于最终 `snapshot <前 12 位>`）：
-
-```text
-风险分级（基于最终 save → doc reload 版本，snapshot <前12位>）：
-- L1 DRC 通过：通过 / 未通过（N 项 DRC 违规）/ 未验证（原因）
-- L2 启发式 / 预仿真风险通过（无高危项）：通过（high=0, medium=2, low=1；阻断限制 0）
-  / 未通过（high=N）/ 证据不完整（原因）/ 未运行（--pre-sim=false）/ 未进入（L1 未通过/未验证）
-- L3 可打样建议：可打样建议（未做完整 SI/PI/热仿真、未做实物验证）/ 不提供（原因：...）
-```
-
-三层始终全部出现，禁止合并成“检查通过”；L1 未通过或未验证时 L2 必须写“未进入（L1 未通过/未验证）”；
-L3 出具时免责声明逐字出现，不得改写或移到脚注；L2 通过但 L3 不提供时必须说明 `dfmGate.errors`/
-`dfmGate.incomplete` 与阻塞 code，并保留 medium/low 与 DFM WARN 计数。原生 DRC、DFM、预仿真分别表述，互不替代。
+最终回复必须按[交付结论](delivery-report.md)输出固定交付结论块：三行 L1/L2/L3 风险分级 +
+`交付置信度`（中文高/中/低，只表示交付结论的证据充分度）+ `剩余风险清单`（基于最终
+`snapshot <前 12 位>`，逐条保留 blockers、布线未验证项、预仿真 medium/low、DFM WARN/INFO 与
+omitted 计数、动态 limitations 和固定边界项）。三层始终全部出现，禁止合并成“检查通过”；
+L1 未通过或未验证时 L2 必须写“未进入（L1 未通过/未验证）”；L3 出具时免责声明逐字出现，
+不得改写或移到脚注；L2 通过但 L3 不提供时必须说明 `dfmGate.errors`/`dfmGate.incomplete` 与
+阻塞 code，并保留 medium/low 与 DFM WARN 计数。`routing == not_provided` 时置信度最高只能为中，
+只有 L3 已出具且 `routing == pass` 才可能为高；固定边界项
+“未做完整 SI/PI/热仿真、未做实物验证”始终在剩余风险清单最后。原生 DRC、DFM、预仿真分别表述，互不替代。
 
 ## 260919 AT32F415 Demo 顺序
 

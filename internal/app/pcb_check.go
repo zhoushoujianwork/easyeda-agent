@@ -378,9 +378,10 @@ type pcbCheckReport struct {
 	Limitations []string            `json:"limitations,omitempty"`
 	Incomplete  bool                `json:"incomplete"`
 	Coverage    pcbGeometryCoverage `json:"coverage"`
-	// CLI-layer risk grade fields; internal gather callers leave them nil.
+	// CLI-layer risk grade / delivery fields; internal gather callers leave them nil.
 	Target    *riskTarget      `json:"target,omitempty"`
 	RiskGrade *riskGradeReport `json:"riskGrade,omitempty"`
+	Delivery  *deliveryReport  `json:"delivery,omitempty"`
 	// dfmBlockers is the structured DFM coverage proof collected while the
 	// report is gathered; it feeds riskGrade.dfmGate and is never serialized
 	// on its own (keeps legacy passed/incomplete semantics unchanged).
@@ -2127,6 +2128,13 @@ func runPcbCheckWithOptions(cfg *appConfig, window string, couplingW float64, ch
 		Incomplete:           rep.Incomplete,
 	})
 	rep.RiskGrade = &grade
+	delivery := evaluateDelivery(deliveryInput{
+		Grade:       grade,
+		PreSim:      rep.PreSim,
+		Findings:    rep.Findings,
+		Limitations: rep.Limitations,
+	})
+	rep.Delivery = &delivery
 
 	if asJSON {
 		enc := json.NewEncoder(stdout)
@@ -2883,6 +2891,17 @@ func renderPcbCheckReport(rep pcbCheckReport, w io.Writer) {
 	fmt.Fprintf(w, "PCB check (DFM): %d track(s), %d via(s), %d pad(s) — %d issue(s)\n",
 		rep.TrackCount, rep.ViaCount, rep.PadCount, s.Total)
 	renderRiskGradeBlock(rep.RiskGrade, rep.Target, w)
+	delivery := rep.Delivery
+	if delivery == nil && rep.RiskGrade != nil {
+		d := evaluateDelivery(deliveryInput{
+			Grade:       *rep.RiskGrade,
+			PreSim:      rep.PreSim,
+			Findings:    rep.Findings,
+			Limitations: rep.Limitations,
+		})
+		delivery = &d
+	}
+	renderDeliveryBlock(delivery, w)
 	for _, limitation := range rep.Limitations {
 		fmt.Fprintf(w, "  LIMIT %s\n", limitation)
 	}

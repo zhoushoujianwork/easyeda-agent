@@ -11,9 +11,11 @@
 | 2. 单页原理图 | 按数据驱动 S0–S6 生成、Apply 并检查供电、启动、下载接点及 GPIO→限流→LED→GND；未用脚明确 NC | 一份源数据、执行 journal、完整器件/pin→net/NC 回读、layout-lint 与 DRC；显式 save→reload→fresh readback |
 | 3. 两层布局 | 一次同步 PCB；核对实例、焊盘网络、两层叠层、板框、天线禁铜及位号；参数化布局 | fresh dump、整板图、通用两轮自检证据；用户确认最新保存版后再布线 |
 | 4. 布线与终检 | 按所选两层方案完成全部必接网络；铺铜仅在设计需要时使用，不调用四层 power-planes | 焊盘/导线/铜及网络对账、0 overlap/越界、PCB DRC 无错误且 Connection=0、极性与接口丝印 |
-| 5. 落盘与收尾 | 显式 save→真实 reload→fresh dump/DRC，导出原生工程及整板预览，汇总独立复核和成本 | saved:true、重载后的对账和导出、一个结论；清理本轮创建对象或记录专用工程保留状态 |
+| 5. 落盘与收尾 | 显式 save→真实 reload→fresh dump/DRC，导出原生工程及整板预览，汇总独立复核和成本 | saved:true、重载后的对账和导出、最终回复包含交付结论块（三行 L1/L2/L3 + 交付置信度 + 剩余风险清单）且与最终 `pcb check --json` 的 `riskGrade`、`delivery` 一致（阶段证据封顶须写明原因）、一个结论；清理本轮创建对象或记录专用工程保留状态 |
 
 各阶段复用[公开设计流程](../.agents/skills/easyeda-agent/references/design-flow.md)，不再展开新的分段签字清单。
+完整设计收尾的最终回复必须包含[交付结论](../.agents/skills/easyeda-agent/references/delivery-report.md)固定块
+（失败、阻塞或部分交付同样保留，不得省略置信度与剩余风险清单）。
 稳定点保存，失败停止依赖写入、保留输入和已写状态，再修源数据或工具；不在现场试摆或用 GUI 补做。
 用户已授权复用的容器可以保留；测试前核对 UUID 和基线，只清理本轮对象，不清空已有 ESP32 工程。
 
