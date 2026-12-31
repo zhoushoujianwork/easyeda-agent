@@ -14,6 +14,9 @@ func Channels(b *board.Board, candidate route.PlanNet, rules route.Rules, o Opti
 	if rules.Grid <= 0 || o.Grid <= 0 || candidate.Failed {
 		return nil
 	}
+	// Isolate the cut caused by this trace relative to its fixed neighbors.
+	// The full plan still has to pass the original-board comparison.
+	o.original = nil
 	for _, pl := range b.Planes {
 		if pl.Net == candidate.Net {
 			continue
