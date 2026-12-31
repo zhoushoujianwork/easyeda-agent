@@ -32,6 +32,7 @@ const (
 type presimCalFinding struct {
 	Type               string  `json:"type,omitempty"` // default return-path-risk
 	Classification     string  `json:"classification,omitempty"`
+	MatchKey           string  `json:"matchKey,omitempty"`
 	Net                string  `json:"net"`
 	Layer              int     `json:"layer,omitempty"`
 	MaxUncoveredRunMil float64 `json:"maxUncoveredRunMil,omitempty"`
@@ -45,25 +46,38 @@ type presimCalPair struct {
 	NegativeNet string `json:"negativeNet"`
 }
 
+type presimCalExpectedExtension struct {
+	Name     string   `json:"name"`
+	Status   string   `json:"status"`
+	Blockers []string `json:"blockers,omitempty"`
+}
+
 type presimCalFixture struct {
-	Title                      string              `json:"title"`
-	Source                     string              `json:"source"`
-	Provenance                 string              `json:"provenance"`
-	ReviewStatus               string              `json:"reviewStatus"`
-	Reviewer                   string              `json:"reviewer,omitempty"`
-	ClearThresholdMil          float64             `json:"clearThresholdMil,omitempty"`
-	NegativeControlRemoveFills bool                `json:"negativeControlRemoveFills,omitempty"`
-	DeclaredPairs              []presimCalPair     `json:"declaredPairs,omitempty"`
-	ReferenceModel             string              `json:"referenceModel,omitempty"`
-	CoplanarMaxGapMil          float64             `json:"coplanarMaxGapMil,omitempty"`
-	ReferenceNets              []string            `json:"referenceNets,omitempty"`
-	NetReferenceDomains        map[string][]string `json:"netReferenceDomains,omitempty"`
-	Findings                   []presimCalFinding  `json:"findings"`
+	Title                      string                            `json:"title"`
+	Source                     string                            `json:"source"`
+	Provenance                 string                            `json:"provenance"`
+	ReviewStatus               string                            `json:"reviewStatus"`
+	Reviewer                   string                            `json:"reviewer,omitempty"`
+	ClearThresholdMil          float64                           `json:"clearThresholdMil,omitempty"`
+	NegativeControlRemoveFills bool                              `json:"negativeControlRemoveFills,omitempty"`
+	DeclaredPairs              []presimCalPair                   `json:"declaredPairs,omitempty"`
+	ReferenceModel             string                            `json:"referenceModel,omitempty"`
+	CoplanarMaxGapMil          float64                           `json:"coplanarMaxGapMil,omitempty"`
+	ReferenceNets              []string                          `json:"referenceNets,omitempty"`
+	NetReferenceDomains        map[string][]string               `json:"netReferenceDomains,omitempty"`
+	Extensions                 pcbPreSimExtensionConfigs         `json:"extensions,omitempty"`
+	MinGndBulkAreaMil2         float64                           `json:"minGndBulkAreaMil2,omitempty"`
+	GndAreaSamplingGridMil     float64                           `json:"gndAreaSamplingGridMil,omitempty"`
+	ThermalTargets             []pcbPreSimThermalTarget          `json:"thermalTargets,omitempty"`
+	ViaDensityExemptRegions    []pcbPreSimViaDensityExemptRegion `json:"viaDensityExemptRegions,omitempty"`
+	ExpectedExtensions         []presimCalExpectedExtension      `json:"expectedExtensions,omitempty"`
+	Findings                   []presimCalFinding                `json:"findings"`
 }
 
 var presimCalFindingTypes = map[string]bool{
 	"return-path-risk":    true,
 	"critical-net-length": true,
+	"via-density-risk":    true,
 	"power-noise-risk":    true,
 	"thermal-risk":        true,
 }
@@ -279,8 +293,34 @@ func validatePresimCalFixture(path string, fx presimCalFixture) error {
 	}
 	cfg.ReferenceNets = fx.ReferenceNets
 	cfg.NetReferenceDomains = fx.NetReferenceDomains
+	cfg.Extensions = fx.Extensions
+	if fx.MinGndBulkAreaMil2 != 0 {
+		cfg.MinGndBulkAreaMil2 = fx.MinGndBulkAreaMil2
+	}
+	if fx.GndAreaSamplingGridMil != 0 {
+		cfg.GndAreaSamplingGridMil = fx.GndAreaSamplingGridMil
+	}
+	cfg.ThermalTargets = fx.ThermalTargets
+	cfg.ViaDensityExemptRegions = fx.ViaDensityExemptRegions
 	if err := validatePcbPreSimConfig(cfg); err != nil {
 		return fmt.Errorf("%s reference config: %w", path, err)
+	}
+	expectedExt := map[string]bool{}
+	for _, ex := range fx.ExpectedExtensions {
+		switch strings.TrimSpace(ex.Name) {
+		case "critical-length-v2", "via-density", "power-noise-zone", "thermal-spread":
+		default:
+			return fmt.Errorf("%s expectedExtensions name %q invalid", path, ex.Name)
+		}
+		switch strings.TrimSpace(ex.Status) {
+		case "ran", "not_applicable", "incomplete", "unsupported", "disabled":
+		default:
+			return fmt.Errorf("%s expectedExtensions[%s] status %q invalid", path, ex.Name, ex.Status)
+		}
+		if expectedExt[ex.Name] {
+			return fmt.Errorf("%s duplicate expectedExtensions %s", path, ex.Name)
+		}
+		expectedExt[ex.Name] = true
 	}
 	seen := map[string]bool{}
 	for _, f := range fx.Findings {
@@ -288,7 +328,7 @@ func validatePresimCalFixture(path string, fx presimCalFixture) error {
 		if !presimCalFindingTypes[typ] {
 			return fmt.Errorf("%s finding %s type=%q invalid", path, f.Net, typ)
 		}
-		if strings.TrimSpace(f.Net) == "" {
+		if strings.TrimSpace(f.Net) == "" && typ != "via-density-risk" {
 			return fmt.Errorf("%s finding has empty net: %+v", path, f)
 		}
 		if typ == "return-path-risk" {
@@ -303,6 +343,12 @@ func validatePresimCalFixture(path string, fx presimCalFixture) error {
 		} else {
 			if f.Layer != 0 || f.MaxUncoveredRunMil != 0 {
 				return fmt.Errorf("%s non-return-path finding %s must not set layer/maxUncoveredRunMil", path, f.Net)
+			}
+			if typ == "via-density-risk" && strings.TrimSpace(f.Net) != "" {
+				return fmt.Errorf("%s via-density-risk finding must leave net empty (use matchKey)", path)
+			}
+			if typ == "via-density-risk" && strings.TrimSpace(f.MatchKey) == "" {
+				return fmt.Errorf("%s via-density-risk finding requires matchKey", path)
 			}
 		}
 		switch f.Verdict {
@@ -338,6 +384,19 @@ func applyPresimCalFixtureConfig(in *pcbPreSimInput, fx presimCalFixture) {
 	if len(fx.NetReferenceDomains) > 0 {
 		in.Config.NetReferenceDomains = fx.NetReferenceDomains
 	}
+	in.Config.Extensions = fx.Extensions
+	if fx.MinGndBulkAreaMil2 != 0 {
+		in.Config.MinGndBulkAreaMil2 = fx.MinGndBulkAreaMil2
+	}
+	if fx.GndAreaSamplingGridMil != 0 {
+		in.Config.GndAreaSamplingGridMil = fx.GndAreaSamplingGridMil
+	}
+	if len(fx.ThermalTargets) > 0 {
+		in.Config.ThermalTargets = fx.ThermalTargets
+	}
+	if len(fx.ViaDensityExemptRegions) > 0 {
+		in.Config.ViaDensityExemptRegions = fx.ViaDensityExemptRegions
+	}
 	if len(fx.DeclaredPairs) > 0 {
 		in.DeclaredConstraintsKnown = true
 		in.DeclaredPairs = nil
@@ -362,11 +421,39 @@ func TestPresimCalibrationFixtures(t *testing.T) {
 			in := loadPresimBoardDump(t, presimCalFixtureSourcePath(fixturePath, fx))
 			applyPresimCalFixtureConfig(&in, fx)
 			rep := buildPcbPreSimReport(in)
+			for _, ex := range fx.ExpectedExtensions {
+				var got *pcbPreSimExtensionStatus
+				for i := range rep.Extensions {
+					if rep.Extensions[i].Name == ex.Name {
+						got = &rep.Extensions[i]
+						break
+					}
+				}
+				if got == nil {
+					t.Fatalf("expected extension %s missing from preSim.extensions", ex.Name)
+				}
+				if got.Status != ex.Status {
+					t.Fatalf("extension %s status drifted: got %s want %s", ex.Name, got.Status, ex.Status)
+				}
+				codes := map[string]bool{}
+				for _, b := range got.Blockers {
+					codes[b.Code] = true
+				}
+				for _, want := range ex.Blockers {
+					if !codes[want] {
+						t.Fatalf("extension %s missing blocker %s (got %+v)", ex.Name, want, got.Blockers)
+					}
+				}
+			}
 			expected := append([]presimCalFinding(nil), fx.Findings...)
 			byKey := map[string][]int{}
+			byMatchKey := map[string][]int{}
 			for idx, f := range expected {
 				key := presimCalKey(presimCalType(f), f.Net)
 				byKey[key] = append(byKey[key], idx)
+				if mk := strings.TrimSpace(f.MatchKey); mk != "" {
+					byMatchKey[mk] = append(byMatchKey[mk], idx)
+				}
 			}
 			used := make([]bool, len(expected))
 			if rep.Summary.Total != len(expected) {
@@ -387,17 +474,26 @@ func TestPresimCalibrationFixtures(t *testing.T) {
 			for _, f := range rep.Findings {
 				key := presimCalKey(f.Type, f.Net)
 				obsCls := obsClass(f)
+				obsMatchKey, _ := f.Evidence["matchKey"].(string)
 				chosen := -1
-				for _, idx := range byKey[key] {
-					if used[idx] {
-						continue
+				pick := func(candidates []int) int {
+					for _, idx := range candidates {
+						if used[idx] {
+							continue
+						}
+						w := expected[idx]
+						if wc := strings.TrimSpace(w.Classification); wc != "" && wc != obsCls {
+							continue
+						}
+						return idx
 					}
-					w := expected[idx]
-					if wc := strings.TrimSpace(w.Classification); wc != "" && wc != obsCls {
-						continue
-					}
-					chosen = idx
-					break
+					return -1
+				}
+				if obsMatchKey != "" {
+					chosen = pick(byMatchKey[obsMatchKey])
+				}
+				if chosen < 0 {
+					chosen = pick(byKey[key])
 				}
 				if chosen < 0 {
 					t.Fatalf("unexpected finding type=%s net=%q class=%q (fixture baseline has no matching entry): %+v", f.Type, f.Net, obsCls, f)
