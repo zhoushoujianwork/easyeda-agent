@@ -10976,7 +10976,16 @@ const pcbSilkSet: Handler = async (payload) => {
 		catch (err) { throw edaError(err, `Font ${String(baseProps.fontFamily)} is not available to EasyEDA.`); }
 	}
 
-	const attrIds = new Set<string>(silkInventory(await eda.pcb_PrimitiveAttribute.getAll(), 'attributes').map(a => a.getState_PrimitiveId()));
+	// Classify each ID with a single-ID lookup, never pcb_PrimitiveAttribute.getAll():
+	// on EasyEDA 4.1.140 every getAll() keeps ~27-30 MB of renderer heap alive on a
+	// 383-part board (20 calls +550 MB; 60 modify+get moves +40 MB), so ~100
+	// silk.set calls hit the 4 GB V8 heap limit and crashed the editor.
+	// pcb_PrimitiveString.get() also resolves attribute IDs, so probe the attribute
+	// API first; it returns undefined for free-string IDs.
+	const silkAttribute = async (id: string) => {
+		const attr = await eda.pcb_PrimitiveAttribute.get(id);
+		return attr && attr.getState_PrimitiveId?.() === id ? attr : undefined;
+	};
 	const results: Array<Record<string, unknown>> = [];
 	// These are attempted writes, including SDK exceptions/no acknowledgements.
 	// Such calls may already have mutated the board and must not be replayed.
@@ -10987,14 +10996,16 @@ const pcbSilkSet: Handler = async (payload) => {
 			results.push({ primitiveId: id, ok: false, verified: false, attempted: false, requested: { ...baseProps }, actual: null, error: 'not attempted after an unverified silk write; read back before recomputing' });
 			continue;
 		}
-		const isAttr = attrIds.has(id);
+		let isAttr = false;
 		const props: Record<string, unknown> = { ...baseProps };
 		const errors: string[] = [];
 		const actual: Record<string, unknown> = {};
 		let attempted = false;
 		try {
+			const attr = await silkAttribute(id);
+			isAttr = attr !== undefined;
 			const get = () => isAttr ? eda.pcb_PrimitiveAttribute.get(id) : eda.pcb_PrimitiveString.get(id);
-			const cur = await get();
+			const cur = attr ?? await get();
 			if (!cur || cur.getState_PrimitiveId?.() !== id) throw new Error('silk primitive identity was not found by readback');
 			if (align && refBox) {
 				const sb = await eda.pcb_Primitive.getPrimitivesBBox([id]) as silkRect;
@@ -13559,9 +13570,18 @@ export const pcbComponentModify: Handler = async (payload) => {
 		throw new ActionError(ErrorCodes.MISSING_PAYLOAD_FIELD, 'Missing required object field "patch".');
 	}
 	const patch = normalizePcbComponentPatch(rawPatch as Record<string, unknown>);
-	const inventory = await eda.pcb_PrimitiveComponent.getAll();
-	if (!Array.isArray(inventory)) throw new ActionError(ErrorCodes.INVALID_STATE, 'PCB component inventory unavailable; modification was not dispatched.');
-	if (!inventory.some(c => c.getState_PrimitiveId() === primitiveId)) {
+	// Single-ID existence check, never pcb_PrimitiveComponent.getAll(): on EasyEDA
+	// 4.1.140 each getAll() keeps ~30 MB of renderer heap alive on a 383-part board,
+	// so a few hundred modify calls exhausted the 4 GB V8 heap. get() returns
+	// undefined for unknown and non-component IDs.
+	let existing;
+	try {
+		existing = await eda.pcb_PrimitiveComponent.get(primitiveId);
+	}
+	catch (err) {
+		throw new ActionError(ErrorCodes.INVALID_STATE, `PCB component lookup failed; modification was not dispatched: ${describeThrown(err)}`);
+	}
+	if (!existing || existing.getState_PrimitiveId?.() !== primitiveId) {
 		throw new ActionError(ErrorCodes.PRECONDITION_REFUSED, `PCB component primitive ID not found: ${primitiveId}. Pull fresh IDs from pcb list; no modification was dispatched.`);
 	}
 
