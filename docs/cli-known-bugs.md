@@ -37,6 +37,20 @@ staleRisk 或代替 `save → doc reload → fresh readback`。没有已验证�
 持久化对账。出错即保留部分状态；新鲜绑定目标后再评估恢复，不自动重开或重试。
 仍需独立验收者在精确候选 HEAD 上复验白屏场景，本项不因离线测试通过而关闭。
 
+2027-01-02 在 Windows EasyEDA Pro 4.1.140 上定位到一个有崩溃转储支撑的机制：宿主
+`pcb_PrimitiveAttribute.getAll()` 和 `pcb_PrimitiveComponent.getAll()` 每调用一次，在
+383 器件、1166 属性的 6 层板上新增约 30 MB 存活 JS 堆。只读连续调用属性 `getAll()` 约
+80 次、没有任何写入，`performance.memory.usedJSHeapSize` 从 1611 MB 线性升到 3789 MB，
+随后 renderer 记录 `V8 javascript OOM (Ineffective mark-compacts near heap limit)` 并生成
+崩溃转储；`jsHeapSizeLimit` 为 4 GiB。旧连接器的 `pcb.silk.set` 和 `pcb.component.modify`
+每次调用各读一次全板，逐条写入约 100–130 次就触发同一 OOM：现场三次崩溃分别发生在窗口内
+第 99、111、124 次 `silk.set`，转储与 `debug.log` 均记录 V8 OOM。两者现已改为单 ID
+`get`；同一块板上 20 次 `pcb silk-set` 和 20 次 `pcb modify` 真实移动后，JS 堆分别
++45 MB、−5 MB。查询类命令（`pcb list`、`pcb silk-list`、`pcb check`、`pcb dump` 等）
+仍每次读全板，长会话要监控 `usedJSHeapSize`，接近上限前保存并重启宿主。器件少的板每次
+残留小一个数量级，不易触发。#286 原始 macOS 4.1.78 场景（468 器件、第 111 步断线）与该
+机制吻合，但未在 macOS 复验，仍为 pending；其他宿主版本是否同样滞留未测。
+
 ## 封装构建与重新绑定
 
 本地 dev.9 候选补齐 `library.footprint.build` 的逐侧阻焊/钢网扩展字段，保留零值；
