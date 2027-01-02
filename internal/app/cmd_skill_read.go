@@ -114,11 +114,11 @@ func readSkillStage(root, stage string) (*skillStageRead, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown Skill stage %q", stage)
 	}
-	root, err := filepath.EvalSymlinks(root)
+	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, fmt.Errorf("Skill root: %w", err)
 	}
-	root, err = filepath.Abs(root)
+	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, err
 	}
