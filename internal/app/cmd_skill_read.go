@@ -22,9 +22,9 @@ var skillStageChapters = map[string][]string{
 	"pcb-init":     {"references/pcb-config.md", "references/pcb-layout.md", "references/pcb-design-rules.md"},
 	"pcb-layout":   {"references/pcb-layout.md", "references/pcb-design-rules.md"},
 	"pcb-routing":  {"references/pcb-routing.md", "references/pcb-design-rules.md"},
-	"check":        {"references/pcb.md", "references/pcb-design-rules.md", "references/design-drawings.md"},
+	"check":        {"references/pcb.md", "references/pcb-design-rules.md", "references/delivery-report.md", "references/design-drawings.md"},
 	"enclosure":    {"references/pcb.md", "references/pcb-layout.md"},
-	"delivery":     {"references/design-drawings.md", "references/pcb-design-rules.md"},
+	"delivery":     {"references/design-drawings.md", "references/delivery-report.md", "references/pcb-design-rules.md"},
 }
 
 type skillChapterRead struct {

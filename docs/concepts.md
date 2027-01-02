@@ -882,6 +882,26 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
 `highCurrentWidthScale`、`thermalMinNarrowLengthMil`、`currentCopperThicknessOz`、
 `currentOuterCopperThicknessOz`、`currentInnerCopperThicknessOz`、`currentMaxTempRiseC`。
 
+#### 交付结论（`delivery`，`version:1`）
+
+`pcb check --json` 在顶层 `riskGrade` 旁始终输出 `delivery`（与 `riskGrade` 一样由 CLI 层附加；不新增独立命令，不改变 `passed`/`incomplete`/`--strict` 或 `riskGrade` 语义）。文本输出在固定三行 `Risk grade` 之后、limitations/DFM/预仿真明细之前追加 `Delivery confidence:` 与 `Residual risks (N):`。
+
+- `confidence`：`{level, basis, reason}`。`level` 取 `high | medium | low`（文本为大写 `HIGH|MEDIUM|LOW`，交付报告展示中文高/中/低），只表示交付结论的证据充分度，不是产品可靠性概率。真值表：
+  - `high`：L1 `pass` + L2 `pass` + L3 `issued` + `routing=="pass"`；
+  - `medium`：L1 `pass` + L2 `pass`，但 L3 `not_issued` 或 `routing=="not_provided"`（因此 `routing==not_provided` 最高只能 `medium`）；
+  - `low`：其余情况（L1 非 `pass`、L2 为 `fail`/`incomplete`/`not_run`/`not_evaluated`、`routing` 为 `fail`/`incomplete`/目标不匹配、预仿真高危或禁用规则等）。
+
+  `basis` 固定列出 `L1=..`、`L2=..`、`L3=..`、`routing=..`，`reason` 说明驱动原因。`delivery.confidence` 不是 `preSim.findings[].confidence`（后者是单条启发式判断依据的置信度）。
+- `residualRisks`：始终为数组（非 `null`），按 `key` 去重，按 `severity` 排序（`blocking > high > medium > low > info`，同档按 `key` 升序），强制边界项 `BOUNDARY:scope` 固定最后。条目字段：`key`、`source`（`L1|L2|L3|PRESIM|DFM|ROUTING|BOUNDARY`）、`category`（`blocker|finding|coverage_gap|boundary`）、`severity`、可选 `confidence`、`count`、`summary`、`sourceRefs`（来源字段路径，不是量化证据）、可选 `members`、可选 `suggestion`、`status`（当前 `open`）。分组 finding 条目带最多 8 个 `members`：`{summary, evidence, suggestion}`，`members[].evidence` 是该条 finding 量化证据的截断摘要，`count` 仍是整组总数；分组条目的 `confidence` 与成员 finding 的 `confidence` 一样只描述单条判断依据，不是整次交付置信度。生成规则：
+  - 全部 `riskGrade.blockers` 去重后按 `source:blocker:<code>` 分组聚合（`severity:"blocking"`，保留 code 与 message）；`PRESIM_HIGH_RISK` 的摘要补充高危 finding 的 type 与受影响对象，并携带最多 8 条高危 `members`、`count` 记为高危 finding 数、`sourceRefs` 追加 `preSim.findings`；手工程造 Grade 缺少该 blocker 时按 `preSim` 补造，避免高危 finding 丢失；
+  - `routing=="not_provided"` 生成 `ROUTING:not_provided`（`coverage_gap`/`medium`），摘要为 `未验证：未提交布线证据（地铜/跨层/关键路径/回流检查未接入）`；`routing` 非 `pass` 的其他阻断由 `ROUTING_*` blocker 保留；
+  - `preSim.findings` 的 `medium`/`low` 按 `PRESIM:<type>:<severity>` 聚合（保留条数、受影响网络/位号摘要与最多 8 条 `members` 差异，组内 `confidence` 取成员最低有效值；`high` 已由 `PRESIM_HIGH_RISK` 覆盖，不重复）；
+  - DFM `WARN` 按 `DFM:WARN:<type>` 聚合（`severity:"medium"`），`INFO` 按 `DFM:INFO:<type>` 聚合（`severity:"info"`），同样保留 `members`；DFM `ERROR` 由 `DFM_ERROR_FINDINGS` 覆盖，其摘要保留 `omitted` 计数；
+  - `preSim.limitations` 与报告 `limitations` 跨来源去重为 `PRESIM:limitation:<NNN>` / `DFM:limitation:<NNN>`（`coverage_gap`/`low`，保留原文）；已被任一 blocker 消息包含的条目跳过以避免重复，静态 `preSim.scope` 不逐条搬入；
+  - 文本输出对多成员分组打印 `members` 摘要；`suggestion` 行仅用于 blocker/finding，`coverage_gap`/boundary 的通用建议只保留在 JSON；
+  - 强制边界项 `BOUNDARY:scope`（`boundary`/`info`）摘要逐字为 `未做完整 SI/PI/热仿真、未做实物验证`，始终存在。
+- `accepted-feature` 不自动豁免；用户接受的风险仍保留在清单与计数中，交付报告标注 `[已由用户接受]`。Skill 最终展示还受阶段证据封顶（取终检与阶段证据较低档；高要求声明范围内阶段证据齐全），规则与固定模板见 [交付结论](../.agents/skills/easyeda-agent/references/delivery-report.md)。
+
 ### 网感知(net-aware) vs 几何(geometric)—— 本项目的核心决策二分
 | | 依据 | 例子(连接器分组选边) |
 |---|---|---|

@@ -77,6 +77,14 @@ metadata:
   `→ easyeda pcb check --json --drc-evidence drc.json`，两步之间不得写入。重开后 10 分钟内完成，有布线检查结果时追加 `--routing-evidence routing.json`；已知断网、地铜切断或相关证据缺失时禁止建议打样。三层必须始终逐行出现；L1 未通过或未验证时
   L2 写“未进入（L1 未通过/未验证）”；出具 L3 时逐字附带“未做完整 SI/PI/热仿真、未做实物验证”。风险分级不改变
   `pcb check` 的 `passed`/`--strict` 语义，详见[写后读取与完成证据](references/design-flow.md#写后读取与完成证据)。
+- **每次设计收尾（含失败、阻塞、部分交付）都必须输出完整交付结论块**：三行 L1/L2/L3 +
+  `交付置信度`（中文高/中/低）+ `剩余风险清单`。置信度只表示交付结论的证据充分度，不是产品可靠性概率；
+  JSON 为顶层 `delivery`（`version:1`，`confidence` + `residualRisks`）。`routing == not_provided` 最高只能为中，
+  只有 L3 已出具且 `routing == pass` 才可能为高；阶段证据缺失可再压低并写明原因。清单保留全部 blockers、
+  布线非通过项、预仿真 medium/low、DFM WARN/INFO 与 omitted 计数、动态 limitations 及固定边界项
+  “未做完整 SI/PI/热仿真、未做实物验证”；分组条目用 `members` 保留成员差异与证据摘要；`accepted-feature`
+  不自动豁免，用户接受的风险保留并标注。
+  固定模板、真值表与示例见[交付结论](references/delivery-report.md)。
 
 ## 阶段入口与收尾
 
@@ -90,7 +98,7 @@ metadata:
 | 原理图 | 活动页快照、真实引脚、网络和图面几何 | 用 schematic_check 的 delivery 和 findings 定位问题，缺完整结果时运行 `sch check --json`。优先局部修正标记重叠、离网引脚、分区框和图签。仅在用户明确要求重排时才规划布局变化 | 改后保存重载，核对引脚网络、图面和原生 DRC。检查未通过时说明剩余问题，禁止凭执行过某个动作判定完成 |
 | PCB 布局 | 导入后先电源网着色（`pcb config net-color --role power`，信号保持默认色），再按顺序：板框+圆角 → 螺丝孔 → 原点 → 器件布局 | `pcb layout-lint` 无重叠/出框/短路（有 `pcb tidy` 时先整理），两轮自检，展示复核包 |
 | PCB 布线 | 新 dump 作基线；重新确认无器件重叠 | 按优先级：fanout → 电源干线+GND 铺铜 → 差分 → 普通信号；GND 只走电源芯片回流与晶振包地；DRC 落盘无连接错误 |
-| 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检，输出 L1/L2/L3 风险分级 |
+| 丝印与收尾 | 布线 DRC 已收敛 | 丝印方向/位号/极性（`pcb silk-plan`），重铺铜，`save → reload → DRC/check` 终检，输出 L1/L2/L3 风险分级、交付置信度与剩余风险清单 |
 
 ## 按任务读取
 
@@ -115,6 +123,7 @@ metadata:
 | 库器件或自建库 | [选型](references/part-selection.md)、[建库](references/library-authoring.md)、[候选表](references/standard-parts.json) |
 | 新建、打开、导出或迁移工程 | [工程操作](references/project-import.md) |
 | 交付原理图、PCB 正反面与图册 | [清晰设计图交付](references/design-drawings.md) |
+| 最终交付结论、置信度与剩余风险清单 | [交付结论](references/delivery-report.md) |
 | 由已有 PCB 生成 3D 打印外壳（上下壳/推盖、开孔、螺丝柱、卡扣） | [参数化外壳](references/pcb.md#参数化外壳离线生成-stl) |
 | 用户说“选中的/这几个/这里” | 先 `easyeda selection --project <名>` 读选区取得 id；选区只用于定位，写入仍显式传 id（[Action 边界](references/actions.md)） |
 | 连接、升级或保存异常 | [环境配置](references/environment-setup.md)、[Action 边界](references/actions.md) |
