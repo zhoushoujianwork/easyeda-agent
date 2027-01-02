@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/apidoc"
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
 )
 
 // newApiCmd is the local `eda.*` API discovery surface — no daemon/connector
@@ -112,8 +113,13 @@ func newApiShowCmd(stdout, stderr io.Writer) *cobra.Command {
 				return writeJSON(stdout, methods)
 			}
 			if len(methods) == 0 {
-				fmt.Fprintf(stderr, "no namespace %q (try `easyeda api ls`)\n", ns)
-				return errActionFailed
+				msg := fmt.Sprintf("no namespace %q (try `easyeda api ls`)", ns)
+				diag := failureguide.Diagnose(failureguide.Input{
+					Command:   "easyeda api show",
+					LocalKind: failureguide.LocalInput,
+					Message:   msg,
+				})
+				return withDiagnosis(fmt.Errorf("%s: %w", msg, errActionFailed), diag)
 			}
 			fmt.Fprintf(stdout, "%s — %d method(s)\n\n", ns, len(methods))
 			for _, m := range methods {

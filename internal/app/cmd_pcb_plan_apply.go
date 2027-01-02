@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
+	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
 
 // planApplyLive backs planApplyBoard with typed actions. Every read checks that
@@ -27,7 +30,8 @@ type planApplyEnvelope struct {
 		ProjectName  string `json:"projectName"`
 		DocumentType string `json:"documentType"`
 	} `json:"context"`
-	Error *struct {
+	Diagnosis *protocol.Diagnosis `json:"diagnosis"`
+	Error     *struct {
 		Code    string `json:"code"`
 		Message string `json:"message"`
 		Detail  string `json:"detail"`
@@ -37,27 +41,35 @@ type planApplyEnvelope struct {
 func (b *planApplyLive) call(action string, payload any) (*planApplyEnvelope, error) {
 	body, err := postAction(b.cfg, action, b.window, payload, defaultActionTimeout)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", action, err)
+		return nil, withLocalActionDiagnosis(b.cfg, action, fmt.Errorf("%s: %w", action, err))
 	}
 	var env planApplyEnvelope
 	if err := json.Unmarshal(body, &env); err != nil {
-		return nil, fmt.Errorf("%s: decode response: %w", action, err)
+		decodeErr := fmt.Errorf("%s: decode response: %w", action, err)
+		return nil, withDiagnosis(decodeErr, decodeDiagnosis(b.cfg, action, decodeErr))
 	}
 	if !env.OK {
+		code, message, detail := "", "ok=false", ""
 		if env.Error != nil {
-			return nil, fmt.Errorf("%s: %s: %s %s", action, env.Error.Code, env.Error.Message, env.Error.Detail)
+			code, message, detail = env.Error.Code, env.Error.Message, env.Error.Detail
 		}
-		return nil, fmt.Errorf("%s: %w", action, errActionFailed)
+		diag := actionDiagnosis(b.cfg, action, code, message, detail, env.Diagnosis)
+		if env.Error != nil {
+			return nil, withDiagnosis(fmt.Errorf("%s: %s: %s %s", action, env.Error.Code, env.Error.Message, env.Error.Detail), diag)
+		}
+		return nil, withDiagnosis(fmt.Errorf("%s: %w", action, errActionFailed), diag)
 	}
 	return &env, nil
 }
 
 func (b *planApplyLive) checkTarget(env *planApplyEnvelope, action string) error {
 	if env.Context.ProjectUUID != b.projectUUID {
-		return fmt.Errorf("%s answered for project %q (%s), not the expected --project-uuid %s; the window changed — stop, find the window again and re-run", action, env.Context.ProjectName, env.Context.ProjectUUID, b.projectUUID)
+		err := fmt.Errorf("%s answered for project %q (%s), not the expected --project-uuid %s; the window changed — stop, find the window again and re-run", action, env.Context.ProjectName, env.Context.ProjectUUID, b.projectUUID)
+		return withLocalActionDiagnosis(b.cfg, action, failureguide.WrapLocal(failureguide.LocalTargetMismatch, err))
 	}
 	if env.Context.DocumentType != "pcb" {
-		return fmt.Errorf("%s answered for a %q document, not a PCB; open the PCB (`easyeda doc open`) and re-run", action, env.Context.DocumentType)
+		err := fmt.Errorf("%s answered for a %q document, not a PCB; open the PCB (`easyeda doc open`) and re-run", action, env.Context.DocumentType)
+		return withLocalActionDiagnosis(b.cfg, action, failureguide.WrapLocal(failureguide.LocalTargetMismatch, err))
 	}
 	return nil
 }

@@ -1433,36 +1433,40 @@ func substPayloadVars(payload map[string]any, literalKeys []string, vars map[str
 func (r *applyRunner) runAction(action string, payload map[string]any, timeout time.Duration) (any, error) {
 	respBody, err := postAction(r.cfg, action, r.window, payload, timeout)
 	if err != nil {
-		return nil, libraryWriteFailureError(action, respBody, err)
+		return nil, withLocalActionDiagnosis(r.cfg, action, libraryWriteFailureError(action, respBody, err))
 	}
 	var parsed struct {
-		OK     bool           `json:"ok"`
-		Result map[string]any `json:"result"`
-		Error  *struct {
+		OK        bool                `json:"ok"`
+		Diagnosis *protocol.Diagnosis `json:"diagnosis"`
+		Result    map[string]any      `json:"result"`
+		Error     *struct {
 			Code    string `json:"code"`
 			Message string `json:"message"`
 			Detail  string `json:"detail"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal(respBody, &parsed); err != nil {
-		return nil, libraryWriteFailureError(action, respBody, fmt.Errorf("decode %s response: %w", action, err))
+		decodeErr := fmt.Errorf("decode %s response: %w", action, err)
+		return nil, withDiagnosis(libraryWriteFailureError(action, respBody, decodeErr), decodeDiagnosis(r.cfg, action, decodeErr))
+	}
+	wrapPost := func(err error) error {
+		return withPostconditionDiagnosis(r.cfg, action, parsed.Diagnosis, err)
 	}
 	if !parsed.OK {
 		msg := "ok=false"
+		code, message, detail := "", "ok=false", ""
 		if parsed.Error != nil {
+			code, message, detail = parsed.Error.Code, parsed.Error.Message, parsed.Error.Detail
 			msg = parsed.Error.Message
 			if parsed.Error.Detail != "" {
 				msg += " — " + parsed.Error.Detail
 			}
 		}
+		diag := actionDiagnosis(r.cfg, action, code, message, detail, parsed.Diagnosis)
 		if isVerifiedLibraryWrite(action) {
-			code := ""
-			if parsed.Error != nil {
-				code = parsed.Error.Code
-			}
-			return anyResult(parsed.Result), libraryWriteFailureError(action, respBody, &actionError{Action: action, Code: code, Message: msg})
+			return anyResult(parsed.Result), withDiagnosis(libraryWriteFailureError(action, respBody, &actionError{Action: action, Code: code, Message: msg}), diag)
 		}
-		return nil, fmt.Errorf("%s: %s", action, msg)
+		return nil, withDiagnosis(fmt.Errorf("%s: %s", action, msg), diag)
 	}
 	// Partial-application convention (#151): a mutating action may return
 	// ok:true (so the daemon autosaves the applied subset) while flagging
@@ -1471,51 +1475,51 @@ func (r *applyRunner) runAction(action string, payload map[string]any, timeout t
 	// and failed the step; the ok:true re-shaping must not silently weaken the
 	// record-replay regression gate.
 	if err := silkAlignmentError(action, parsed.Result); err != nil {
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := schAttributeMoveResultError(action, parsed.Result); err != nil {
 		if r.stdout != nil {
 			fmt.Fprintln(r.stdout, string(respBody))
 		}
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := silkSetResultError(action, parsed.Result, respBody); err != nil {
 		if r.stdout != nil {
 			fmt.Fprintln(r.stdout, string(respBody))
 		}
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := silkDeleteResultError(action, parsed.Result, respBody); err != nil {
 		if r.stdout != nil {
 			fmt.Fprintln(r.stdout, string(respBody))
 		}
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := libraryWriteResultError(action, parsed.Result, respBody); err != nil {
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := pourBoundaryError(action, parsed.Result); err != nil {
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := pcbImportResultError(action, parsed.Result); err != nil {
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := routeDeleteResultError(action, parsed.Result); err != nil {
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if err := trackLockResultError(action, parsed.Result); err != nil {
-		return anyResult(parsed.Result), err
+		return anyResult(parsed.Result), wrapPost(err)
 	}
 	if action == "pcb.via.modify" {
 		if verified, ok := parsed.Result["verified"].(bool); !ok || !verified {
-			return anyResult(parsed.Result), fmt.Errorf("%s: write not fully verified (notApplied: %v)", action, parsed.Result["notApplied"])
+			return anyResult(parsed.Result), wrapPost(fmt.Errorf("%s: write not fully verified (notApplied: %v)", action, parsed.Result["notApplied"]))
 		}
 	}
 	if parsed.Result != nil {
 		partial, _ := parsed.Result["partial"].(bool)
 		na, _ := parsed.Result["notApplied"].([]any)
 		if partial || len(na) > 0 {
-			return nil, fmt.Errorf("%s: partial application (notApplied: %v)", action, na)
+			return nil, wrapPost(fmt.Errorf("%s: partial application (notApplied: %v)", action, na))
 		}
 	}
 	return anyResult(parsed.Result), nil
@@ -1559,7 +1563,7 @@ func (r *applyRunner) runSubcommand(run string, flags map[string]any, args []str
 	argv = append(argv, "--host", r.cfg.host, "--ports", r.cfg.ports)
 
 	var out, errBuf strings.Builder
-	code, commandErr := runCommand(argv, &out, &errBuf)
+	code, commandErr := runCommandWithReport(argv, &out, &errBuf, false)
 	if !r.quiet {
 		// stream the subcommand's own output, indented, for observability
 		for _, line := range strings.Split(strings.TrimRight(out.String(), "\n"), "\n") {
@@ -1600,7 +1604,10 @@ func (r *applyRunner) runSubcommand(run string, flags map[string]any, args []str
 		if msg == "" {
 			msg = strings.TrimSpace(lastLine(out.String()))
 		}
-		return nil, fmt.Errorf("run %q exited %d: %s", run, code, msg)
+		if msg == "" {
+			return nil, fmt.Errorf("run %q exited %d: %w", run, code, commandErr)
+		}
+		return nil, fmt.Errorf("run %q exited %d: %s: %w", run, code, msg, commandErr)
 	}
 	return parseTrailingJSON(out.String()), nil
 }

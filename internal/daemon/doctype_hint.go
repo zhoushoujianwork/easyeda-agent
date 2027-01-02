@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/zhoushoujianwork/easyeda-agent/internal/failureguide"
 	"github.com/zhoushoujianwork/easyeda-agent/internal/protocol"
 )
 
@@ -62,4 +63,15 @@ func explainDocTypeMismatch(ctx context.Context, req *protocol.Request, resp *pr
 	if !mutatesAction[req.Action] {
 		resp.Error.Code = "PRECONDITION_REFUSED"
 	}
+	resp.Diagnosis = failureguide.Diagnose(failureguide.Input{
+		Command:     req.Command,
+		Action:      req.Action,
+		Mutates:     mutatesAction[req.Action],
+		Code:        resp.Error.Code,
+		Message:     resp.Error.Message,
+		Detail:      resp.Error.Detail,
+		DocTypeWant: want,
+		DocTypeGot:  got,
+		DocUUID:     uuid,
+	})
 }

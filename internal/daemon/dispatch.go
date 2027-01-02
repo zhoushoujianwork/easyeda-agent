@@ -133,7 +133,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 
 	var req protocol.Request
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, actionRequestBodyLimit)).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, errorResponse(req.ID, "BAD_REQUEST", "invalid action request body", err.Error()))
+		errResp := errorResponse(req.ID, "BAD_REQUEST", "invalid action request body", err.Error())
+		writeActionResponse(w, http.StatusBadRequest, &req, &errResp)
 		return
 	}
 
@@ -143,7 +144,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Action == "" {
-		writeJSON(w, http.StatusBadRequest, errorResponse(req.ID, "ACTION_REQUIRED", "action is required", "include an \"action\" field"))
+		errResp := errorResponse(req.ID, "ACTION_REQUIRED", "action is required", "include an \"action\" field")
+		writeActionResponse(w, http.StatusBadRequest, &req, &errResp)
 		return
 	}
 	if !knownActions[req.Action] {
@@ -153,7 +155,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		started := time.Now().UTC()
 		errResp := errorResponse(req.ID, "UNKNOWN_ACTION", fmt.Sprintf("unknown action: %s", req.Action), "run `easyeda actions` for the supported set")
 		s.audit.Append(fromResponse(started, &req, &errResp))
-		writeJSON(w, http.StatusBadRequest, errResp)
+		writeActionResponse(w, http.StatusBadRequest, &req, &errResp)
 		return
 	}
 
@@ -175,14 +177,14 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			started := time.Now().UTC()
 			errResp := errorResponse(req.ID, "AMBIGUOUS_PROJECT", fmt.Sprintf("multiple connected windows match project %q", req.Project), ambiguousProjectDetail(s.hub.projectCandidates(req.Project)))
 			s.audit.Append(fromResponse(started, &req, &errResp))
-			writeJSON(w, http.StatusConflict, errResp)
+			writeActionResponse(w, http.StatusConflict, &req, &errResp)
 			return
 		}
 		if !found {
 			started := time.Now().UTC()
 			errResp := errorResponse(req.ID, "NO_CONNECTOR", fmt.Sprintf("no connected window for project %q", req.Project), "open the project in EasyEDA (connector enabled), or run `easyeda health`")
 			s.audit.Append(fromResponse(started, &req, &errResp))
-			writeJSON(w, http.StatusServiceUnavailable, errResp)
+			writeActionResponse(w, http.StatusServiceUnavailable, &req, &errResp)
 			return
 		}
 		req.WindowID = id
@@ -215,7 +217,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		}
 		errResp := errorResponse(req.ID, code, message, detail)
 		s.audit.Append(fromResponse(started, &req, &errResp))
-		writeJSON(w, http.StatusServiceUnavailable, errResp)
+		writeActionResponse(w, http.StatusServiceUnavailable, &req, &errResp)
 		return
 	}
 
@@ -229,7 +231,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		if err := protocol.NativeNetLabelSupport(target.snapshot().EasyEDAVersion); err != nil {
 			resp := errorResponse(req.ID, "HOST_API_UNSUPPORTED", "native net_label is unavailable on this host", err.Error())
 			s.audit.Append(fromResponse(time.Now().UTC(), &req, &resp))
-			writeJSON(w, http.StatusUnprocessableEntity, resp)
+			writeActionResponse(w, http.StatusUnprocessableEntity, &req, &resp)
 			return
 		}
 	}
@@ -238,7 +240,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		if !acquired {
 			errResp := errorResponse(req.ID, "ACTION_BUSY", "a write/document transition is being verified on this window", "wait for its readback; do not interleave another write or document switch")
 			s.audit.Append(fromResponse(time.Now().UTC(), &req, &errResp))
-			writeJSON(w, http.StatusConflict, errResp)
+			writeActionResponse(w, http.StatusConflict, &req, &errResp)
 			return
 		}
 		defer release()
@@ -254,7 +256,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 	if errResp := s.checkQueueBlocked(&req); errResp != nil {
 		started := time.Now().UTC()
 		s.audit.Append(fromResponse(started, &req, errResp))
-		writeJSON(w, http.StatusServiceUnavailable, *errResp)
+		writeActionResponse(w, http.StatusServiceUnavailable, &req, errResp)
 		return
 	}
 
@@ -268,7 +270,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 				fmt.Sprintf("%s is already running on this window", req.Action),
 				"wait for the in-flight check to settle; if it never does, EasyEDA is in the background — bring the window to the FOREGROUND and run once (do not retry in a loop)")
 			s.audit.Append(fromResponse(started, &req, &errResp))
-			writeJSON(w, http.StatusConflict, errResp)
+			writeActionResponse(w, http.StatusConflict, &req, &errResp)
 			return
 		}
 		defer release()
@@ -338,7 +340,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			s.writeHealth.annotateWriteTimeout(&req, &errResp, executionBudget)
 		}
 		s.audit.Append(fromResponse(started, &req, &errResp))
-		writeJSON(w, status, errResp)
+		writeActionResponse(w, status, &req, &errResp)
 		return
 	}
 	// Bind provenance to the connection selected by the hub, never an arbitrary
@@ -349,7 +351,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("routed window=%q; connector response window=%q", req.WindowID, resp.WindowID))
 		errResp.WindowID = req.WindowID
 		s.audit.Append(fromResponse(started, &req, &errResp))
-		writeJSON(w, http.StatusBadGateway, errResp)
+		writeActionResponse(w, http.StatusBadGateway, &req, &errResp)
 		return
 	}
 	resp.WindowID = req.WindowID
@@ -386,7 +388,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		s.maybeAutosave(&req, resp, autosaveMark)
 	}
 	s.audit.Append(fromResponse(started, &req, resp))
-	writeJSON(w, http.StatusOK, resp)
+	writeActionResponse(w, http.StatusOK, &req, resp)
 }
 
 // artifactDir picks where to persist artifacts. The CLI sends its own working
