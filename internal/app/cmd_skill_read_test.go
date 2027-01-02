@@ -158,3 +158,21 @@ func TestSkillReadIndexAndSections(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillReadRelativeRootUnderLinkedWorkingDirectory(t *testing.T) {
+	root := skillReadFixture(t)
+	link := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skip(err)
+	}
+	t.Chdir(link)
+	t.Setenv("PWD", link)
+	got, err := readSkillStage(".", "schematic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(root)
+	if err != nil || got.SourceRoot != real {
+		t.Fatal(got.SourceRoot, real, err)
+	}
+}

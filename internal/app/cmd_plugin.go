@@ -85,6 +85,18 @@ func newPluginCmd(cfg *appConfig, out io.Writer) *cobra.Command {
 		}
 		return json.NewEncoder(out).Encode(c)
 	}})
+	root.AddCommand(&cobra.Command{Use: "status", Short: "Summarize CLI, active Skill and read tools offline", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := readCatalog()
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(c.Tools))
+		for _, t := range c.Tools {
+			ids = append(ids, t.ID)
+		}
+		skill := resolveActiveSkill()
+		return json.NewEncoder(out).Encode(pluginObject{"schemaVersion": 1, "cliVersion": c.Version, "skill": skill, "catalog": c.Digest, "tools": ids, "readOnly": true})
+	}})
 	var window, input, digest string
 	run := &cobra.Command{Use: "run TOOL", Short: "Execute a read tool against a pinned window", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := readCatalog()
