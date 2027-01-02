@@ -2,6 +2,8 @@
 
 首批只读工具已接入 CLI 与 stdio MCP，随 v1.28.0 提供，完整现场验收待补。运行 `easyeda plugin catalog` 查看当前工具定义与摘要。现有 [Skill 和 CLI 安装](quick-start.md)与 [stdio MCP](../mcp/README.md) 继续可用。术语见[核心概念](concepts.md)，接口和测试见[实现细节](agent-plugin-detail.md)。
 
+Codex、Claude Code、Antigravity 可从同一份公开 Skill 生成本地插件。带工程 MCP 的宿主优先使用宿主工具，其余本地会话可通过插件直接调用只读 CLI。安装与回读见[本地 Harness 安装与验证](agent-plugin-detail.md#本地-harness-安装与验证)。
+
 ## 用户如何使用
 
 用户说“为 ATmega328P 开发板选主控、USB 转串口和 USB-C 接口，先给我候选”。Agent 读取当前工程上下文，一次提交三个检索条件，按器件返回候选、引脚信息是否齐全和待确认项。找不到其中一个时，只重查该项。选型请求到此结束，不写工程。

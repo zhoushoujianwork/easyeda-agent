@@ -32,4 +32,9 @@ func TestChannelsExcludeEdgeAndExistingCuts(t *testing.T) {
 	if got := Channels(b, p, r, o); len(got) != 0 {
 		t.Fatal("pre-existing cut", got)
 	}
+	ref := o.WithOriginalCopper(b)
+	b.Segs = nil
+	if got := Channels(b, p, r, ref); !reflect.DeepEqual(got, hints) {
+		t.Fatal("a reference split masked the local detour", got)
+	}
 }

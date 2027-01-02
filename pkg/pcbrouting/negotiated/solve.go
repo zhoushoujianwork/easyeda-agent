@@ -132,6 +132,9 @@ func Solve(full *board.Board, requested []NetSpec, opt Options) (Result, error) 
 	}
 	fans := opt.Fans
 	po := plane.DefaultOptions()
+	if len(full.Planes) != 0 {
+		po = po.WithOriginalCopper(full)
+	}
 	po.ViaD = opt.Rules.ViaD
 	if opt.Classes != nil && opt.Classes.PourClearance > 0 {
 		po.Clr = opt.Classes.PourClearance

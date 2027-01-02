@@ -105,7 +105,10 @@ func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 		Version: version.Version,
 	}
 	// Record which subcommand issued the actions (audit attribution only).
-	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { cfg.command = cmd.CommandPath() }
+	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		cfg.command = cmd.CommandPath()
+		return bindTerminal(cmd, cfg)
+	}
 	root.SetVersionTemplate(version.Name + " {{.Version}}\n")
 	root.Flags().BoolP("version", "v", false, "print version and exit")
 

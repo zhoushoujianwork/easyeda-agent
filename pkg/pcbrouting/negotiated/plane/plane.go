@@ -17,12 +17,49 @@ import (
 	"github.com/zhoushoujianwork/easyeda-agent/pkg/pcbrouting/negotiated/route"
 )
 
+type originalCopper struct {
+	segs []board.Seg
+	vias []board.Via
+}
+
+// Strip may renumber plane vias by removing earlier signal vias. If the
+// plane terminals themselves changed, keep the working-board comparison.
+func (c *originalCopper) sameTerminals(net string, vias []board.Via) bool {
+	old := c.vias
+	for _, v := range vias {
+		if v.Net != net {
+			continue
+		}
+		for len(old) > 0 && old[0].Net != net {
+			old = old[1:]
+		}
+		if len(old) == 0 || old[0] != v {
+			return false
+		}
+		old = old[1:]
+	}
+	for _, v := range old {
+		if v.Net == net {
+			return false
+		}
+	}
+	return true
+}
+
+// WithOriginalCopper snapshots tracks and vias before rip-up. Use only with
+// clones of the same layout. Without a snapshot the supplied board is the baseline.
+func (o Options) WithOriginalCopper(b *board.Board) Options {
+	o.original = &originalCopper{segs: append([]board.Seg(nil), b.Segs...), vias: append([]board.Via(nil), b.Vias...)}
+	return o
+}
+
 type Options struct {
-	Grid float64 // raster pitch, mil
-	Clr  float64 // pour-to-copper clearance, mil
-	Neck float64 // narrowest plane copper that still counts as a connection, mil
-	Edge float64 // pour-to-board-edge clearance, mil
-	ViaD float64 // diameter of plan vias, mil
+	original *originalCopper
+	Grid     float64 // raster pitch, mil
+	Clr      float64 // pour-to-copper clearance, mil
+	Neck     float64 // narrowest plane copper that still counts as a connection, mil
+	Edge     float64 // pour-to-board-edge clearance, mil
+	ViaD     float64 // diameter of plan vias, mil
 }
 
 func DefaultOptions() Options { return Options{Grid: 2.5, Clr: 8, Neck: 8, Edge: 11.8, ViaD: 24} }
@@ -249,25 +286,39 @@ func prepare(b *board.Board, pl board.Plane, o Options) baseline {
 			rs.markRect(bl.Rect, e, 1)
 		}
 	}
-	for _, s := range b.Segs {
+	// Pads, blocks and outline are shared. Only the working raster receives
+	// frozen routes and candidate copper. Old copper affects the comparison only.
+	beforeGrid := *rs
+	if o.original != nil && o.original.sameTerminals(pl.Net, b.Vias) {
+		beforeGrid.cell = append([]int32(nil), rs.cell...)
+		beforeGrid.markCopper(pl, o.original.segs, o.original.vias, e)
+	}
+	rs.markCopper(pl, b.Segs, b.Vias, e)
+	for i, v := range b.Vias {
+		if v.Net == pl.Net {
+			terms = append(terms, term{via: i + 1, key: fmt.Sprintf("via(%.1f,%.1f)", v.X, v.Y), x: v.X, y: v.Y, rect: geom.Rect{X0: v.X, Y0: v.Y, X1: v.X, Y1: v.Y}, r: v.D / 2})
+		}
+	}
+	before := beforeGrid.label()
+	was := make([]int32, len(terms))
+	for i, t := range terms {
+		was[i] = beforeGrid.piece(before, t)
+	}
+	return baseline{grid: *rs, layer: pl.Layer, net: pl.Net, opts: o, terms: terms, was: was}
+}
+
+func (rs *raster) markCopper(pl board.Plane, segs []board.Seg, vias []board.Via, e float64) {
+	for _, s := range segs {
 		if s.Layer == pl.Layer && s.Net != pl.Net {
 			rs.mark(geom.Pt{X: s.X1, Y: s.Y1}, geom.Pt{X: s.X2, Y: s.Y2}, s.W/2+e, 1)
 		}
 	}
-	for i, v := range b.Vias {
-		c := geom.Pt{X: v.X, Y: v.Y}
-		if v.Net == pl.Net {
-			terms = append(terms, term{via: i + 1, key: fmt.Sprintf("via(%.1f,%.1f)", v.X, v.Y), x: v.X, y: v.Y, rect: geom.Rect{X0: v.X, Y0: v.Y, X1: v.X, Y1: v.Y}, r: v.D / 2})
-		} else {
+	for _, v := range vias {
+		if v.Net != pl.Net {
+			c := geom.Pt{X: v.X, Y: v.Y}
 			rs.mark(c, c, v.D/2+e, 1)
 		}
 	}
-	before := rs.label()
-	was := make([]int32, len(terms))
-	for i, t := range terms {
-		was[i] = rs.piece(before, t)
-	}
-	return baseline{grid: *rs, layer: pl.Layer, net: pl.Net, opts: o, terms: terms, was: was}
 }
 
 func (base baseline) rasterize(plans []route.PlanNet) (raster, []string, []int32) {
