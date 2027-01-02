@@ -97,12 +97,25 @@ const (
 // using the config copper thickness and max temperature rise. diff_pair with
 // pairWith declares explicit pair membership without needing pcb.constraint.list.
 type pcbPreSimNetDecl struct {
-	Type          string  `json:"type,omitempty"` // analog_sensitive | high_current | clock | single_high_speed | diff_pair
+	Type          string  `json:"type,omitempty"` // analog_sensitive | high_current | clock | single_high_speed | diff_pair; empty only with noiseSource:true
 	CurrentA      float64 `json:"currentA,omitempty"`
 	TrackWidthMil float64 `json:"trackWidthMil,omitempty"`
 	MaxLengthMil  float64 `json:"maxLengthMil,omitempty"`
 	MaxVias       *int    `json:"maxVias,omitempty"`  // nil = unset; pointer to 0 = no layer transitions allowed
 	PairWith      string  `json:"pairWith,omitempty"` // explicit diff_pair partner (diff_pair declarations only)
+	// Extension fields (M0 schema only; consumed by critical-length-v2,
+	// power-noise-zone and thermal-spread in later milestones).
+	NoiseSource          bool    `json:"noiseSource,omitempty"`
+	MaxStubMil           float64 `json:"maxStubMil,omitempty"`
+	MinLengthMil         float64 `json:"minLengthMil,omitempty"`
+	MaxDelayPs           float64 `json:"maxDelayPs,omitempty"`
+	MaxSkewPs            float64 `json:"maxSkewPs,omitempty"`
+	KeepoutMil           float64 `json:"keepoutMil,omitempty"`
+	MaxExposedRunMil     float64 `json:"maxExposedRunMil,omitempty"`
+	MinCopperAreaMil2    float64 `json:"minCopperAreaMil2,omitempty"`
+	MinThermalVias       int     `json:"minThermalVias,omitempty"`
+	MinViasPerTransition int     `json:"minViasPerTransition,omitempty"`
+	ViaCurrentCapacityA  float64 `json:"viaCurrentCapacityA,omitempty"`
 }
 
 var presimAllowedDeclTypes = map[string]bool{
@@ -152,6 +165,13 @@ type pcbPreSimConfig struct {
 	CoplanarMaxGapMil             float64                     `json:"coplanarMaxGapMil,omitempty"`
 	ReferenceNets                 []string                    `json:"referenceNets,omitempty"`       // empty = any GND-like net (including VSS aliases)
 	NetReferenceDomains           map[string][]string         `json:"netReferenceDomains,omitempty"` // signal net or * wildcard pattern -> allowed GND-like reference nets
+	// M0 extension framework: per-extension switches/thresholds, shared
+	// GND-bulk thresholds, and concrete pad/region target declarations.
+	Extensions              pcbPreSimExtensionConfigs         `json:"extensions,omitempty"`
+	MinGndBulkAreaMil2      float64                           `json:"minGndBulkAreaMil2,omitempty"`
+	GndAreaSamplingGridMil  float64                           `json:"gndAreaSamplingGridMil,omitempty"`
+	ThermalTargets          []pcbPreSimThermalTarget          `json:"thermalTargets,omitempty"`
+	ViaDensityExemptRegions []pcbPreSimViaDensityExemptRegion `json:"viaDensityExemptRegions,omitempty"`
 }
 
 var presimKnownRules = map[string]bool{
@@ -178,6 +198,8 @@ func defaultPcbPreSimConfig() pcbPreSimConfig {
 		CurrentMaxTempRiseC:       pcbPresimMaxTempRiseCDefault,
 		ReferenceModel:            pcbPresimReferenceModelDefault,
 		CoplanarMaxGapMil:         pcbPresimCoplanarMaxGapMilDefault,
+		MinGndBulkAreaMil2:        pcbPresimProvisionalMinGndBulkAreaMil2,
+		GndAreaSamplingGridMil:    pcbPresimProvisionalGndAreaGridMil,
 	}
 }
 
@@ -228,6 +250,12 @@ func (c pcbPreSimConfig) withDefaults() pcbPreSimConfig {
 	}
 	if c.CoplanarMaxGapMil <= 0 {
 		c.CoplanarMaxGapMil = d.CoplanarMaxGapMil
+	}
+	if c.MinGndBulkAreaMil2 <= 0 {
+		c.MinGndBulkAreaMil2 = d.MinGndBulkAreaMil2
+	}
+	if c.GndAreaSamplingGridMil <= 0 {
+		c.GndAreaSamplingGridMil = d.GndAreaSamplingGridMil
 	}
 	if len(c.ReferenceNets) > 0 {
 		c.ReferenceNets = presimNormalizeReferenceNets(c.ReferenceNets)
@@ -293,6 +321,8 @@ func validatePcbPreSimConfig(c pcbPreSimConfig) error {
 		"currentCopperThicknessOz":  c.CurrentCopperThicknessOz,
 		"currentMaxTempRiseC":       c.CurrentMaxTempRiseC,
 		"coplanarMaxGapMil":         c.CoplanarMaxGapMil,
+		"minGndBulkAreaMil2":        c.MinGndBulkAreaMil2,
+		"gndAreaSamplingGridMil":    c.GndAreaSamplingGridMil,
 	}
 	keys := make([]string, 0, len(positive))
 	for k := range positive {
@@ -359,11 +389,23 @@ func validatePcbPreSimConfig(c pcbPreSimConfig) error {
 		if strings.TrimSpace(net) == "" {
 			return fmt.Errorf("netDeclarations contains an empty net name")
 		}
-		if !presimAllowedDeclTypes[d.Type] {
+		if d.Type == "" {
+			if !d.NoiseSource {
+				return fmt.Errorf("netDeclarations[%q].type is required unless noiseSource is true", net)
+			}
+		} else if !presimAllowedDeclTypes[d.Type] {
 			return fmt.Errorf("netDeclarations[%q].type %q is unknown (known: analog_sensitive, high_current, clock, single_high_speed, diff_pair)", net, d.Type)
 		}
 		if d.CurrentA < 0 || d.TrackWidthMil < 0 || d.MaxLengthMil < 0 || (d.MaxVias != nil && *d.MaxVias < 0) {
 			return fmt.Errorf("netDeclarations[%q] numeric values must be >= 0", net)
+		}
+		if d.MaxStubMil < 0 || d.MinLengthMil < 0 || d.MaxDelayPs < 0 || d.MaxSkewPs < 0 ||
+			d.KeepoutMil < 0 || d.MaxExposedRunMil < 0 || d.MinCopperAreaMil2 < 0 ||
+			d.MinThermalVias < 0 || d.MinViasPerTransition < 0 || d.ViaCurrentCapacityA < 0 {
+			return fmt.Errorf("netDeclarations[%q] extension values must be >= 0", net)
+		}
+		if err := validatePresimDeclFields(net, d); err != nil {
+			return err
 		}
 		if strings.TrimSpace(d.PairWith) != "" {
 			if d.Type != "diff_pair" {
@@ -373,6 +415,15 @@ func validatePcbPreSimConfig(c pcbPreSimConfig) error {
 				return fmt.Errorf("netDeclarations[%q].pairWith must reference another net", net)
 			}
 		}
+	}
+	if err := validatePresimExtensionConfigs(c.Extensions); err != nil {
+		return err
+	}
+	if err := validatePresimThermalTargets(c.ThermalTargets); err != nil {
+		return err
+	}
+	if err := validatePresimViaDensityExemptRegions(c.ViaDensityExemptRegions); err != nil {
+		return err
 	}
 	return nil
 }
@@ -966,7 +1017,18 @@ func mergePresimDeclarations(derived, explicit map[string]pcbPreSimNetDecl) map[
 		out[net] = d
 	}
 	for net, d := range explicit {
-		out[net] = d // explicit config overrides a block-derived declaration
+		if base, ok := derived[net]; ok && strings.TrimSpace(d.Type) == "" && d.NoiseSource {
+			// A role-only noiseSource declaration supplements the block-derived
+			// primary type instead of erasing it.
+			if d.MaxVias == nil {
+				d.MaxVias = base.MaxVias
+			}
+			if d.TrackWidthMil == 0 {
+				d.TrackWidthMil = base.TrackWidthMil
+			}
+			d.Type = base.Type
+		}
+		out[net] = d // explicit config otherwise overrides a block-derived declaration
 	}
 	return out
 }
@@ -1076,6 +1138,15 @@ type pcbPreSimInput struct {
 	ArcsUnavailable          bool
 	ArcsError                string
 	Config                   pcbPreSimConfig
+	// M0 topology/extension inputs. Zero values keep legacy behavior.
+	ExistingFindings     []pcbPreSimExistingFinding
+	SuppressedCandidates []pcbPreSimSuppressedCandidate
+	TopologyFills        []pcbCopperArea
+	TopologyStrokes      []pcbTrack
+	TopologyFillsKnown   bool
+	TopologyStrokesKnown bool
+	ViaSpanKnown         bool
+	PlatedHoleKnown      bool
 }
 
 type pcbPreSimSummary struct {
@@ -1084,20 +1155,23 @@ type pcbPreSimSummary struct {
 	ReturnPathRisk    int `json:"returnPathRisk"`
 	PowerNoiseRisk    int `json:"powerNoiseRisk"`
 	ThermalRisk       int `json:"thermalRisk"`
+	ViaDensityRisk    int `json:"viaDensityRisk,omitempty"`
 	HighConfidence    int `json:"highConfidence"`
 	MediumConfidence  int `json:"mediumConfidence"`
 	LowConfidence     int `json:"lowConfidence"`
 }
 
 type pcbPreSimReport struct {
-	Enabled               bool              `json:"enabled"`
-	IncludeNameHeuristics bool              `json:"includeNameHeuristics"`
-	Findings              []pcbCheckFinding `json:"findings"`
-	Summary               pcbPreSimSummary  `json:"summary"`
-	Scope                 []string          `json:"scope,omitempty"`       // static boundaries, JSON-only
-	Limitations           []string          `json:"limitations,omitempty"` // dynamic data/coverage limitations
-	Blockers              []riskBlocker     `json:"blockers,omitempty"`    // structured blocking limitations/geometry gaps
-	DisabledRules         []string          `json:"disabledRules,omitempty"`
+	Enabled               bool                         `json:"enabled"`
+	IncludeNameHeuristics bool                         `json:"includeNameHeuristics"`
+	Findings              []pcbCheckFinding            `json:"findings"`
+	Summary               pcbPreSimSummary             `json:"summary"`
+	Extensions            []pcbPreSimExtensionStatus   `json:"extensions,omitempty"`
+	Suppressed            []pcbPreSimSuppressedFinding `json:"suppressed,omitempty"`
+	Scope                 []string                     `json:"scope,omitempty"`       // static boundaries, JSON-only
+	Limitations           []string                     `json:"limitations,omitempty"` // dynamic data/coverage limitations
+	Blockers              []riskBlocker                `json:"blockers,omitempty"`    // structured blocking limitations/geometry gaps
+	DisabledRules         []string                     `json:"disabledRules,omitempty"`
 }
 
 func gatherPcbPreSimReport(cfg *appConfig, window string, in pcbPreSimInput, config pcbPreSimConfig, needReport bool) *pcbPreSimReport {
@@ -1113,12 +1187,7 @@ func gatherPcbPreSimReport(cfg *appConfig, window string, in pcbPreSimInput, con
 func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	cfg := in.Config.withDefaults()
 	rep := &pcbPreSimReport{Enabled: true, IncludeNameHeuristics: cfg.IncludeNameHeuristics}
-	rep.Scope = []string{
-		"pre-simulation heuristic hints only — not a signal/power/thermal simulation; thresholds are configurable defaults",
-		"not judged: via-density clusters; via stitching/layer spans (pcb.via.list carries no layer span; return-via-far covers via-to-ground-via distance); power-device copper-area/thermal-via sufficiency (deferred)",
-		"reference coverage uses exact interval intersection for straight track segments and connector-flattened arc polylines against materialized GND fill polygons; referenceModel selects adjacent (default, immediate neighbors), adjacent-coplanar (neighbors + same-layer GND fill within coplanarMaxGapMil), or nearest-plane (all GND layers through voids + coplanar); optional referenceNets filters allowed GND-like reference nets and netReferenceDomains overrides allowed reference nets per signal net; known GND PLANE layers are assumed continuous (negative-plane voids not exposed by the API); evidence reports gndFillNets/gndPlaneNets/referenceModel/referenceNetScope",
-		"materialized fill geometry (>=2048 edges) is accelerated with an edge-grid + winding index; blind PLANE layers are skipped per path/layer with evidence and a limitation; T-junction projection uses per-layer run bbox cells and connectivity graph traversal is exact for tree/small cyclic components (<=128 edges) and bounded otherwise",
-	}
+	rep.Scope = presimScopeLines(cfg)
 	for _, d := range cfg.DisabledRules {
 		if d = strings.TrimSpace(d); d != "" {
 			rep.DisabledRules = append(rep.DisabledRules, d)
@@ -1182,6 +1251,7 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 		}
 		cfg.NetReferenceDomains = effective
 	}
+	presimResolveTargetDeclarations(&in, cfg, rep)
 	// Merge report + constraints availability into one limitation when both
 	// optional inventories are unavailable, instead of two near-identical lines.
 	reportUnavailable := false
@@ -1310,6 +1380,7 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 	findings = append(findings, findPresimReturnPath(&in, cfg)...)
 	findings = append(findings, findPresimPowerNoise(&in, cfg)...)
 	findings = append(findings, findPresimThermal(&in, cfg)...)
+	presimAnnotateFindingKeys(findings)
 	sort.SliceStable(findings, func(i, j int) bool {
 		a, b := findings[i], findings[j]
 		if a.Type != b.Type {
@@ -1338,6 +1409,8 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 			rep.Summary.PowerNoiseRisk++
 		case "thermal-risk":
 			rep.Summary.ThermalRisk++
+		case "via-density-risk":
+			rep.Summary.ViaDensityRisk++
 		}
 		switch f.Confidence {
 		case "high":
@@ -1348,6 +1421,11 @@ func buildPcbPreSimReport(in pcbPreSimInput) *pcbPreSimReport {
 			rep.Summary.LowConfidence++
 		}
 	}
+	rep.Extensions = presimExtensionStatuses(&in, cfg)
+	for _, ext := range rep.Extensions {
+		rep.Blockers = append(rep.Blockers, ext.Blockers...)
+	}
+	rep.Suppressed = presimBuildSuppressed(&in)
 	rep.Limitations = uniqueStrings(rep.Limitations)
 	rep.Blockers = normalizeRiskBlockers(rep.Blockers)
 	return rep

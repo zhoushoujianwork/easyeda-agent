@@ -84,6 +84,12 @@ type pcbViaP struct {
 	X, Y float64
 	Hole float64
 	Dia  float64
+	// Optional read-only layer-span evidence from pcb.via.list when the
+	// connector/API exposes it. LayerSpanKnown=false means unknown; never infer
+	// a span from coordinates or diameters.
+	LayerSpanKnown bool
+	StartLayer     int
+	EndLayer       int
 }
 
 // pcbPadP is one placed pad (pcb.components.list --include-pads). W/H are the
@@ -2481,13 +2487,40 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 		if aerr != nil {
 			in.ArcsError = aerr.Error()
 		}
+		in.ViaSpanKnown = presimViasSpanKnown(vias)
+		in.PlatedHoleKnown = presimPlatedHoleKnown(pads)
 		// pcb.report is only required when declared constraints/declarations
 		// need length/skew/spread measurement or name heuristics need lengths.
 		needReport := preCfg.IncludeNameHeuristics || !constraintsKnown || len(diffPairs) > 0 || len(declaredGroups) > 0 || presimDeclarationsNeedReport(preCfg)
-		// Materialized GND fill polygons are fetched only when a GND pour
-		// boundary exists and the reference-coverage rule is enabled.
-		if presimRuleEnabled(preCfg, "return-path-risk") && presimNeedsMaterializedGND(&in, preCfg) {
-			areas, ok, lims := fetchPcbPouredGNDFills(cfg, window)
+		// Materialized copper is fetched once when either the core GND coverage
+		// rule or an enabled extension needs it; legacy default paths still make
+		// no extra request when neither needs it.
+		needGNDFills := presimRuleEnabled(preCfg, "return-path-risk") && presimNeedsMaterializedGND(&in, preCfg)
+		needExtCopper := presimAnyExtensionEnabled(preCfg)
+		var pouredRaw []any
+		var pouredOK bool
+		var pouredErr error
+		if needGNDFills || needExtCopper {
+			pouredRaw, pouredOK, pouredErr = fetchPcbPouredRawArray(cfg, window)
+		}
+		if needGNDFills {
+			var areas []pcbCopperArea
+			ok := false
+			var lims []string
+			switch {
+			case pouredErr != nil:
+				lims = []string{"pcb.poured.list unavailable: " + pouredErr.Error() + " — reference-layer check fell back to layer-presence heuristic"}
+			case !pouredOK:
+				lims = []string{"pcb.poured.list returned no poured array — reference-layer check fell back to layer-presence heuristic"}
+			default:
+				var err error
+				areas, err = parsePresimGNDFills(pouredRaw)
+				if err != nil {
+					lims = []string{"materialized GND fill geometry unusable: " + err.Error() + " — reference-layer check fell back to layer-presence heuristic"}
+				} else {
+					ok = true
+				}
+			}
 			in.GNDFills, in.PouredFillsKnown = areas, ok
 			in.InputLimitations = append(in.InputLimitations, lims...)
 			if !ok {
@@ -2497,6 +2530,29 @@ func gatherPcbCheckReportWithOptions(cfg *appConfig, window string, couplingW fl
 			}
 		} else if presimRuleEnabled(preCfg, "return-path-risk") && poursKnown && in.Stackup.OrderKnown && presimHasKnownReferencePlane(in.Planes) {
 			in.PouredFillsKnown = true // full plane reference, no fill boundaries needed
+		}
+		if needExtCopper {
+			var fills []pcbCopperArea
+			var strokes []pcbTrack
+			ok := false
+			var lims []string
+			switch {
+			case pouredErr != nil:
+				lims = []string{"pcb.poured.list unavailable: " + pouredErr.Error() + " — extension topology copper inventory unavailable"}
+			case !pouredOK:
+				lims = []string{"pcb.poured.list returned no poured array — extension topology copper inventory unavailable"}
+			default:
+				var err error
+				fills, strokes, err = parsePresimMaterializedCopper(pouredRaw)
+				if err != nil {
+					lims = []string{"materialized copper geometry unusable: " + err.Error() + " — extension topology copper inventory unavailable"}
+				} else {
+					ok = true
+				}
+			}
+			in.TopologyFills, in.TopologyStrokes = fills, strokes
+			in.TopologyFillsKnown, in.TopologyStrokesKnown = ok, ok
+			in.InputLimitations = append(in.InputLimitations, lims...)
 		}
 		rep.PreSim = gatherPcbPreSimReport(cfg, window, in, preCfg, needReport)
 	}
@@ -2615,7 +2671,16 @@ func fetchPcbVias(cfg *appConfig, window string) ([]pcbViaP, error) {
 		y, _ := asFloatOK(vm["y"])
 		hole, _ := asFloatOK(vm["holeDiameter"])
 		dia, _ := asFloatOK(vm["diameter"])
-		vias = append(vias, pcbViaP{ID: id, Net: net, X: x, Y: y, Hole: hole, Dia: dia})
+		via := pcbViaP{ID: id, Net: net, X: x, Y: y, Hole: hole, Dia: dia}
+		// Optional read-only layer-span evidence; absent fields stay unknown.
+		start, startOK := asFloatOK(vm["startLayer"])
+		end, endOK := asFloatOK(vm["endLayer"])
+		spanKnown, _ := vm["layerSpanKnown"].(bool)
+		if spanKnown && startOK && endOK && start > 0 && end > 0 {
+			via.LayerSpanKnown = true
+			via.StartLayer, via.EndLayer = int(start), int(end)
+		}
+		vias = append(vias, via)
 	}
 	return vias, nil
 }

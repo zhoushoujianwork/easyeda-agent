@@ -882,6 +882,8 @@ EasyEDA Pro 3.2.186 的隔离页数据验证（2026-09-15）表明：严格位�
 `highCurrentWidthScale`、`thermalMinNarrowLengthMil`、`currentCopperThicknessOz`、
 `currentOuterCopperThicknessOz`、`currentInnerCopperThicknessOz`、`currentMaxTempRiseC`。
 
+- **扩展框架（M0，opt-in）**：`extensions` 接受 `critical-length-v2`/`via-density`/`power-noise-zone`/`thermal-spread` 分扩展开关与阈值；未启用时不产生扩展字段或额外读取。`netDeclarations` 增加与主 `type` 正交的 `noiseSource` 角色及扩展字段，顶层支持 `thermalTargets`、`viaDensityExemptRegions`、`minGndBulkAreaMil2`、`gndAreaSamplingGridMil`；字段适用范围与非正值在解析阶段拒绝，声明 0/省略表示回退。`preSim.extensions` 按 `disabled > not_applicable > unsupported > incomplete > ran` 报告每扩展状态，`preSim.suppressed` 记录去重审计，finding 的 `evidence.matchKey` 为稳定聚合/夹具键。M0 已提供三态接触与 GND 主体/过孔落地拓扑（`presimCopperTopology`，按需构建）、热焊盘 stroke 三态、非 GND PLANE 仅 `planePresent`、过孔跨度/焊盘金属化只读能力探测与网格面积估算；各规则检查尚未实现，启用且适用的扩展当前返回 `PRESIM_EXTENSION_UNSUPPORTED` blocker，不静默通过。
+
 ### 网感知(net-aware) vs 几何(geometric)—— 本项目的核心决策二分
 | | 依据 | 例子(连接器分组选边) |
 |---|---|---|
