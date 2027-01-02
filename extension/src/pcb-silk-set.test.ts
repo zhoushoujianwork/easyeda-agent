@@ -28,6 +28,9 @@ function fixture(options: { ignore?: string; noAck?: boolean; throwWrite?: boole
 	const api = (id: string) => ({
 		getAll: async () => [objects[id]],
 		get: async (target: string) => {
+			// Host behaviour (4.1.140): the attribute API returns undefined for a
+			// free-string ID, while the string API also resolves attribute IDs.
+			if (id === 'a' && target !== 'a') return undefined;
 			reads[target] = (reads[target] ?? 0) + 1;
 			return options.missingFresh && writes.length ? undefined : objects[target];
 		},
@@ -134,4 +137,12 @@ test('align uses current geometry separately and requires fresh bbox agreement',
 	for (const fields of [{ align: 'bad' }, { align: 'center', mirror: false }, { align: 'top', fontSize: 40 }]) {
 		const f = fixture(); await assert.rejects(() => set(f, fields)); assert.equal(f.writes.length, 0);
 	}
+});
+
+test('silk.set classifies IDs one by one and never reads the whole attribute inventory', async () => {
+	const f = fixture();
+	f.sdk.pcb_PrimitiveAttribute.getAll = async () => { throw new Error('whole-board attribute read'); };
+	const r = await set(f, { rotation: 90 });
+	assert.equal(r.verified, true); assert.deepEqual(r.appliedIds, ['a', 's']);
+	assert.deepEqual(f.writes[0].props, { rotation: 90 }); assert.deepEqual(f.writes[1].props, { rotation: 90 });
 });

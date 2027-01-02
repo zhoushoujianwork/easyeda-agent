@@ -420,7 +420,7 @@ test('pcb.silk.add loads a requested font and returns the actual family', async 
 test('pcb.silk.set requires a modify result, a readable primitive, and matching font readback', async () => {
 	await withEda({
 		sys_FontManager: { getFontsList: async () => ['Arial'], addFont: async () => true },
-		pcb_PrimitiveAttribute: { getAll: async () => [] },
+		pcb_PrimitiveAttribute: { getAll: async () => { throw new Error('silk.set must not read the whole board'); }, get: async () => undefined },
 		pcb_PrimitiveString: {
 			modify: async (id: string) => id === 'no-result' ? undefined : { id },
 			get: async (id: string) => {

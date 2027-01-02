@@ -40,9 +40,10 @@ for (const mode of ['empty-return', 'throw-after-write', 'no-write', 'duplicate'
 test('PCB stale ID and unreadable inventory refuse before modify', async (t) => {
 	let writes = 0;
 	t.after(() => { delete (globalThis as any).eda; });
-	for (const inventory of [[], undefined]) {
+	for (const get of [async () => undefined, async () => { throw new Error('unreadable'); }]) {
 		(globalThis as any).eda = { pcb_PrimitiveComponent: {
-			getAll: async () => inventory, modify: async () => { writes++; throw new Error('must not run'); },
+			getAll: async () => { throw new Error('modify must not read the whole board'); },
+			get, modify: async () => { writes++; throw new Error('must not run'); },
 		} };
 		await assert.rejects(() => runAction('pcb.component.modify', { primitiveId: 'stale', patch: { x: 10 } }), /not dispatched|no modification was dispatched/);
 	}
