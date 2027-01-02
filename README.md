@@ -82,7 +82,7 @@ easyeda health   # 逐项列出 daemon、连接器、EasyEDA 与工程是否就�
 
 > 只想装 Skill（例如在其他 Agent 宿主里）：`npx skills add zhoushoujianwork/easyeda-agent --skill easyeda-agent`。
 > Skill 仍需本机 `easyeda` CLI，按第 1 步安装即可。安装细节、代理与排障见 [快速开始](docs/quick-start.md)；
-> MCP 接入见 [mcp/README.md](mcp/README.md)。
+> MCP 接入见 [mcp/README.md](mcp/README.md)。Codex、Claude Code、Antigravity 的本地插件见[安装与验证](docs/agent-plugin-detail.md#本地-harness-安装与验证)。
 
 ## 开源 CLI 还是 EdaDesk 桌面版？
 

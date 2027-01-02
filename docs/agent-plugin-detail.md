@@ -52,3 +52,36 @@ Go CLI 增加离线目录查询和按工具 ID 执行的类型化入口。输入
 ## 新板机械顺序提示
 
 查询 PCB 根命令、导入变更、板框或显示原点时，command_guide 每批只返回一份 guidance。pcb-init 和 pcb-layout 的 Skill 目录在 usage 中提供同一提示。保留真实命令参数、局部查询结果和原有授权范围。其他命令查询不附加此提示。建议仅适用于新板设计，用户指定外形和已有机械约束优先。
+
+## 本地 Harness 安装与验证
+
+先按[快速开始](quick-start.md)安装配套 CLI 和连接器。生成器需要 Python 3 和 Git 工作树，运行插件脚本需要 Node.js 18+。在仓库根目录执行以下命令，输出目录须不存在，重建时可以指定新路径。
+
+```sh
+python3 scripts/pack-harness.py dist/harness
+node --test scripts/harness/runner.test.mjs
+python3 -m unittest discover -s scripts/tests -p test_harness.py
+```
+
+每个包只带公开 Skill、许可证、图标和只读入口，不含 CLI 二进制、账号、MCP 服务或审批权限。按需选择一个宿主安装，避免同一宿主同时装独立 Skill 和插件副本。插件更新后按宿主提示复核 Hook 信任。
+
+| 宿主 | 本地加载方式 |
+|---|---|
+| Codex | `codex plugin marketplace add "$PWD/dist/harness/codex"`，再执行 `codex plugin add easyeda-agent@easyeda` |
+| Claude Code | `claude plugin validate dist/harness/claude/plugins/easyeda-agent`，再用 `claude --plugin-dir "$PWD/dist/harness/claude/plugins/easyeda-agent"` 试用。长期安装可添加 `dist/harness/claude` 本地市场 |
+| Antigravity | `agy plugin validate dist/harness/agy/plugins/easyeda-agent --strict`，再执行 `agy plugin install "$PWD/dist/harness/agy/plugins/easyeda-agent"` |
+
+独立使用时显式设置 EASYEDA_PLUGIN_BIN 为可信 CLI 绝对路径，用已知端点的 health 核对窗口，再指定 EASYEDA_PLUGIN_PORT、EASYEDA_PLUGIN_PROJECT（工程 UUID）、EASYEDA_PLUGIN_WINDOW（连接 ID）。不要把临时目标永久写入启动脚本。未配置 CLI 时 Hook 保持静默。脚本始终使用本机环回地址、精确端口和窗口，禁止自动启动 daemon。可在插件目录执行：
+
+```sh
+node scripts/runner.mjs status
+node scripts/runner.mjs stage schematic
+node scripts/runner.mjs probe
+node scripts/runner.mjs project_context
+```
+
+`easyeda plugin status` 离线列出当前 CLI、解析出的 Skill 来源、目录摘要与工具 ID。参数以 `easyeda plugin catalog` 为准。脚本对照 CLI 和包内 Skill 版本，检查目录摘要并回读工程身份。需要原理图或 PCB 文档的工具必须传本次回读的 documentUuid。使用旧版 CLI 时通过插件脚本传完整绑定参数，旧二进制不识别新的终端环境变量。
+
+EdaDesk 新本地会话提供 EDADESK_DAEMON_HOST、EDADESK_DAEMON_PORT、EDADESK_PROJECT_UUID、EDADESK_WINDOW_ID、EDADESK_CLI_PATH、EDADESK_CLI_VERSION、EDADESK_CLI_SHA256、EASYEDA_SKILLS_DIR、EDADESK_SKILL_VERSION 和 EDADESK_SKILL_SHA256。桌面端优先选已校验的配套 Skill，允许由同一 DEV 清单校验的开发 CLI 与基础 Skill 版本成对使用。新版 CLI 在该环境只接受版本、插件目录与状态、阶段读取及只读 plugin run，拒绝冲突参数。连接或版本改变后新开终端。环境绑定用于防止误操作，不能隔离有任意 Shell 权限的本地进程。桌面写入和官方终端继续走宿主管理的 MCP 与原有审批。
+
+SessionStart 检查版本并回读活动工程与文档。PostToolUse 仅处理宿主报告的 easyeda 或 runner.mjs 命令，重新查询工程上下文，绝不重放输入命令。宿主未启用相应 Hook 时手动执行 probe。回读仅说明活动目标，仍需另做对象、保存和 DRC 核验。Hook 不批准写入、不切换文档。
